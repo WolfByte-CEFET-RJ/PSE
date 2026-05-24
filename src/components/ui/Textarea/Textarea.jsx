@@ -1,0 +1,29 @@
+export function Textarea({ className = '', rows = 4, ...props }) {
+  return (
+    <textarea
+      rows={rows}
+      className={`
+        w-full
+        min-h-[120px]
+        rounded-lg
+        border
+        border-border
+        bg-background
+        px-4
+        py-3.5
+        text-sm
+        text-text-primary
+        outline-none
+        resize-y
+        transition-all
+        duration-200
+        placeholder:text-text-muted
+        focus:border-primary
+        focus:ring-4
+        focus:ring-primary/10
+        ${className}
+      `}
+      {...props}
+    />
+  );
+}
