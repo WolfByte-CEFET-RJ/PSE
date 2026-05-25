@@ -1,20 +1,20 @@
-import { AnalyticsPanel } from '../../../../components/composed/AnalyticsPanel/AnalyticsPanel';
-import { CalendarCard } from '../../../../components/composed/CalendarCard/CalendarCard';
-import { CandidateCard } from '../../../../components/composed/CandidateCard/CandidateCard';
-import { CandidateProgressCard } from '../../../../components/composed/CandidateProgressCard/CandidateProgressCard';
-import { DashboardHeader } from '../../../../components/composed/DashboardHeader/DashboardHeader';
-import { DynamicGroupCard } from '../../../../components/composed/DynamicGroupCard/DynamicGroupCard';
-import { EmptyState } from '../../../../components/composed/EmptyState/EmptyState';
-import { EventCard } from '../../../../components/composed/EventCard/EventCard';
-import { MetricsCard } from '../../../../components/composed/MetricsCard/MetricsCard';
-import { StatusCard } from '../../../../components/composed/StatusCard/StatusCard';
-import { Timeline } from '../../../../components/composed/Timeline/Timeline';
-import { UserCard } from '../../../../components/composed/UserCard/UserCard';
-import { BottomNavigation } from '../../../../components/ui/BottomNavigation/BottomNavigation';
-import { SegmentedFilter } from '../../../../components/ui/SegmentedFilter/SegmentedFilter';
-import { candidateProgressMock } from '../../../trainee/home/mocks/candidateProgress.mock';
+import { AnalyticsPanel } from '../components/composed/AnalyticsPanel/AnalyticsPanel';
+import { CalendarCard } from '../components/composed/CalendarCard/CalendarCard';
+import { CandidateCard } from '../components/composed/CandidateCard/CandidateCard';
+import { CandidateProgressCard } from '../components/composed/CandidateProgressCard/CandidateProgressCard';
+import { DashboardHeader } from '../components/composed/DashboardHeader/DashboardHeader';
+import { DynamicGroupCard } from '../components/composed/DynamicGroupCard/DynamicGroupCard';
+import { EmptyState } from '../components/composed/EmptyState/EmptyState';
+import { EventCard } from '../components/composed/EventCard/EventCard';
+import { MetricsCard } from '../components/composed/MetricsCard/MetricsCard';
+import { StatusCard } from '../components/composed/StatusCard/StatusCard';
+import { Timeline } from '../components/composed/Timeline/Timeline';
+import { UserCard } from '../components/composed/UserCard/UserCard';
+import { BottomNavigation } from '../components/ui/BottomNavigation/BottomNavigation';
+import { SegmentedFilter } from '../components/ui/SegmentedFilter/SegmentedFilter';
+import { candidateProgressMock } from './trainee/home/mocks/candidateProgress.mock';
 
-export function DynamicDashboard() {
+export function Teste() {
   const metrics = [
     { label: 'Participantes', value: '24' },
     { label: 'Grupos', value: '6' },

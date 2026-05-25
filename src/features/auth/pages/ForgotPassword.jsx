@@ -1,0 +1,40 @@
+import  { useState } from 'react'
+import { Card } from '../../../components/ui/Card/Card'
+import { Input } from '../../../components/ui/Input/Input'
+import { Button } from '../../../components/ui/Button/Button'
+
+export function ForgotPassword() {
+  const [email, setEmail] = useState('')
+
+  function handleSubmit(e) {
+    e.preventDefault()
+    // TODO: integrar envio de recupeção
+    alert('Enviado link para: ' + email)
+  }
+
+  return (
+    <main className="min-h-screen bg-background flex items-center justify-center px-4 py-8">
+      <div className="w-full max-w-md">
+        <Card>
+          <h2 className="text-2xl font-bold text-text-primary">Recuperar senha</h2>
+          <p className="mt-2 text-sm text-text-secondary">Receba um link para redefinir sua senha</p>
+
+          <form className="mt-6 grid gap-4" onSubmit={handleSubmit}>
+            <label>
+              <span className="mb-2 text-xs font-semibold text-text-secondary">E-mail</span>
+              <Input
+                type="email"
+                placeholder="seu@email.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </label>
+
+            <Button type="submit" fullWidth>Enviar link</Button>
+          </form>
+        </Card>
+      </div>
+    </main>
+  )
+}
