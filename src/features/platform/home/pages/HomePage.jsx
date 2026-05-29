@@ -1,16 +1,16 @@
 import { useState } from 'react';
-import { CalendarCard } from '../../components/composed/CalendarCard/CalendarCard';
-import { CandidateProgressCard } from '../../components/composed/CandidateProgressCard/CandidateProgressCard';
-import { DashboardHeader } from '../../components/composed/DashboardHeader/DashboardHeader';
-import { EventCard } from '../../components/composed/EventCard/EventCard';
-import { BottomNavigation } from '../../components/ui/BottomNavigation/BottomNavigation';
-import { SegmentedFilter } from '../../components/ui/SegmentedFilter/SegmentedFilter';
+import { CalendarCard } from '../../../../components/composed/CalendarCard/CalendarCard';
+import { CandidateProgressCard } from '../../../../components/composed/CandidateProgressCard/CandidateProgressCard';
+import { DashboardHeader } from '../../../../components/composed/DashboardHeader/DashboardHeader';
+import { EventCard } from '../../../../components/composed/EventCard/EventCard';
+import { BottomNavigation } from '../../../../components/ui/BottomNavigation/BottomNavigation';
+import { SegmentedFilter } from '../../../../components/ui/SegmentedFilter/SegmentedFilter';
 import {
   candidateProgress,
   eventCards,
   filterItems,
   navigationItems,
-} from './home.data';
+} from '../mocks/home.data';
 
 export function HomePage() {
   const [activeFilter, setActiveFilter] = useState('all');

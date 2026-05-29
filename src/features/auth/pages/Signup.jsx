@@ -12,13 +12,40 @@ export function Signup() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [Matricula, setMatricula] = useState('')
   const [error, setError] = useState('')
+  const [telefone, setTelefone] = useState('')
+  const [neurodivergenteSelecionado, setNeurodivergenteSelecionado] = useState('')
+  const [PCDSelecionado, setPCDSelecionado] = useState('')
+
+  const PCDOptions = [
+    { value: 'sim', label: 'Sim' },
+    { value: 'nao', label: 'Não' }
+  ]
+
+  const neurodivergenteOptions = [
+    { value: 'TEA', label: 'TEA' },
+    { value: 'TDAH', label: 'TDAH' },
+    { value: 'Hiperatividade', label: 'Hiperatividade' },
+    { value: 'outro', label: 'Outro' },
+    { value: 'nao', label: 'Não' },
+    
+  ]
 
   //dados mocados para o select de equipes
   const [team, setTeam] = useState('')
   const teams = [
-  { value: 'equipe-a', label: 'Equipe A' },
-  { value: 'equipe-b', label: 'Equipe B' },
-  { value: 'equipe-c', label: 'Equipe C' },
+  { value: 'WolfByteIA', label: 'WolfByte - IA' },
+  { value: 'WolfByteWeb', label: 'WolfByte - Web' },
+  { value: 'WolfByteHardware', label: 'WolfByte - Hardware' },
+  { value: 'WolfByteGames', label: 'WolfByte - Games' },
+  { value: 'FotonWolf', label: 'FótonWolf' },
+  { value: 'RocketWolf', label: 'RocketWolf' },
+  { value: 'WolfPower', label: 'WolfPower' },
+  { value: 'Gestão', label: 'Gestão' },
+  { value: 'SocialWolf', label: 'SocialWolf' },
+  { value: 'WIE', label: 'WIE' },
+  { value: 'WolfBotzSeguidorDeLinha', label: 'WolfBotz - Seguidor de Linha' },
+  { value: 'WolfBotzCombate', label: 'WolfBotz - Combate' },
+  { value: 'WolfBotzMiniSumo', label: 'WolfBotz - Mini Sumô' },
 ]
 
 //dados mocados para select de genero 
@@ -28,6 +55,8 @@ export function Signup() {
     { value: 'feminino', label: 'Feminino' },
     { value: 'outro', label: 'Outro' },
   ]
+
+
 
   function handleSubmit(e) {
     e.preventDefault()
@@ -57,13 +86,14 @@ export function Signup() {
           <p className="mt-2 text-sm text-text-secondary">Cadastre-se para acessar o sistema</p>
 
           <form className="mt-6 grid gap-4" onSubmit={handleSubmit}>
+
             <label>
               <span className="mb-2 text-xs font-semibold text-text-secondary">Nome</span>
               <Input
                 type="text"
                 placeholder="Seu nome completo"
                 value={name}
-                onChange={(e) => setName(e.target.id)}
+                onChange={(e) => setName(e.target.value)}
                 required
               />
             </label>
@@ -72,10 +102,47 @@ export function Signup() {
               <span className="mb-2 text-xs font-semibold text-text-secondary">Matrícula</span>
               <Input
                 type="text"
-                placeholder="Sua matrícula"
+                placeholder="1234567ABC"
                 value={Matricula}
                 onChange={(e) => setMatricula(e.target.value)}
                 required
+              />
+            </label>
+
+            <label>
+              <span className="mb-2 text-xs font-semibold text-text-secondary">Telefone</span>
+              <Input
+                type="text"
+                placeholder="(00) 91234-5678"
+                value={telefone}
+                onChange={(e) => setTelefone(e.target.value)}
+                required
+              />
+            </label> 
+
+            <label>
+              <span className="mb-2 text-xs font-semibold text-text-secondary">
+                Neurodivergente
+              </span>
+              <Select
+                options={neurodivergenteOptions}
+                value={neurodivergenteSelecionado}
+                onChange={(e) => setNeurodivergenteSelecionado(e.target.value)}
+                required
+                placeholder="Escolha sua condição"
+              />
+            </label>
+
+            <label>
+              <span className="mb-2 text-xs font-semibold text-text-secondary">
+                PCD
+              </span>
+              <Select
+                options={PCDOptions}
+                value={PCDSelecionado}
+                onChange={(e) => setPCDSelecionado(e.target.value)}
+                required
+                placeholder="Escolha sua condição"
               />
             </label>
 

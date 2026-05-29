@@ -5,14 +5,14 @@ import { Input } from '../../../components/ui/Input/Input'
 import { Button } from '../../../components/ui/Button/Button'
 
 export function Login() {
-  const [email, setEmail] = useState('')
+  const [matricula, setMatricula] = useState('')
   const [password, setPassword] = useState('')
 
   function handleSubmit(e) {
     e.preventDefault()
     // TODO: integrar com backend / auth
-    console.log('login', { email, password })
-    alert('Simulação: ' + email)
+    console.log('login', { matricula, password })
+    alert('Simulação: ' + matricula)
   }
 
   return (
@@ -24,12 +24,12 @@ export function Login() {
 
           <form className="mt-6 grid gap-4" onSubmit={handleSubmit}>
             <label className="block">
-              <span className="mb-2 text-xs font-semibold text-text-secondary">E-mail</span>
+              <span className="mb-2 text-xs font-semibold text-text-secondary">Matrícula</span>
               <Input
-                type="email"
-                placeholder="seu@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                type="matricula"
+                placeholder="1234567ABC"
+                value={matricula}
+                onChange={(e) => setMatricula(e.target.value)}
                 required
               />
             </label>
