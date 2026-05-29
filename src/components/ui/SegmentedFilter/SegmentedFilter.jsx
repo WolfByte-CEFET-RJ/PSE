@@ -13,7 +13,7 @@ export function SegmentedFilter({
         w-full
         bg-background/95
         px-4
-        py-3
+        py-1
         backdrop-blur-md
         md:px-8
         ${className}

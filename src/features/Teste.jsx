@@ -12,7 +12,8 @@ import { Timeline } from '../components/composed/Timeline/Timeline';
 import { UserCard } from '../components/composed/UserCard/UserCard';
 import { BottomNavigation } from '../components/ui/BottomNavigation/BottomNavigation';
 import { SegmentedFilter } from '../components/ui/SegmentedFilter/SegmentedFilter';
-import { candidateProgressMock } from './trainee/home/mocks/candidateProgress.mock';
+import { candidateProgressMock } from './pse/journey/mocks/candidateProgress.mock';
+
 
 export function Teste() {
   const metrics = [

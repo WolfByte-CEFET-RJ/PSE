@@ -1,9 +1,14 @@
+import { useLocation, useNavigate } from 'react-router-dom';
+
 export function BottomNavigation({
   items = [],
   activeItem,
   onChange,
   className = '',
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+
   return (
     <nav
       className={`
@@ -25,13 +30,19 @@ export function BottomNavigation({
       <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-1.5">
         {items.map((item) => {
           const key = item.value ?? item.id ?? item.label;
-          const isActive = key === activeItem;
+          const isActive = item.route ? location.pathname === item.route : key === activeItem;
 
           return (
             <button
               key={key}
               type="button"
-              onClick={() => onChange?.(key)}
+              onClick={() => {
+                onChange?.(key);
+
+                if (item.route && location.pathname !== item.route) {
+                  navigate(item.route);
+                }
+              }}
               className={`
                 flex
                 min-h-[62px]
