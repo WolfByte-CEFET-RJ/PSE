@@ -5,11 +5,12 @@ import { StatusCard } from '../../../../components/composed/StatusCard/StatusCar
 import { SegmentedFilter } from '../../../../components/ui/SegmentedFilter/SegmentedFilter'
 import { BottomNavigation } from '../../../../components/ui/BottomNavigation/BottomNavigation'
 import { navigationItems } from '../../home/mocks/home.data'
+import { useState } from 'react'
 
 const filterItems = [
   { label: 'Todos', value: 'all' },
   { label: 'PSE', value: 'pse' },
-  { label: 'Reunioes', value: 'meetings' },
+  { label: 'Reuniões', value: 'meetings' },
   { label: 'Treinamentos', value: 'trainings' },
 ]
 
@@ -38,32 +39,45 @@ const agendaItems = [
 ]
 
 export function AgendaPage() {
+  const [activeFilter, setActiveFilter] = useState('all');
+
   return (
     <main className="min-h-screen bg-background pb-28">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-6 md:px-8">
         <DashboardHeader title="Agenda" initials="RF" />
 
         <SegmentedFilter
           items={filterItems}
-          activeItem="all"
+          activeItem={activeFilter}
+          onChange={setActiveFilter}
         />
 
         <div className="grid gap-4 md:grid-cols-3">
-          <StatusCard title="Hoje" status="primary">
+          <StatusCard title="Hoje" status="importante">
             <p className="text-sm text-text-secondary">
               2 compromissos programados para o dia.
             </p>
           </StatusCard>
 
-          <StatusCard title="Proximo evento" status="success">
+          <StatusCard title="Proximo evento" status="sucesso">
             <p className="text-sm text-text-secondary">
               Dinamica em grupo hoje, as 14h.
             </p>
           </StatusCard>
 
-          <StatusCard title="Semana" status="warning">
+          <StatusCard title="Semana" status="aviso">
             <p className="text-sm text-text-secondary">
-              5 eventos distribuidos entre PSE, reunioes e treinamentos.
+              5 eventos distribuidos entre PSE, reuniões e treinamentos.
+            </p>
+          </StatusCard>
+          <StatusCard title="Semana" status="erro">
+            <p className="text-sm text-text-secondary">
+              5 eventos distribuidos entre PSE, reuniões e treinamentos.
+            </p>
+          </StatusCard>
+          <StatusCard title="Semana" status="info">
+            <p className="text-sm text-text-secondary">
+              5 eventos distribuidos entre PSE, reuniões e treinamentos.
             </p>
           </StatusCard>
         </div>

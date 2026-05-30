@@ -2,13 +2,13 @@ import { Badge } from '../../ui/Badge/Badge';
 import { Card } from '../../ui/Card/Card';
 
 const statusVariants = {
-  success: 'success',
-  warning: 'warning',
-  error: 'error',
-  primary: 'primary',
-  active: 'success',
-  pending: 'warning',
-  inactive: 'error',
+  sucesso: 'sucesso',
+  aviso: 'aviso',
+  erro: 'erro',
+  importante: 'importante',
+  active: 'sucesso',
+  pending: 'aviso',
+  inactive: 'erro',
 };
 
 export function StatusCard({ title, status, children }) {
@@ -16,7 +16,7 @@ export function StatusCard({ title, status, children }) {
     <Card className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-[20px] font-bold">{title}</h3>
-        <Badge variant={statusVariants[status] ?? 'primary'}>{status}</Badge>
+        <Badge variant={statusVariants[status] ?? 'importante'}>{status}</Badge>
       </div>
 
       <div>{children}</div>

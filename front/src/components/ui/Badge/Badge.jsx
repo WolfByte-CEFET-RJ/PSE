@@ -1,9 +1,9 @@
-export function Badge({ children, variant = 'primary', className = '' }) {
+export function Badge({ children, variant = 'importante', className = '' }) {
   const variants = {
-    primary: 'bg-primary-light text-primary',
-    success: 'bg-success-light text-success',
-    warning: 'bg-warning-light text-warning',
-    error: 'bg-error-light text-error',
+    importante: 'bg-primary-light text-primary',
+    sucesso: 'bg-success-light text-success',
+    aviso: 'bg-warning-light text-warning',
+    erro: 'bg-error-light text-error',
     info: 'bg-info-light text-info',
   };
 
@@ -20,7 +20,7 @@ export function Badge({ children, variant = 'primary', className = '' }) {
         py-1.5
         text-xs
         font-bold
-        ${variants[variant] ?? variants.primary}
+        ${variants[variant] ?? variants.importante}
         ${className}
       `}
     >
