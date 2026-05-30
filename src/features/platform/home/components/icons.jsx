@@ -37,3 +37,22 @@ export function ProfileIcon() {
     </svg>
   );
 }
+
+export function AdminIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <circle cx="9" cy="9" r="3" />
+      <path d="M3.5 18a5.5 5.5 0 0 1 11 0" strokeLinecap="round" />
+      <path d="M16 8h5M18.5 5.5v5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function NotificationIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M12 4a4 4 0 0 1 4 4v2.5c0 .9.3 1.7.9 2.4l1.1 1.3H6l1.1-1.3c.6-.7.9-1.5.9-2.4V8a4 4 0 0 1 4-4Z" />
+      <path d="M10 18a2 2 0 0 0 4 0" strokeLinecap="round" />
+    </svg>
+  );
+}
