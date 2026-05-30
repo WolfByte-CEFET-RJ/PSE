@@ -9,6 +9,9 @@ import { ForgotPassword } from './features/auth/pages/ForgotPassword'
 import { Signup } from './features/auth/pages/Signup'
 import { HomePage } from './features/platform/home/pages/HomePage'
 import { AgendaPage } from './features/platform/agenda/pages/AgendaPage'
+// import { ProfilePage } from './features/platform/profile/pages/ProfilePage'
+/* import { NotificationsPage } from './features/platform/notifications/pages/NotificationsPage'
+import { AdminPage } from './features/plataform/management/pages/AdminPage' */
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -21,6 +24,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/teste" element={<Teste/>} />
         <Route path="/home" element={<HomePage/>} />
         <Route path="/agenda" element={<AgendaPage/>} />
+        {/* <Route path="/perfil" element={<ProfilePage/>} /> */}
+        {/* <Route path="/notificacoes" element={<NotificationsPage/>} /> */}
+       {/*  <Route path="/admin" element={<AdminPage/>} /> */}
       </Routes>
     </BrowserRouter>
   </React.StrictMode>
