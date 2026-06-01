@@ -1,4 +1,4 @@
-import { CalendarIcon, HomeIcon, ProfileIcon, AdminIcon, NotificationIcon} from '../components/icons';
+import { CalendarIcon, HomeIcon, ProfileIcon, AdminIcon, NotificationIcon } from '../../../../components/icons/icons';
 
 export const filterItems = [
   { label: 'Todos', value: 'all' },
@@ -9,9 +9,9 @@ export const filterItems = [
 export const navigationItems = [
   { label: 'Home', value: 'home', route: '/', icon: <HomeIcon /> },
   { label: 'Agenda', value: 'agenda', route: '/agenda', icon: <CalendarIcon /> },
-  { label: 'Admin',  icon: <AdminIcon /> },
-   { label: 'Notificações', icon: <NotificationIcon /> },
-  { label: 'Perfil', icon: <ProfileIcon /> },
+  { label: 'Admin', value: 'admin', route: '/admin', icon: <AdminIcon /> },
+  { label: 'Notif.', value: 'notificacoes', route: '/notificacoes', icon: <NotificationIcon /> },
+  { label: 'Perfil', value: 'profile', route: '/perfil', icon: <ProfileIcon /> },
 ];
 
 export const candidateProgress = {
