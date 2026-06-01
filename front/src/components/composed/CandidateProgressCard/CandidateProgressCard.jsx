@@ -204,7 +204,7 @@ export function CandidateProgressCard({
             </Typography>
           </div>
 
-          <div className="rounded-full bg-primary-light px-3 py-2 text-right">
+          <div className="rounded-full bg-primary-light px-5 py-2 text-right">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">
               Progresso
             </p>

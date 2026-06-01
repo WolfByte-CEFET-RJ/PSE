@@ -53,24 +53,24 @@ export function AgendaPage() {
         />
 
         <div className="grid gap-4 md:grid-cols-3">
-          <StatusCard title="Hoje" status="importante">
+          <StatusCard title="Hoje" status="primary">
             <p className="text-sm text-text-secondary">
               2 compromissos programados para o dia.
             </p>
           </StatusCard>
 
-          <StatusCard title="Proximo evento" status="sucesso">
+          <StatusCard title="Proximo evento" status="success">
             <p className="text-sm text-text-secondary">
               Dinamica em grupo hoje, as 14h.
             </p>
           </StatusCard>
 
-          <StatusCard title="Semana" status="aviso">
+          <StatusCard title="Semana" status="warning">
             <p className="text-sm text-text-secondary">
               5 eventos distribuidos entre PSE, reuniões e treinamentos.
             </p>
           </StatusCard>
-          <StatusCard title="Semana" status="erro">
+          <StatusCard title="Semana" status="error">
             <p className="text-sm text-text-secondary">
               5 eventos distribuidos entre PSE, reuniões e treinamentos.
             </p>
