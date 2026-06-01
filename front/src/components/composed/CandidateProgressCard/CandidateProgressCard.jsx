@@ -1,29 +1,29 @@
-import { useNavigate } from 'react-router-dom';
-import { Badge } from '../../ui/Badge/Badge';
-import { Button } from '../../ui/Button/Button';
-import { Card } from '../../ui/Card/Card';
-import { Typography } from '../../ui/Typography/Typography';
+import { useNavigate } from "react-router-dom";
+import { Badge } from "../../ui/Badge/Badge";
+import { Button } from "../../ui/Button/Button";
+import { Card } from "../../ui/Card/Card";
+import { Typography } from "../../ui/Typography/Typography";
 
 const statusStyles = {
   completed: {
-    line: 'bg-success',
+    line: "bg-success",
     marker:
-      'border-success bg-success text-white shadow-[0_10px_24px_rgba(22,163,74,0.22)]',
-    surface: 'bg-success-light/70',
-    text: 'text-text-primary',
+      "border-success bg-success text-white shadow-[0_10px_24px_rgba(22,163,74,0.22)]",
+    surface: "bg-success-light/70",
+    text: "text-text-primary",
   },
   current: {
-    line: 'bg-primary/25',
+    line: "bg-primary/25",
     marker:
-      'border-primary bg-primary text-white shadow-[0_0_0_6px_rgba(0,98,155,0.10),0_12px_30px_rgba(0,98,155,0.22)]',
-    surface: 'bg-primary-light/50',
-    text: 'text-text-primary',
+      "border-primary bg-primary text-white shadow-[0_0_0_6px_rgba(0,98,155,0.10),0_12px_30px_rgba(0,98,155,0.22)]",
+    surface: "bg-primary-light/50",
+    text: "text-text-primary",
   },
   upcoming: {
-    line: 'bg-border',
-    marker: 'border-border bg-surface text-text-muted shadow-none',
-    surface: 'bg-background/80',
-    text: 'text-text-secondary',
+    line: "bg-border",
+    marker: "border-border bg-surface text-text-muted shadow-none",
+    surface: "bg-background/80",
+    text: "text-text-secondary",
   },
 };
 
@@ -37,7 +37,11 @@ function CheckIcon() {
       strokeWidth="2.5"
       aria-hidden="true"
     >
-      <path d="m4.5 10 3.2 3.2L15.5 5.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="m4.5 10 3.2 3.2L15.5 5.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -53,7 +57,11 @@ function ArrowIcon() {
       aria-hidden="true"
     >
       <path d="M4 10h12" strokeLinecap="round" />
-      <path d="m10.5 4.5 5.5 5.5-5.5 5.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="m10.5 4.5 5.5 5.5-5.5 5.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -85,7 +93,11 @@ function ClockIcon() {
       aria-hidden="true"
     >
       <circle cx="10" cy="10" r="6.5" />
-      <path d="M10 6.8v3.6l2.4 1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M10 6.8v3.6l2.4 1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -108,8 +120,8 @@ function LocationIcon() {
 
 function TimelineStep({ step, isLast }) {
   const styles = statusStyles[step.status] ?? statusStyles.upcoming;
-  const isCurrent = step.status === 'current';
-  const isCompleted = step.status === 'completed';
+  const isCurrent = step.status === "current";
+  const isCompleted = step.status === "completed";
 
   return (
     <div className="flex gap-4">
@@ -120,19 +132,25 @@ function TimelineStep({ step, isLast }) {
             ${styles.marker}
           `}
         >
-          {isCompleted ? <CheckIcon /> : <span className="h-2.5 w-2.5 rounded-full bg-current" />}
+          {isCompleted ? (
+            <CheckIcon />
+          ) : (
+            <span className="h-2.5 w-2.5 rounded-full bg-current" />
+          )}
           {isCurrent ? (
             <span className="absolute inset-0 animate-pulse rounded-full bg-primary/12" />
           ) : null}
         </div>
 
-        {!isLast ? <div className={`mt-2 h-full min-h-10 w-0.5 ${styles.line}`} /> : null}
+        {!isLast ? (
+          <div className={`mt-2 h-full min-h-10 w-0.5 ${styles.line}`} />
+        ) : null}
       </div>
 
       <div
         className={`
           min-w-0 flex-1 rounded-[20px] border px-4 py-4 transition-all duration-200
-          ${isCurrent ? 'border-primary/20 bg-primary-light/35 shadow-sm' : 'border-border'}
+          ${isCurrent ? "border-primary/20 bg-primary-light/35 shadow-sm" : "border-border"}
           ${styles.surface}
         `}
       >
@@ -142,7 +160,10 @@ function TimelineStep({ step, isLast }) {
               {step.title}
             </Typography>
             {step.description ? (
-              <Typography variant="body" className="mt-1 text-sm text-text-secondary">
+              <Typography
+                variant="body"
+                className="mt-1 text-sm text-text-secondary"
+              >
                 {step.description}
               </Typography>
             ) : null}
@@ -156,22 +177,26 @@ function TimelineStep({ step, isLast }) {
 }
 
 export function CandidateProgressCard({
-  title = 'Seu Processo Seletivo',
+  title = "Seu Processo Seletivo",
   steps = [],
   nextActivity,
-  actionLabel = 'Abrir etapa',
+  actionLabel = "Abrir etapa",
   onOpenStep,
-  className = '',
+  className = "",
 }) {
   const navigate = useNavigate();
 
-  const completedSteps = steps.filter((step) => step.status === 'completed').length;
+  const completedSteps = steps.filter(
+    (step) => step.status === "completed",
+  ).length;
   const currentStep =
-    steps.find((step) => step.status === 'current') ??
-    steps.find((step) => step.status === 'upcoming') ??
+    steps.find((step) => step.status === "current") ??
+    steps.find((step) => step.status === "upcoming") ??
     null;
   const progressValue =
-    steps.length > 0 ? ((completedSteps + (currentStep ? 0.5 : 0)) / steps.length) * 100 : 0;
+    steps.length > 0
+      ? ((completedSteps + (currentStep ? 0.5 : 0)) / steps.length) * 100
+      : 0;
 
   const handleOpenStep = () => {
     if (!currentStep?.route) {
@@ -199,8 +224,11 @@ export function CandidateProgressCard({
             <Typography variant="h2" className="text-[28px] text-text-primary">
               {title}
             </Typography>
-            <Typography variant="body" className="mt-2 text-sm text-text-secondary">
-              {completedSteps} de {steps.length} etapas concluidas
+            <Typography
+              variant="body"
+              className="mt-2 text-sm text-text-secondary"
+            >
+              {completedSteps} de {steps.length} etapas concluídas
             </Typography>
           </div>
 
@@ -225,7 +253,11 @@ export function CandidateProgressCard({
       <div className="px-5 py-6 sm:px-6">
         <div className="space-y-1">
           {steps.map((step, index) => (
-            <TimelineStep key={step.id} step={step} isLast={index === steps.length - 1} />
+            <TimelineStep
+              key={step.id}
+              step={step}
+              isLast={index === steps.length - 1}
+            />
           ))}
         </div>
       </div>
@@ -243,7 +275,9 @@ export function CandidateProgressCard({
                 </Typography>
               </div>
 
-              {currentStep ? <Badge variant="info">{currentStep.title}</Badge> : null}
+              {currentStep ? (
+                <Badge variant="info">{currentStep.title}</Badge>
+              ) : null}
             </div>
 
             <div className="mt-4 grid gap-3 text-sm text-text-secondary">
