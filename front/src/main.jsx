@@ -17,6 +17,7 @@ import { AdminRoomsPage } from './features/platform/management/pages/AdminRoomsP
 import { AdminTeamPage } from './features/platform/management/pages/AdminTeamPage'
 import { AdminTrainingPage } from './features/platform/management/pages/AdminTrainingPage'
 import { AdminUsersPage } from './features/platform/management/pages/AdminUsersPage'
+import { AdminGestaoPage } from './features/platform/management/pages/AdminGestaoPage'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -37,6 +38,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/admin/equipe" element={<AdminTeamPage />} />
         <Route path="/admin/capacitacao" element={<AdminTrainingPage />} />
         <Route path="/admin/usuarios" element={<AdminUsersPage />} />
+        <Route path="/admin/gestao" element={<AdminGestaoPage />} />
       </Routes>
     </BrowserRouter>
   </React.StrictMode>

@@ -1,12 +1,16 @@
+import { useNavigate } from "react-router-dom"
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader"
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
 import { Card } from "../../../../components/ui/Card/Card"
+import { Button } from "../../../../components/ui/Button/Button"
 import { navigationItems } from "../../home/mocks/home.data"
 import { ProfileIcon } from "../../../../components/icons/icons" //Exemplo de icone
 import { MetricsCard } from "../../../../components/composed/MetricsCard/MetricsCard"
 import { AnalyticsPanel } from "../../../../components/composed/AnalyticsPanel/AnalyticsPanel"
 
 export const ProfilePage = () => {
+  const navigate = useNavigate();
+
   const analyticsMetrics = [
     { label: 'Check-ins realizados', value: '10' },
     { label: 'Presenças confirmadas', value: '5' },
@@ -37,6 +41,15 @@ export const ProfilePage = () => {
           />
 
         </Card>
+
+        {/* Botão de deslogar (leva para a tela de login) */}
+        <Button
+          variant="ghost"
+          className="text-warning font-bold mt-2 hover:bg-warning-light/50"
+          onClick={() => navigate('/login')}
+        >
+          Sair da conta
+        </Button>
 
       </div>
       <BottomNavigation items={navigationItems} />

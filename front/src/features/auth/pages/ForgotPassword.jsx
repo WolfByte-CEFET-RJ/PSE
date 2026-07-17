@@ -1,4 +1,5 @@
-import  { useState } from 'react'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Card } from '../../../components/ui/Card/Card'
 import { Input } from '../../../components/ui/Input/Input'
 import { Button } from '../../../components/ui/Button/Button'
@@ -32,6 +33,12 @@ export function ForgotPassword() {
             </label>
 
             <Button type="submit" fullWidth>Enviar link</Button>
+
+            <p className="mt-4 text-center text-sm text-text-secondary">
+              <Link to="/login" className="hover:text-primary hover:underline transition-colors">
+                Voltar para o Login
+              </Link>
+            </p>
           </form>
         </Card>
       </div>
