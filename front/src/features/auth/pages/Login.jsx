@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Card } from '../../../components/ui/Card/Card'
 import { Input } from '../../../components/ui/Input/Input'
 import { Button } from '../../../components/ui/Button/Button'
@@ -7,12 +7,14 @@ import { Button } from '../../../components/ui/Button/Button'
 export function Login() {
   const [matricula, setMatricula] = useState('')
   const [password, setPassword] = useState('')
+  const navigate = useNavigate()
 
   function handleSubmit(e) {
     e.preventDefault()
     // TODO: integrar com backend / auth
-    console.log('login', { matricula, password })
-    alert('Simulação: ' + matricula)
+
+    // Simula o login com sucesso e leva o usuário para a Home
+    navigate('/home')
   }
 
   return (

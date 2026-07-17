@@ -89,6 +89,21 @@ function DemandIcon() {
   );
 }
 
+function ManagementIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+    >
+      <rect x="3" y="6" width="18" height="15" rx="2" />
+      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </svg>
+  );
+}
+
 const adminSections = [
   {
     title: "Demandas",
@@ -125,6 +140,13 @@ const adminSections = [
     route: "/admin/capacitacao",
     icon: <TrainingIcon />,
   },
+  {
+    title: "Gestão",
+    description: "Gerencie projetos, processos organizacionais e recursos estratégicos da empresa.",
+    actionLabel: "Abrir gestão",
+    route: "/admin/gestao",
+    icon: <ManagementIcon />,
+  },
 ];
 
 export function AdminPage() {
@@ -139,11 +161,7 @@ export function AdminPage() {
           <h2 className="font-headline text-[28px] font-bold text-text-primary">
             Painel administrativo
           </h2>
-          <p className="mt-3 max-w-3xl text-base leading-7 text-text-secondary">
-            Escolha uma area para acessar funcionalidades administrativas. Cada
-            card leva para uma tela dedicada, pronta para evoluir com listagens,
-            cards e acoes operacionais.
-          </p>
+
         </Card>
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
