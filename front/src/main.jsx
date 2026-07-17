@@ -12,6 +12,11 @@ import { AgendaPage } from './features/platform/agenda/pages/AgendaPage'
 import { ProfilePage } from './features/platform/profile/pages/ProfilePage'
 import { NotificationsPage } from './features/platform/notifications/pages/NotificationsPage'
 import { AdminPage } from './features/platform/management/pages/AdminPage'
+import { AdminDemandsPage } from './features/platform/management/pages/AdminDemandsPage'
+import { AdminRoomsPage } from './features/platform/management/pages/AdminRoomsPage'
+import { AdminTeamPage } from './features/platform/management/pages/AdminTeamPage'
+import { AdminTrainingPage } from './features/platform/management/pages/AdminTrainingPage'
+import { AdminUsersPage } from './features/platform/management/pages/AdminUsersPage'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -27,6 +32,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />
         <Route path="/admin" element={<AdminPage />} />
+        <Route path="/admin/demandas" element={<AdminDemandsPage />} />
+        <Route path="/admin/salas" element={<AdminRoomsPage />} />
+        <Route path="/admin/equipe" element={<AdminTeamPage />} />
+        <Route path="/admin/capacitacao" element={<AdminTrainingPage />} />
+        <Route path="/admin/usuarios" element={<AdminUsersPage />} />
       </Routes>
     </BrowserRouter>
   </React.StrictMode>
