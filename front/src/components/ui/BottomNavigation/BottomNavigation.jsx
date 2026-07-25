@@ -1,4 +1,5 @@
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../../app/auth/AuthContext';
 
 export function BottomNavigation({
   items = [],
@@ -8,6 +9,11 @@ export function BottomNavigation({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { hasPermission } = useAuth();
+
+  const visibleItems = items.filter(
+    (item) => !item.permission || hasPermission(item.permission)
+  );
 
   return (
     <nav
@@ -28,7 +34,7 @@ export function BottomNavigation({
       `}
     >
       <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-1.5">
-        {items.map((item) => {
+        {visibleItems.map((item) => {
           const key = item.value ?? item.id ?? item.label;
           const isActive = item.route ? location.pathname === item.route : key === activeItem;
 

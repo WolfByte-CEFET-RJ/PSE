@@ -4,12 +4,15 @@ import { BottomNavigation } from "../../../../components/ui/BottomNavigation/Bot
 import { Card } from "../../../../components/ui/Card/Card"
 import { Button } from "../../../../components/ui/Button/Button"
 import { navigationItems } from "../../home/mocks/home.data"
+import { useAuth } from "../../../../app/auth/AuthContext"
+import { ROLES } from "../../../../app/auth/roles"
 import { ProfileIcon } from "../../../../components/icons/icons" //Exemplo de icone
 import { MetricsCard } from "../../../../components/composed/MetricsCard/MetricsCard"
 import { AnalyticsPanel } from "../../../../components/composed/AnalyticsPanel/AnalyticsPanel"
 
 export const ProfilePage = () => {
   const navigate = useNavigate();
+  const { currentRole, switchRole } = useAuth();
 
   const analyticsMetrics = [
     { label: 'Check-ins realizados', value: '10' },
@@ -40,6 +43,49 @@ export const ProfilePage = () => {
             ]}
           />
 
+        </Card>
+
+        {/* Seletor de Perfil / Dev Switcher para testes e demonstrações */}
+        <Card className="flex flex-col gap-3 border-primary/30 bg-primary-light/20">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-primary text-sm">Modo de Testes — Perfil Ativo</h3>
+            <span className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white uppercase">
+              {currentRole}
+            </span>
+          </div>
+          <p className="text-xs text-text-secondary">
+            Alterne o perfil abaixo para testar o comportamento dos botões, navegação e rotas protegidas:
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 mt-1">
+            <Button
+              variant={currentRole === ROLES.TRAINEE ? "primary" : "secondary"}
+              className="text-xs py-2 min-h-0"
+              onClick={() => switchRole(ROLES.TRAINEE)}
+            >
+              🎓 Trainee
+            </Button>
+            <Button
+              variant={currentRole === ROLES.AVALIADOR ? "primary" : "secondary"}
+              className="text-xs py-2 min-h-0"
+              onClick={() => switchRole(ROLES.AVALIADOR)}
+            >
+              🔍 Avaliador
+            </Button>
+            <Button
+              variant={currentRole === ROLES.GESTOR ? "primary" : "secondary"}
+              className="text-xs py-2 min-h-0"
+              onClick={() => switchRole(ROLES.GESTOR)}
+            >
+              👔 Gestor
+            </Button>
+            <Button
+              variant={currentRole === ROLES.ADMIN ? "primary" : "secondary"}
+              className="text-xs py-2 min-h-0"
+              onClick={() => switchRole(ROLES.ADMIN)}
+            >
+              🛠️ Admin
+            </Button>
+          </div>
         </Card>
 
         {/* Botão de deslogar (leva para a tela de login) */}
