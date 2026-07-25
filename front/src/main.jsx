@@ -23,6 +23,9 @@ import { AdminUsersPage } from './features/platform/management/pages/AdminUsersP
 import { AdminGestaoPage } from './features/platform/management/pages/AdminGestaoPage'
 import { ApplicationSummaryPage } from './features/pse/pages/ApplicationSummaryPage'
 import { ApplicantsListPage } from './features/pse/pages/ApplicantsListPage'
+import { TraineeDynamicPage } from './features/pse/pages/TraineeDynamicPage'
+import { ManagerDynamicPage } from './features/pse/pages/ManagerDynamicPage'
+import { DynamicExecutionPage } from './features/pse/pages/DynamicExecutionPage'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -37,6 +40,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/home" element={<HomePage />} />
         <Route path="/pse/inscricao" element={<ApplicationSummaryPage />} />
         <Route path="/pse/inscritos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><ApplicantsListPage /></ProtectedRoute>} />
+        <Route path="/dynamic" element={<TraineeDynamicPage />} />
+        <Route path="/admin/dinamicas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerDynamicPage /></ProtectedRoute>} />
+        <Route path="/admin/dinamicas/:id/execucao" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />

@@ -132,6 +132,8 @@ function TimelineStep({ step, isLast }) {
     if (!step.route) return;
     if (step.id === "application" && hasPermission(PERMISSIONS.VIEW_ADMIN)) {
       navigate("/pse/inscritos");
+    } else if (step.id === "group-dynamic" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+      navigate("/admin/dinamicas");
     } else {
       navigate(step.route);
     }
