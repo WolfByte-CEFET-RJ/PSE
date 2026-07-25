@@ -5,6 +5,7 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [currentRole, setCurrentRole] = useState(ROLES.TRAINEE);
+  const [activeStageId, setActiveStageId] = useState("group-dynamic");
 
   const [user, setUser] = useState({
     id: '1',
@@ -38,11 +39,13 @@ export function AuthProvider({ children }) {
   const contextValue = useMemo(() => ({
     user: { ...user, role: currentRole, roleLabel: ROLE_LABELS[currentRole] },
     currentRole,
+    activeStageId,
+    setActiveStageId,
     permissions,
     hasPermission,
     hasAnyPermission,
     switchRole,
-  }), [user, currentRole, permissions]);
+  }), [user, currentRole, activeStageId, permissions]);
 
   return (
     <AuthContext.Provider value={contextValue}>

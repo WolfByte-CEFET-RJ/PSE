@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "../../ui/Badge/Badge";
 import { Button } from "../../ui/Button/Button";
@@ -198,13 +199,26 @@ function TimelineStep({ step, isLast }) {
 
 export function CandidateProgressCard({
   title = "Seu Processo Seletivo",
-  steps = [],
+  steps: initialSteps = [],
   nextActivity,
   actionLabel = "Abrir etapa",
   onOpenStep,
   className = "",
 }) {
   const navigate = useNavigate();
+  const { hasPermission, activeStageId } = useAuth();
+
+  // Recalcula o status de cada etapa baseado na etapa ativa selecionada pelo Admin no AuthContext
+  const activeIndex = initialSteps.findIndex((s) => s.id === (activeStageId || "group-dynamic"));
+  const steps = initialSteps.map((step, idx) => {
+    if (idx < activeIndex) {
+      return { ...step, status: "completed" };
+    }
+    if (idx === activeIndex) {
+      return { ...step, status: "current" };
+    }
+    return { ...step, status: "upcoming" };
+  });
 
   const completedSteps = steps.filter(
     (step) => step.status === "completed",
@@ -213,10 +227,9 @@ export function CandidateProgressCard({
     steps.find((step) => step.status === "current") ??
     steps.find((step) => step.status === "upcoming") ??
     null;
-  const progressValue =
-    steps.length > 0
-      ? ((completedSteps + (currentStep ? 0.5 : 0)) / steps.length) * 100
-      : 0;
+
+  // Cálculo exato em passos de 25% (25%, 50%, 75%, 100%)
+  const progressValue = activeIndex >= 0 ? Math.round(((activeIndex + 1) / steps.length) * 100) : 25;
 
   const handleOpenStep = () => {
     if (!currentStep?.route) {
