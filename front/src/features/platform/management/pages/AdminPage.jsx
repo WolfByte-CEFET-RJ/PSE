@@ -4,6 +4,7 @@ import { BottomNavigation } from "../../../../components/ui/BottomNavigation/Bot
 import { Card } from "../../../../components/ui/Card/Card";
 import { navigationItems } from "../../home/mocks/home.data";
 import { AdminShortcutCard } from "../components/AdminShortcutCard";
+import { PseScheduleCard } from "../components/PseScheduleCard";
 
 function UsersIcon() {
   return (
@@ -157,12 +158,8 @@ export function AdminPage() {
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 md:px-8">
         <DashboardHeader title="Admin" initials="RF" />
 
-        <Card className="rounded-[28px] border-white/70 bg-linear-to-b from-white to-slate-50/90 shadow-[0_18px_55px_rgba(15,23,42,0.08)]">
-          <h2 className="font-headline text-[28px] font-bold text-text-primary">
-            Painel administrativo
-          </h2>
-
-        </Card>
+        {/* Card de Controle de Cronograma e Fase do PSE */}
+        <PseScheduleCard />
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {adminSections.map((section) => (

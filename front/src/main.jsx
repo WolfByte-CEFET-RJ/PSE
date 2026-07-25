@@ -26,6 +26,9 @@ import { ApplicantsListPage } from './features/pse/pages/ApplicantsListPage'
 import { TraineeDynamicPage } from './features/pse/pages/TraineeDynamicPage'
 import { ManagerDynamicPage } from './features/pse/pages/ManagerDynamicPage'
 import { DynamicExecutionPage } from './features/pse/pages/DynamicExecutionPage'
+import { TraineeInterviewPage } from './features/pse/pages/TraineeInterviewPage'
+import { ManagerInterviewPage } from './features/pse/pages/ManagerInterviewPage'
+import { ConductInterviewPage } from './features/pse/pages/ConductInterviewPage'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -43,6 +46,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/dynamic" element={<TraineeDynamicPage />} />
         <Route path="/admin/dinamicas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerDynamicPage /></ProtectedRoute>} />
         <Route path="/admin/dinamicas/:id/execucao" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
+        <Route path="/interview" element={<TraineeInterviewPage />} />
+        <Route path="/admin/entrevistas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerInterviewPage /></ProtectedRoute>} />
+        <Route path="/admin/entrevistas/:id/conduzir" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />
