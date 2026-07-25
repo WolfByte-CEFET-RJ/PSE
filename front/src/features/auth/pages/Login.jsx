@@ -19,29 +19,6 @@ export function Login() {
     <main className="min-h-screen bg-background flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-md flex flex-col gap-4">
         
-        {/* Banner Promocional de Inscrição no PSE */}
-        <div className="rounded-2xl border border-primary/30 bg-linear-to-r from-primary-light/60 via-white to-slate-50 p-5 shadow-xs">
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-bold text-white uppercase">
-              Inscrições Abertas
-            </span>
-            <span className="text-xs font-bold text-primary">PSE 2026</span>
-          </div>
-          <h3 className="mt-2 text-lg font-bold text-text-primary">
-            Quer fazer parte da nossa equipe?
-          </h3>
-          <p className="mt-1 text-xs text-text-secondary">
-            Inscreva-se no Processo Seletivo e venha transformar ideias em projetos reais.
-          </p>
-          <Button 
-            type="button" 
-            className="mt-3 text-xs font-bold" 
-            onClick={() => navigate('/signup')}
-          >
-            Quero me Inscrever 🚀
-          </Button>
-        </div>
-
         {/* Card do Formulário de Login */}
         <Card className="w-full">
           <h2 className="text-2xl font-bold text-text-primary">Entrar</h2>
@@ -81,6 +58,29 @@ export function Login() {
             </div>
           </form>
         </Card>
+
+        {/* Banner Promocional de Inscrição no PSE (Posicionado Embaixo) */}
+        <div className="rounded-2xl border border-primary/30 bg-linear-to-r from-primary-light/60 via-white to-slate-50 p-5 shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-bold text-white uppercase">
+              Inscrições Abertas
+            </span>
+            <span className="text-xs font-bold text-primary">PSE 2026</span>
+          </div>
+          <h3 className="mt-2 text-lg font-bold text-text-primary">
+            Quer fazer parte da nossa equipe?
+          </h3>
+          <p className="mt-1 text-xs text-text-secondary">
+            Inscreva-se no Processo Seletivo e venha transformar ideias em projetos reais.
+          </p>
+          <Button 
+            type="button" 
+            className="mt-3 text-xs font-bold" 
+            onClick={() => navigate('/signup')}
+          >
+            Quero me Inscrever 🚀
+          </Button>
+        </div>
 
       </div>
     </main>
