@@ -59,6 +59,7 @@ export const candidateProgress = {
       title: "Entrevista",
       description: "Aguardando liberação da próxima fase.",
       status: "upcoming",
+      route: "/interview",
     },
     {
       id: "case",

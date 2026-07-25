@@ -134,6 +134,8 @@ function TimelineStep({ step, isLast }) {
       navigate("/pse/inscritos");
     } else if (step.id === "group-dynamic" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
       navigate("/admin/dinamicas");
+    } else if (step.id === "interview" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+      navigate("/admin/entrevistas");
     } else {
       navigate(step.route);
     }
