@@ -9,6 +9,8 @@ import { SegmentedFilter } from "../../../../components/ui/SegmentedFilter/Segme
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
 import { AgendaTrainingModal } from "../components/AgendaTrainingModal";
 import { navigationItems } from "../../home/mocks/home.data";
+import { Can } from "../../../../app/auth/Can";
+import { PERMISSIONS } from "../../../../app/auth/permissions";
 
 const filterItems = [
   { label: "Todos", value: "all" },
@@ -461,10 +463,13 @@ export function AgendaPage() {
         )}
       </div>
 
-      <FloatingActionButton
-        onClick={handleAddEvent}
-        className="right-6 bottom-28"
-      />
+      {/* O botão flutuante + só aparece para perfis com permissão de gestão */}
+      <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
+        <FloatingActionButton
+          onClick={handleAddEvent}
+          className="right-6 bottom-28"
+        />
+      </Can>
 
       <AgendaTrainingModal
         open={isTrainingModalOpen}

@@ -5,6 +5,7 @@ import {
   AdminIcon,
   NotificationIcon,
 } from "../../../../components/icons/icons";
+import { PERMISSIONS } from "../../../../app/auth/permissions";
 
 export const filterItems = [
   { label: "Todos", value: "all" },
@@ -20,7 +21,7 @@ export const navigationItems = [
     route: "/agenda",
     icon: <CalendarIcon />,
   },
-  { label: "Admin", value: "admin", route: "/admin", icon: <AdminIcon /> },
+  { label: "Admin", value: "admin", route: "/admin", permission: PERMISSIONS.VIEW_ADMIN, icon: <AdminIcon /> },
   {
     label: "Notif.",
     value: "notificações",

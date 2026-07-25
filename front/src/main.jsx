@@ -2,6 +2,9 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import './index.css'
+import { AuthProvider } from './app/auth/AuthContext'
+import { ProtectedRoute } from './app/auth/ProtectedRoute'
+import { PERMISSIONS } from './app/auth/permissions'
 
 import { Teste } from './features/Teste'
 import { Login } from './features/auth/pages/Login'
@@ -21,7 +24,8 @@ import { AdminGestaoPage } from './features/platform/management/pages/AdminGesta
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <AuthProvider>
+      <BrowserRouter>
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<Login />} />
@@ -32,14 +36,15 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />
-        <Route path="/admin" element={<AdminPage />} />
-        <Route path="/admin/demandas" element={<AdminDemandsPage />} />
-        <Route path="/admin/salas" element={<AdminRoomsPage />} />
-        <Route path="/admin/equipe" element={<AdminTeamPage />} />
-        <Route path="/admin/capacitacao" element={<AdminTrainingPage />} />
-        <Route path="/admin/usuarios" element={<AdminUsersPage />} />
-        <Route path="/admin/gestao" element={<AdminGestaoPage />} />
+        <Route path="/admin" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminPage /></ProtectedRoute>} />
+        <Route path="/admin/demandas" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminDemandsPage /></ProtectedRoute>} />
+        <Route path="/admin/salas" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminRoomsPage /></ProtectedRoute>} />
+        <Route path="/admin/equipe" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTeamPage /></ProtectedRoute>} />
+        <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingPage /></ProtectedRoute>} />
+        <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminUsersPage /></ProtectedRoute>} />
+        <Route path="/admin/gestao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminGestaoPage /></ProtectedRoute>} />
       </Routes>
     </BrowserRouter>
+    </AuthProvider>
   </React.StrictMode>
 )
