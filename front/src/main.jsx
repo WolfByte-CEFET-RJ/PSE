@@ -22,6 +22,7 @@ import { AdminTrainingPage } from './features/platform/management/pages/AdminTra
 import { AdminUsersPage } from './features/platform/management/pages/AdminUsersPage'
 import { AdminGestaoPage } from './features/platform/management/pages/AdminGestaoPage'
 import { ApplicationSummaryPage } from './features/pse/pages/ApplicationSummaryPage'
+import { ApplicantsListPage } from './features/pse/pages/ApplicantsListPage'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -35,6 +36,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/teste" element={<Teste />} />
         <Route path="/home" element={<HomePage />} />
         <Route path="/pse/inscricao" element={<ApplicationSummaryPage />} />
+        <Route path="/pse/inscritos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><ApplicantsListPage /></ProtectedRoute>} />
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />

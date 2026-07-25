@@ -3,6 +3,8 @@ import { Badge } from "../../ui/Badge/Badge";
 import { Button } from "../../ui/Button/Button";
 import { Card } from "../../ui/Card/Card";
 import { Typography } from "../../ui/Typography/Typography";
+import { useAuth } from "../../../app/auth/AuthContext";
+import { PERMISSIONS } from "../../../app/auth/permissions";
 
 const statusStyles = {
   completed: {
@@ -120,10 +122,20 @@ function LocationIcon() {
 
 function TimelineStep({ step, isLast }) {
   const navigate = useNavigate();
+  const { hasPermission } = useAuth();
   const styles = statusStyles[step.status] ?? statusStyles.upcoming;
   const isCurrent = step.status === "current";
   const isCompleted = step.status === "completed";
   const isClickable = Boolean(step.route);
+
+  const handleClick = () => {
+    if (!step.route) return;
+    if (step.id === "application" && hasPermission(PERMISSIONS.VIEW_ADMIN)) {
+      navigate("/pse/inscritos");
+    } else {
+      navigate(step.route);
+    }
+  };
 
   return (
     <div className="flex gap-4">
@@ -150,7 +162,7 @@ function TimelineStep({ step, isLast }) {
       </div>
 
       <div
-        onClick={() => step.route && navigate(step.route)}
+        onClick={handleClick}
         className={`
           min-w-0 flex-1 rounded-[20px] border px-4 py-4 transition-all duration-200
           ${isClickable ? "cursor-pointer hover:-translate-y-[1px] hover:border-primary/40 hover:shadow-md" : ""}
