@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
-import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
-import { Card } from "../../../components/ui/Card/Card";
-import { Badge } from "../../../components/ui/Badge/Badge";
-import { Button } from "../../../components/ui/Button/Button";
-import { Input } from "../../../components/ui/Input/Input";
-import { Select } from "../../../components/ui/Select/Select";
-import { IconButton } from "../../../components/ui/IconButton/IconButton";
+import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
+import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
+import { Card } from "../../../../components/ui/Card/Card";
+import { Badge } from "../../../../components/ui/Badge/Badge";
+import { Button } from "../../../../components/ui/Button/Button";
+import { Input } from "../../../../components/ui/Input/Input";
+import { Select } from "../../../../components/ui/Select/Select";
+import { IconButton } from "../../../../components/ui/IconButton/IconButton";
 import { navigationItems } from "../../home/mocks/home.data";
 
 function BackArrowIcon() {
