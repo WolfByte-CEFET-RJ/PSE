@@ -119,9 +119,11 @@ function LocationIcon() {
 }
 
 function TimelineStep({ step, isLast }) {
+  const navigate = useNavigate();
   const styles = statusStyles[step.status] ?? statusStyles.upcoming;
   const isCurrent = step.status === "current";
   const isCompleted = step.status === "completed";
+  const isClickable = Boolean(step.route);
 
   return (
     <div className="flex gap-4">
@@ -148,8 +150,10 @@ function TimelineStep({ step, isLast }) {
       </div>
 
       <div
+        onClick={() => step.route && navigate(step.route)}
         className={`
           min-w-0 flex-1 rounded-[20px] border px-4 py-4 transition-all duration-200
+          ${isClickable ? "cursor-pointer hover:-translate-y-[1px] hover:border-primary/40 hover:shadow-md" : ""}
           ${isCurrent ? "border-primary/20 bg-primary-light/35 shadow-sm" : "border-border"}
           ${styles.surface}
         `}

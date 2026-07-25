@@ -45,6 +45,7 @@ export const candidateProgress = {
       title: "Inscrição",
       description: "Cadastro concluído com sucesso.",
       status: "completed",
+      route: "/pse/inscricao",
     },
     {
       id: "group-dynamic",
