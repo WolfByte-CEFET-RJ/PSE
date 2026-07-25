@@ -46,6 +46,7 @@ export const candidateProgress = {
       description: "Cadastro concluído com sucesso.",
       status: "completed",
       route: "/pse/inscricao",
+      result: "aprovado",
     },
     {
       id: "group-dynamic",
@@ -53,6 +54,7 @@ export const candidateProgress = {
       description: "Sua participação foi agendada para esta semana.",
       status: "current",
       route: "/dynamic",
+      result: "em_avaliacao",
     },
     {
       id: "interview",
@@ -60,12 +62,14 @@ export const candidateProgress = {
       description: "Aguardando liberação da próxima fase.",
       status: "upcoming",
       route: "/interview",
+      result: null,
     },
     {
       id: "case",
       title: "Case",
       description: "Etapa final de desenvolvimento.",
       status: "upcoming",
+      result: null,
     },
   ],
   nextActivity: {

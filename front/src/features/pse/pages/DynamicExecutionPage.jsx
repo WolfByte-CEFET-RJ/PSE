@@ -10,6 +10,7 @@ import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { navigationItems } from "../../platform/home/mocks/home.data";
 import { EvaluateCandidateModal } from "../components/EvaluateCandidateModal";
 import { useAuth } from "../../../app/auth/AuthContext";
+import { PERMISSIONS } from "../../../app/auth/permissions";
 
 function BackArrowIcon() {
   return (
@@ -42,7 +43,11 @@ const initialChatMessages = [
 export function DynamicExecutionPage() {
   const navigate = useNavigate();
   const { id } = useParams();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+
+  // Avaliadores podem ver a sessão, mas sem os controles de Gestor/Admin
+  // MANAGE_DYNAMIC é exclusivo do Gestor/Admin. EVALUATE_CANDIDATE é de todos os avaliadores.
+  const isAvaliador = hasPermission(PERMISSIONS.EVALUATE_CANDIDATE) && !hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
 
   // Etapas da execução: 'chamada' | 'grupos' | 'avaliacao' | 'concluido'
   const [currentStep, setCurrentStep] = useState("chamada");
@@ -195,11 +200,18 @@ export function DynamicExecutionPage() {
             <div className="flex items-center justify-between border-b border-border/60 pb-4">
               <div>
                 <h3 className="text-lg font-bold text-text-primary">Passo 1: Realizar Chamada de Presença</h3>
-                <p className="text-xs text-text-secondary mt-0.5">Marque os candidatos presentes. Candidatos ausentes serão eliminados da sessão.</p>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  {isAvaliador
+                    ? "Visualizando a chamada de presença registrada pelo gestor."
+                    : "Marque os candidatos presentes. Candidatos ausentes serão eliminados da sessão."}
+                </p>
               </div>
-              <Button variant="primary" onClick={handleFinalizeAttendance}>
-                Finalizar Chamada e Ir para Grupos ➔
-              </Button>
+              {/* Botão de Finalizar Chamada: oculto para Avaliadores */}
+              {!isAvaliador && (
+                <Button variant="primary" onClick={handleFinalizeAttendance}>
+                  Finalizar Chamada e Ir para Grupos ➡
+                </Button>
+              )}
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
@@ -240,17 +252,20 @@ export function DynamicExecutionPage() {
                   Candidatos presentes: {candidates.filter((c) => c.isPresent).length} • Ausentes eliminados: {candidates.filter((c) => !c.isPresent).length}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <Button variant="secondary" onClick={() => setCurrentStep("chamada")}>
-                  ✏️ Reabrir Chamada
-                </Button>
-                <Button variant="secondary" onClick={handleRandomizeGroups}>
-                  🎲 Sorteio Aleatório
-                </Button>
-                <Button variant="primary" onClick={() => setCurrentStep("avaliacao")}>
-                  Iniciar Avaliação ➔
-                </Button>
-              </div>
+              {/* Botões de controle de grupos: ocultos para Avaliadores */}
+              {!isAvaliador && (
+                <div className="flex items-center gap-2">
+                  <Button variant="secondary" onClick={() => setCurrentStep("chamada")}>
+                    ✏️ Reabrir Chamada
+                  </Button>
+                  <Button variant="secondary" onClick={handleRandomizeGroups}>
+                    🎲 Sorteio Aleatório
+                  </Button>
+                  <Button variant="primary" onClick={() => setCurrentStep("avaliacao")}>
+                    Iniciar Avaliação ➔
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="grid gap-6 md:grid-cols-2">
