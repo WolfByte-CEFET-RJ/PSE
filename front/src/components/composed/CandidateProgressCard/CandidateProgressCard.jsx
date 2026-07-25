@@ -129,6 +129,16 @@ function TimelineStep({ step, isLast }) {
   const isCompleted = step.status === "completed";
   const isClickable = Boolean(step.route);
 
+  // Micro-badge de resultado por etapa
+  // result pode ser: 'aprovado' | 'em_avaliacao' | 'aguardando' | null
+  const resultConfig = {
+    aprovado: { label: "Aprovado ✅", className: "bg-success text-white" },
+    reprovado: { label: "Não aprovado ❌", className: "bg-error-light text-error" },
+    em_avaliacao: { label: "Em avaliação ⏳", className: "bg-warning-light text-warning-dark" },
+    aguardando: { label: "Aguardando 🕑", className: "bg-surface-muted text-text-secondary" },
+  };
+  const resultBadge = step.result ? resultConfig[step.result] : null;
+
   const handleClick = () => {
     if (!step.route) return;
     if (step.id === "application" && hasPermission(PERMISSIONS.VIEW_ADMIN)) {
@@ -176,7 +186,7 @@ function TimelineStep({ step, isLast }) {
         `}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <Typography variant="h3" className={`text-[18px] ${styles.text}`}>
               {step.title}
             </Typography>
@@ -190,7 +200,15 @@ function TimelineStep({ step, isLast }) {
             ) : null}
           </div>
 
-          {isCurrent ? <Badge variant="primary">Em andamento</Badge> : null}
+          <div className="flex flex-col items-end gap-1.5 shrink-0">
+            {isCurrent ? <Badge variant="primary">Em andamento</Badge> : null}
+            {/* Micro-badge de resultado por etapa (só aparece se houver resultado) */}
+            {resultBadge ? (
+              <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${resultBadge.className}`}>
+                {resultBadge.label}
+              </span>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

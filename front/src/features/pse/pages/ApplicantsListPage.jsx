@@ -40,7 +40,7 @@ function SearchIcon() {
 }
 
 // Lista simulada de candidatos inscritos no PSE
-const mockApplicants = [
+const initialApplicants = [
   {
     id: "1",
     name: "João Silva",
@@ -49,6 +49,7 @@ const mockApplicants = [
     team: "WolfByte (IA & Web)",
     date: "01/06/2026",
     initials: "JS",
+    status: "aprovado",
   },
   {
     id: "2",
@@ -58,6 +59,7 @@ const mockApplicants = [
     team: "WolfBotz (Robótica)",
     date: "01/06/2026",
     initials: "MS",
+    status: "pendente",
   },
   {
     id: "3",
@@ -67,6 +69,7 @@ const mockApplicants = [
     team: "RocketWolf (Aeroespacial)",
     date: "02/06/2026",
     initials: "CE",
+    status: "pendente",
   },
   {
     id: "4",
@@ -76,6 +79,7 @@ const mockApplicants = [
     team: "WolfByte (IA & Web)",
     date: "02/06/2026",
     initials: "AO",
+    status: "aprovado",
   },
   {
     id: "5",
@@ -85,6 +89,7 @@ const mockApplicants = [
     team: "FótonWolf (Optoeletrônica)",
     date: "03/06/2026",
     initials: "PH",
+    status: "reprovado",
   },
   {
     id: "6",
@@ -94,6 +99,7 @@ const mockApplicants = [
     team: "Gestão Operacional",
     date: "03/06/2026",
     initials: "LF",
+    status: "pendente",
   },
 ];
 
@@ -108,11 +114,26 @@ const teamFilterOptions = [
 
 export function ApplicantsListPage() {
   const navigate = useNavigate();
+  const [applicants, setApplicants] = useState(initialApplicants);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("Todos");
+  const [selectedStatus, setSelectedStatus] = useState("Todos");
 
-  // Filtra candidatos por busca de texto e por equipe selecionada
-  const filteredApplicants = mockApplicants.filter((applicant) => {
+  // Altera o status de um candidato (aprovado, reprovado, pendente)
+  const handleStatusChange = (id, newStatus) => {
+    setApplicants((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
+    );
+  };
+
+  const statusBadgeMap = {
+    aprovado: { label: "Aprovado ✅", variant: "success" },
+    reprovado: { label: "Reprovado ❌", variant: "danger" },
+    pendente: { label: "Pendente ⏳", variant: "warning" },
+  };
+
+  // Filtra candidatos por busca de texto, equipe selecionada e status
+  const filteredApplicants = applicants.filter((applicant) => {
     const matchesSearch =
       applicant.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       applicant.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -121,7 +142,10 @@ export function ApplicantsListPage() {
     const matchesTeam =
       selectedTeam === "Todos" || applicant.team === selectedTeam;
 
-    return matchesSearch && matchesTeam;
+    const matchesStatus =
+      selectedStatus === "Todos" || applicant.status === selectedStatus.toLowerCase();
+
+    return matchesSearch && matchesTeam && matchesStatus;
   });
 
   return (
@@ -175,6 +199,26 @@ export function ApplicantsListPage() {
 
           </div>
 
+          {/* Filtro por Status da Inscrição */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            <span className="text-xs font-bold text-text-secondary shrink-0">Status:</span>
+            {["Todos", "Pendente", "Aprovado", "Reprovado"].map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setSelectedStatus(status)}
+                className={`
+                  shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200
+                  ${selectedStatus === status
+                    ? "bg-primary text-white shadow-sm"
+                    : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
+                `}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+
           {/* Filtro por Equipes */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 scrollbar-none">
             {teamFilterOptions.map((team) => (
@@ -201,7 +245,12 @@ export function ApplicantsListPage() {
             filteredApplicants.map((applicant) => (
               <Card
                 key={applicant.id}
-                className="flex flex-col justify-between gap-4 p-5 hover:border-primary/40 transition-all duration-200"
+                className={`
+                  flex flex-col justify-between gap-4 p-5 transition-all duration-200
+                  ${applicant.status === 'aprovado' ? 'hover:border-success/50' : ''}
+                  ${applicant.status === 'reprovado' ? 'opacity-75 hover:border-error/40' : ''}
+                  ${applicant.status === 'pendente' ? 'hover:border-primary/40' : ''}
+                `}
               >
                 <div className="flex items-start gap-3.5">
                   <Avatar initials={applicant.initials} size="md" />
@@ -211,7 +260,12 @@ export function ApplicantsListPage() {
                       <h3 className="font-bold text-text-primary text-base truncate">
                         {applicant.name}
                       </h3>
-                      <Badge variant="success">Concluído</Badge>
+                      {/* Badge de status dinâmico baseado no estado real do candidato */}
+                      {statusBadgeMap[applicant.status] ? (
+                        <Badge variant={statusBadgeMap[applicant.status].variant}>
+                          {statusBadgeMap[applicant.status].label}
+                        </Badge>
+                      ) : null}
                     </div>
 
                     <p className="text-xs text-text-secondary mt-0.5 truncate">
@@ -226,13 +280,36 @@ export function ApplicantsListPage() {
 
                 <div className="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-text-secondary">
                   <span>Inscrito em: {applicant.date}</span>
-                  <Button
-                    variant="ghost"
-                    className="text-xs py-1.5 px-3 min-h-0 text-primary font-bold"
-                    onClick={() => alert(`Visualizando detalhes de ${applicant.name}`)}
-                  >
-                    Ver Ficha ➔
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {/* Botões de Aprovar / Rejeitar por candidato */}
+                    {applicant.status !== 'aprovado' && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2.5 min-h-0 text-success font-bold"
+                        onClick={() => handleStatusChange(applicant.id, 'aprovado')}
+                      >
+                        Aprovar ✅
+                      </Button>
+                    )}
+                    {applicant.status !== 'reprovado' && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2.5 min-h-0 text-error font-bold"
+                        onClick={() => handleStatusChange(applicant.id, 'reprovado')}
+                      >
+                        Reprovar ❌
+                      </Button>
+                    )}
+                    {applicant.status !== 'pendente' && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2.5 min-h-0 text-text-secondary font-bold"
+                        onClick={() => handleStatusChange(applicant.id, 'pendente')}
+                      >
+                        ↺ Desfazer
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </Card>
             ))
