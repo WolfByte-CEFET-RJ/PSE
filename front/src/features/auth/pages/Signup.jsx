@@ -1,17 +1,21 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Card } from "../../../components/ui/Card/Card";
 import { Input } from "../../../components/ui/Input/Input";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
+// Importa a função de cadastro real e o dicionário de erros do Firebase
+import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
 
 export function Signup() {
+  const navigate = useNavigate();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [Matricula, setMatricula] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false); // Controla o estado de envio do formulário
   const [telefone, setTelefone] = useState("");
   const [neurodivergenteSelecionado, setNeurodivergenteSelecionado] =
     useState("");
@@ -56,10 +60,13 @@ export function Signup() {
     { value: "outro", label: "Outro" },
   ];
 
-  function handleSubmit(e) {
+  // Função assíncrona: precisa de async/await porque o Firebase
+  // leva alguns milissegundos para criar a conta na nuvem
+  async function handleSubmit(e) {
     e.preventDefault();
     setError("");
 
+    // Validações locais antes de chamar o Firebase
     if (password.length < 6) {
       setError("A senha deve ter ao menos 6 caracteres.");
       return;
@@ -69,11 +76,34 @@ export function Signup() {
       return;
     }
 
-    // TODO: integrar com API de cadastro (fetch/axios)
-    const payload = { name, email, password, matricula: Matricula, team };
-    console.log("signup", payload);
-    alert("Conta criada (simulação): " + email);
-    // Opcional: redirecionar para "/login" após sucesso
+    setLoading(true); // Desabilita o botão para evitar duplo clique
+
+    try {
+      // Chama a função real do Firebase (criada no authService.js)
+      // Ela cria a conta no Auth E salva o perfil no Firestore
+      await cadastrarUsuario({
+        name,
+        email,
+        password,
+        matricula:       Matricula,
+        telefone,
+        team,
+        genero:          generoSelecionado,
+        pcd:             PCDSelecionado,
+        neurodivergente: neurodivergenteSelecionado,
+      });
+
+      // Deu tudo certo! Redireciona para a tela de login
+      navigate('/login');
+
+    } catch (erro) {
+      // Traduz o erro técnico do Firebase para uma mensagem amigável em PT-BR
+      const mensagem = ERROS_FIREBASE[erro.code] || 'Erro ao criar conta. Tente novamente.';
+      setError(mensagem);
+    } finally {
+      // Sempre reativa o botão, seja sucesso ou erro
+      setLoading(false);
+    }
   }
 
   return (
@@ -219,8 +249,9 @@ export function Signup() {
             {error && <p className="text-sm text-error mt-1">{error}</p>}
 
             <div className="mt-2">
-              <Button type="submit" fullWidth>
-                Cadastre-se
+              {/* O botão fica desabilitado enquanto o Firebase processa o cadastro */}
+              <Button type="submit" fullWidth disabled={loading}>
+                {loading ? 'Criando conta...' : 'Cadastre-se'}
               </Button>
             </div>
 
