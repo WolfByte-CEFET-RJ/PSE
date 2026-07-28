@@ -6,13 +6,15 @@ import { Button } from "../../../../components/ui/Button/Button"
 import { navigationItems } from "../../home/mocks/home.data"
 import { useAuth } from "../../../../app/auth/AuthContext"
 import { ROLES } from "../../../../app/auth/roles"
-import { ProfileIcon } from "../../../../components/icons/icons" //Exemplo de icone
+import { ProfileIcon } from "../../../../components/icons/icons"
 import { MetricsCard } from "../../../../components/composed/MetricsCard/MetricsCard"
-import { AnalyticsPanel } from "../../../../components/composed/AnalyticsPanel/AnalyticsPanel"
+// Importa a função real de logout do Firebase
+import { fazerLogout } from "../../../../app/services/authService"
 
 export const ProfilePage = () => {
   const navigate = useNavigate();
-  const { currentRole, switchRole } = useAuth();
+  // Pega o usuário logado e o cargo do contexto global (AuthContext)
+  const { user, currentRole, switchRole } = useAuth();
 
   const analyticsMetrics = [
     { label: 'Check-ins realizados', value: '10' },
@@ -29,9 +31,11 @@ export const ProfilePage = () => {
             <div className="flex justify-center items-center rounded-full bg-blue-200 w-32 aspect-square">
               <ProfileIcon />
             </div>
-            <div className="flex flex-col justify-center">
-              <h2 className="text-xl font-bold">Nome Sobrenome</h2>
-              <p className="text-sm text-text-secondary font-medium">Matricula: {`${Math.floor(Math.random() * 10000000)}`}ABC</p>
+            <div className="flex flex-col justify-center items-center">
+              {/* Exibe o nome real do usuário logado vindo do Firestore */}
+              <h2 className="text-xl font-bold">{user?.name ?? 'Usuário'}</h2>
+              {/* Exibe a matrícula real do usuário logado vindo do Firestore */}
+              <p className="text-sm text-text-secondary font-medium">Matrícula: {user?.matricula ?? '---'}</p>
             </div>
           </div>
 
@@ -88,11 +92,16 @@ export const ProfilePage = () => {
           </div>
         </Card>
 
-        {/* Botão de deslogar (leva para a tela de login) */}
+        {/* Botão de logout real — chama o Firebase e redireciona para /login */}
         <Button
           variant="ghost"
           className="text-warning font-bold mt-2 hover:bg-warning-light/50"
-          onClick={() => navigate('/login')}
+          onClick={async () => {
+            // fazerLogout() encerra a sessão no Firebase.
+            // O onAuthStateChanged no AuthContext detecta isso e limpa o user.
+            await fazerLogout();
+            navigate('/login');
+          }}
         >
           Sair da conta
         </Button>
