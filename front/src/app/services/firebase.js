@@ -12,23 +12,23 @@
 // Como usar em outros arquivos:
 //   import { auth, db } from '../services/firebase';
 //
-// ⚠️ Este arquivo é criado UMA VEZ e nunca mais modificado.
+// Este arquivo é criado UMA VEZ e nunca mais modificado.
 // ============================================================
 
 import { initializeApp } from 'firebase/app';
-import { getAuth }       from 'firebase/auth';
-import { getFirestore }  from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
 
 // Configuração do projeto Firebase.
 // Os valores vêm do arquivo .env.local (ficam ocultos no código).
 // O prefixo VITE_ é obrigatório para o Vite conseguir ler as variáveis.
 const firebaseConfig = {
-  apiKey:            import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain:        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId:         import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket:     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId:             import.meta.env.VITE_FIREBASE_APP_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
 // 1. Inicializa o Firebase com as configurações acima.

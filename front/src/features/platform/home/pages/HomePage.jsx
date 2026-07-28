@@ -34,45 +34,9 @@ export function HomePage() {
             actionLabel={candidateProgress.actionLabel}
           />
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {eventCards.map((event) => (
-              <EventCard
-                key={event.title}
-                type={event.type}
-                title={event.title}
-                date={event.date}
-                buttonText={event.buttonText}
-              />
-            ))}
-          </div>
 
-          <CalendarCard
-            title="Agenda rápida"
-            subtitle="Resumo visual das próximas atividades"
-          >
-            <div className="grid gap-3">
-              <div className="rounded-lg border border-border bg-background p-4">
-                <p className="text-sm font-semibold text-primary">Segunda</p>
-                <p className="mt-1 text-sm text-text-secondary">
-                  Dinâmica em grupo no período da tarde.
-                </p>
-              </div>
 
-              <div className="rounded-lg border border-border bg-background p-4">
-                <p className="text-sm font-semibold text-primary">Quarta</p>
-                <p className="mt-1 text-sm text-text-secondary">
-                  Feedback parcial da etapa anterior.
-                </p>
-              </div>
 
-              <div className="rounded-lg border border-border bg-background p-4">
-                <p className="text-sm font-semibold text-primary">Sexta</p>
-                <p className="mt-1 text-sm text-text-secondary">
-                  Atualização do progresso do processo seletivo.
-                </p>
-              </div>
-            </div>
-          </CalendarCard>
         </section>
       </div>
 
