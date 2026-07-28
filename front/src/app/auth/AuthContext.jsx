@@ -107,20 +107,12 @@ export function AuthProvider({ children }) {
     return () => unsubscribe();
   }, []); // [] = roda só uma vez quando o app inicializa
 
-  // ─── Tela de Carregamento ────────────────────────────────────
-  // Enquanto o Firebase ainda está verificando a sessão (~1 segundo),
-  // mostramos uma tela neutra para evitar "piscar" ou redirecionar errado.
-  if (carregando) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <p className="text-sm text-text-secondary animate-pulse">Carregando...</p>
-      </div>
-    );
-  }
-
   // ─── Sistema de Permissões (RBAC) ───────────────────────────
+  // ⚠️ IMPORTANTE: Todos os hooks (useMemo) devem ficar AQUI,
+  // ANTES de qualquer return antecipado (if carregando).
+  // Regra do React: hooks sempre precisam rodar na mesma ordem!
+
   // Calcula as permissões com base no cargo atual do usuário.
-  // useMemo evita recalcular desnecessariamente a cada render.
   const permissions = useMemo(() => {
     return ROLE_PERMISSIONS[currentRole] ?? [];
   }, [currentRole]);
@@ -161,6 +153,18 @@ export function AuthProvider({ children }) {
     hasAnyPermission,
     switchRole,
   }), [user, currentRole, activeStageId, permissions]);
+
+  // ─── Tela de Carregamento ────────────────────────────────────
+  // Só AGORA (depois de todos os hooks) podemos fazer o return antecipado.
+  // Enquanto o Firebase ainda verifica a sessão (~1 segundo),
+  // mostramos uma tela neutra para evitar "piscar" ou redirecionar errado.
+  if (carregando) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando...</p>
+      </div>
+    );
+  }
 
   return (
     <AuthContext.Provider value={contextValue}>
