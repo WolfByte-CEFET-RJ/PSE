@@ -1,32 +1,143 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+// ============================================================
+// AuthContext.jsx
+// Contexto global de autenticação do sistema PSE.
+//
+// O que ele faz:
+//   - "Vigia" o estado de login do Firebase 24/7 (onAuthStateChanged)
+//   - Quando alguém loga → busca o perfil real no Firestore e
+//     disponibiliza os dados para todo o app
+//   - Quando alguém desloga → limpa os dados do usuário
+//   - Mantém o sistema de RBAC (permissões por cargo)
+//
+// Qualquer tela pode acessar os dados do usuário logado com:
+//   const { user, currentRole, hasPermission } = useAuth();
+// ============================================================
+
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+// useEffect: executa código quando o componente é montado (iniciado)
+
+import { onAuthStateChanged } from 'firebase/auth';
+// onAuthStateChanged: "vigia" que avisa quando o estado de login muda
+
+import { doc, getDoc } from 'firebase/firestore';
+// doc: referência para um documento no Firestore
+// getDoc: busca os dados de um documento no Firestore
+
+import { auth, db } from '../services/firebase';
+// auth e db: os dois serviços do Firebase configurados em firebase.js
+
 import { ROLES, ROLE_PERMISSIONS, ROLE_LABELS } from './roles';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  // ─── Estados do contexto ────────────────────────────────────
+
+  // Dados do usuário logado (null = ninguém logado)
+  const [user, setUser] = useState(null);
+
+  // Cargo/perfil ativo (trainee, gestor, admin etc.)
   const [currentRole, setCurrentRole] = useState(ROLES.TRAINEE);
-  const [activeStageId, setActiveStageId] = useState("group-dynamic");
 
-  const [user, setUser] = useState({
-    id: '1',
-    name: 'Rafael Souza',
-    email: 'rafael@pse.com.br',
-  });
+  // Etapa ativa no PSE (usada para navegação de processo seletivo)
+  const [activeStageId, setActiveStageId] = useState('group-dynamic');
 
+  // Controla se o Firebase ainda está verificando a sessão.
+  // Enquanto 'carregando' for true, exibimos uma tela de espera
+  // para evitar que o usuário veja um "piscar" de tela ou seja
+  // redirecionado errado antes de sabermos quem está logado.
+  const [carregando, setCarregando] = useState(true);
+
+  // ─── Vigia de Sessão do Firebase ────────────────────────────
+  // useEffect com [] = executa UMA VEZ quando o app abre.
+  // Fica ativo em segundo plano o tempo todo (como um listener de evento).
+  useEffect(() => {
+    // onAuthStateChanged retorna uma função de "cancelamento" (unsubscribe).
+    // Guardamos ela para cancelar o listener quando o componente for destruído.
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (firebaseUser) {
+        // ✅ TEM alguém logado!
+        // Busca o perfil completo no Firestore usando o UID do usuário.
+        // doc(db, 'users', firebaseUser.uid) = "na coleção users, o documento cujo
+        //   ID é o UID do usuário logado"
+        const docRef = doc(db, 'users', firebaseUser.uid);
+        const docSnap = await getDoc(docRef);
+
+        if (docSnap.exists()) {
+          // Perfil encontrado no banco! Pega os dados.
+          const perfil = docSnap.data();
+
+          // Atualiza o estado global com os dados REAIS do usuário
+          setUser({
+            id:             firebaseUser.uid,
+            name:           perfil.nome,
+            email:          perfil.email,
+            matricula:      perfil.matricula,
+            telefone:       perfil.telefone,
+            teams:          perfil.equipes  ?? [],
+            genero:         perfil.genero,
+            pcd:            perfil.pcd,
+            neurodivergente: perfil.neurodivergente,
+            cargo:          perfil.cargo,
+            status:         perfil.status,
+          });
+
+          // Define o cargo real do usuário no sistema RBAC
+          // (trainee, gestor, admin etc. → vem do banco, não é fixo!)
+          setCurrentRole(perfil.cargo ?? ROLES.TRAINEE);
+        } else {
+          // UID existe no Auth mas não tem perfil no Firestore.
+          // Situação rara (ex: o documento foi deletado manualmente).
+          console.warn('[AuthContext] Usuário autenticado mas sem perfil no Firestore!');
+          setUser(null);
+        }
+      } else {
+        // 🔴 Ninguém logado (ou acabou de fazer logout)
+        // Limpa todos os dados do usuário no estado global
+        setUser(null);
+        setCurrentRole(ROLES.TRAINEE);
+      }
+
+      // Firebase terminou de verificar → podemos mostrar o app!
+      setCarregando(false);
+    });
+
+    // Função de limpeza: cancela o listener quando o AuthProvider
+    // for desmontado (evita vazamento de memória)
+    return () => unsubscribe();
+  }, []); // [] = roda só uma vez quando o app inicializa
+
+  // ─── Tela de Carregamento ────────────────────────────────────
+  // Enquanto o Firebase ainda está verificando a sessão (~1 segundo),
+  // mostramos uma tela neutra para evitar "piscar" ou redirecionar errado.
+  if (carregando) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando...</p>
+      </div>
+    );
+  }
+
+  // ─── Sistema de Permissões (RBAC) ───────────────────────────
+  // Calcula as permissões com base no cargo atual do usuário.
+  // useMemo evita recalcular desnecessariamente a cada render.
   const permissions = useMemo(() => {
     return ROLE_PERMISSIONS[currentRole] ?? [];
   }, [currentRole]);
 
+  // Verifica se o usuário tem UMA permissão específica
   const hasPermission = (permission) => {
     if (!permission) return true;
     return permissions.includes(permission);
   };
 
+  // Verifica se o usuário tem pelo menos UMA das permissões da lista
   const hasAnyPermission = (permissionArray = []) => {
     if (permissionArray.length === 0) return true;
     return permissionArray.some((perm) => permissions.includes(perm));
   };
 
+  // Permite trocar o cargo manualmente (usado no seletor de perfil do Admin)
   const switchRole = (newRole) => {
     if (ROLES[newRole.toUpperCase()] || Object.values(ROLES).includes(newRole)) {
       setCurrentRole(newRole);
@@ -36,8 +147,12 @@ export function AuthProvider({ children }) {
     }
   };
 
+  // ─── Valor do Contexto ───────────────────────────────────────
+  // Tudo que fica disponível para qualquer tela do app via useAuth()
   const contextValue = useMemo(() => ({
-    user: { ...user, role: currentRole, roleLabel: ROLE_LABELS[currentRole] },
+    user: user
+      ? { ...user, role: currentRole, roleLabel: ROLE_LABELS[currentRole] }
+      : null,
     currentRole,
     activeStageId,
     setActiveStageId,
@@ -54,6 +169,8 @@ export function AuthProvider({ children }) {
   );
 }
 
+// Hook personalizado para acessar o contexto facilmente em qualquer tela:
+//   const { user } = useAuth();
 export function useAuth() {
   const context = useContext(AuthContext);
 
@@ -63,3 +180,4 @@ export function useAuth() {
 
   return context;
 }
+
