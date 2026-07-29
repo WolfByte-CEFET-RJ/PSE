@@ -1,25 +1,37 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { Card } from "../../../components/ui/Card/Card";
 import { Input } from "../../../components/ui/Input/Input";
+import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
 // Importa a função de cadastro real e o dicionário de erros do Firebase
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
+import { signupSchema } from "../schemas/signupSchema";
 
 export function Signup() {
   const navigate = useNavigate();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [Matricula, setMatricula] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false); // Controla o estado de envio do formulário
-  const [telefone, setTelefone] = useState("");
-  const [neurodivergenteSelecionado, setNeurodivergenteSelecionado] =
-    useState("");
-  const [PCDSelecionado, setPCDSelecionado] = useState("");
+  const [firebaseError, setFirebaseError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const {
+    register,
+    handleSubmit,
+    watch,
+    trigger,
+    formState: { errors },
+  } = useForm({
+    resolver: zodResolver(signupSchema),
+    mode: 'onChange',
+  });
+
+  // Revalida o campo confirmPassword sempre que a senha muda
+  const passwordValue = watch('password');
+  useEffect(() => {
+    trigger('confirmPassword');
+  }, [passwordValue, trigger]);
 
   const PCDOptions = [
     { value: "sim", label: "Sim" },
@@ -34,8 +46,6 @@ export function Signup() {
     { value: "nao", label: "Não" },
   ];
 
-  //dados mocados para o select de equipes
-  const [team, setTeam] = useState("");
   const teams = [
     { value: "WolfByteIA", label: "WolfByte - IA" },
     { value: "WolfByteWeb", label: "WolfByte - Web" },
@@ -52,45 +62,43 @@ export function Signup() {
     { value: "WolfBotzMiniSumo", label: "WolfBotz - Mini Sumô" },
   ];
 
-  //dados mocados para select de genero
-  const [generoSelecionado, setGeneroSelecionado] = useState("");
   const genero = [
     { value: "masculino", label: "Masculino" },
     { value: "feminino", label: "Feminino" },
     { value: "outro", label: "Outro" },
   ];
 
+  // Máscara de telefone: formata automaticamente enquanto digita
+  function formatarTelefone(valor) {
+    const digitos = valor.replace(/\D/g, '').slice(0, 11);
+    if (digitos.length === 0) return '';
+    if (digitos.length <= 2) return `(${digitos}`;
+    if (digitos.length <= 7) return `(${digitos.slice(0, 2)}) ${digitos.slice(2)}`;
+    return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
+  }
+
+  // Guarda o register do telefone para interceptar o onChange com a máscara
+  const telefoneField = register('telefone');
+
   // Função assíncrona: precisa de async/await porque o Firebase
   // leva alguns milissegundos para criar a conta na nuvem
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setError("");
-
-    // Validações locais antes de chamar o Firebase
-    if (password.length < 6) {
-      setError("A senha deve ter ao menos 6 caracteres.");
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError("As senhas não coincidem.");
-      return;
-    }
-
-    setLoading(true); // Desabilita o botão para evitar duplo clique
+  async function onSubmit(data) {
+    setFirebaseError("");
+    setLoading(true);
 
     try {
       // Chama a função real do Firebase (criada no authService.js)
       // Ela cria a conta no Auth E salva o perfil no Firestore
       await cadastrarUsuario({
-        name,
-        email,
-        password,
-        matricula:       Matricula,
-        telefone,
-        team,
-        genero:          generoSelecionado,
-        pcd:             PCDSelecionado,
-        neurodivergente: neurodivergenteSelecionado,
+        name:            data.name,
+        email:           data.email,
+        password:        data.password,
+        matricula:       data.matricula,
+        telefone:        data.telefone,
+        team:            data.team,
+        genero:          data.genero,
+        pcd:             data.pcd,
+        neurodivergente: data.neurodivergente,
       });
 
       // Deu tudo certo! Redireciona para a tela de login
@@ -99,7 +107,7 @@ export function Signup() {
     } catch (erro) {
       // Traduz o erro técnico do Firebase para uma mensagem amigável em PT-BR
       const mensagem = ERROS_FIREBASE[erro.code] || 'Erro ao criar conta. Tente novamente.';
-      setError(mensagem);
+      setFirebaseError(mensagem);
     } finally {
       // Sempre reativa o botão, seja sucesso ou erro
       setLoading(false);
@@ -115,7 +123,7 @@ export function Signup() {
             Cadastre-se para acessar o sistema
           </p>
 
-          <form className="mt-6 grid gap-4" onSubmit={handleSubmit}>
+          <form className="mt-6 grid gap-4" onSubmit={handleSubmit(onSubmit)} noValidate>
             <label>
               <span className="mb-2 text-xs font-semibold text-text-secondary">
                 Nome
@@ -123,10 +131,9 @@ export function Signup() {
               <Input
                 type="text"
                 placeholder="Seu nome completo"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
+                {...register("name")}
               />
+              {errors.name && <p className="mt-1 text-xs text-error">{errors.name.message}</p>}
             </label>
 
             <label>
@@ -136,10 +143,9 @@ export function Signup() {
               <Input
                 type="text"
                 placeholder="1234567ABC"
-                value={Matricula}
-                onChange={(e) => setMatricula(e.target.value)}
-                required
+                {...register("matricula")}
               />
+              {errors.matricula && <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>}
             </label>
 
             <label>
@@ -149,10 +155,14 @@ export function Signup() {
               <Input
                 type="text"
                 placeholder="(00) 91234-5678"
-                value={telefone}
-                onChange={(e) => setTelefone(e.target.value)}
-                required
+                maxLength={15}
+                {...telefoneField}
+                onChange={(e) => {
+                  e.target.value = formatarTelefone(e.target.value);
+                  telefoneField.onChange(e);
+                }}
               />
+              {errors.telefone && <p className="mt-1 text-xs text-error">{errors.telefone.message}</p>}
             </label>
 
             <label>
@@ -161,11 +171,10 @@ export function Signup() {
               </span>
               <Select
                 options={neurodivergenteOptions}
-                value={neurodivergenteSelecionado}
-                onChange={(e) => setNeurodivergenteSelecionado(e.target.value)}
-                required
                 placeholder="Escolha sua condição"
+                {...register("neurodivergente")}
               />
+              {errors.neurodivergente && <p className="mt-1 text-xs text-error">{errors.neurodivergente.message}</p>}
             </label>
 
             <label>
@@ -174,11 +183,10 @@ export function Signup() {
               </span>
               <Select
                 options={PCDOptions}
-                value={PCDSelecionado}
-                onChange={(e) => setPCDSelecionado(e.target.value)}
-                required
                 placeholder="Escolha sua condição"
+                {...register("pcd")}
               />
+              {errors.pcd && <p className="mt-1 text-xs text-error">{errors.pcd.message}</p>}
             </label>
 
             <label>
@@ -187,11 +195,10 @@ export function Signup() {
               </span>
               <Select
                 options={teams}
-                value={team}
-                onChange={(e) => setTeam(e.target.value)}
-                required
                 placeholder="Escolha uma equipe"
+                {...register("team")}
               />
+              {errors.team && <p className="mt-1 text-xs text-error">{errors.team.message}</p>}
             </label>
 
             <label>
@@ -200,11 +207,10 @@ export function Signup() {
               </span>
               <Select
                 options={genero}
-                value={generoSelecionado}
-                onChange={(e) => setGeneroSelecionado(e.target.value)}
-                required
                 placeholder="Escolha seu gênero"
+                {...register("genero")}
               />
+              {errors.genero && <p className="mt-1 text-xs text-error">{errors.genero.message}</p>}
             </label>
 
             <label>
@@ -214,39 +220,34 @@ export function Signup() {
               <Input
                 type="email"
                 placeholder="seu@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
+                {...register("email")}
               />
+              {errors.email && <p className="mt-1 text-xs text-error">{errors.email.message}</p>}
             </label>
 
             <label>
               <span className="mb-2 text-xs font-semibold text-text-secondary">
                 Senha
               </span>
-              <Input
-                type="password"
+              <PasswordInput
                 placeholder="Crie uma senha"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
+                {...register("password")}
               />
+              {errors.password && <p className="mt-1 text-xs text-error">{errors.password.message}</p>}
             </label>
 
             <label>
               <span className="mb-2 text-xs font-semibold text-text-secondary">
                 Confirmar senha
               </span>
-              <Input
-                type="password"
+              <PasswordInput
                 placeholder="Confirme sua senha"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
+                {...register("confirmPassword")}
               />
+              {errors.confirmPassword && <p className="mt-1 text-xs text-error">{errors.confirmPassword.message}</p>}
             </label>
 
-            {error && <p className="text-sm text-error mt-1">{error}</p>}
+            {firebaseError && <p className="text-sm text-error mt-1">{firebaseError}</p>}
 
             <div className="mt-2">
               {/* O botão fica desabilitado enquanto o Firebase processa o cadastro */}

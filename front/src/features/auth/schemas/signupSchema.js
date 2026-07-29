@@ -1,0 +1,56 @@
+import { z } from 'zod'
+
+export const signupSchema = z.object({
+  name: z
+    .string()
+    .min(1, 'O nome é obrigatório.')
+    .min(3, 'O nome deve ter ao menos 3 caracteres.'),
+
+  matricula: z
+    .string()
+    .min(1, 'A matrícula é obrigatória.')
+    .regex(
+      /^\d{7}[A-Za-z]{3,4}$/,
+      'Formato inválido. (ex: 1234567BCC).'
+    ),
+
+  telefone: z
+    .string()
+    .min(1, 'O telefone é obrigatório.')
+    .regex(
+      /^\(\d{2}\) \d{4,5}-\d{4}$/,
+      'Formato inválido. Use (XX) XXXXX-XXXX.'
+    ),
+
+  neurodivergente: z
+    .string()
+    .min(1, 'Selecione uma opção.'),
+
+  pcd: z
+    .string()
+    .min(1, 'Selecione uma opção.'),
+
+  team: z
+    .string()
+    .min(1, 'Selecione uma equipe.'),
+
+  genero: z
+    .string()
+    .min(1, 'Selecione um gênero.'),
+
+  email: z
+    .string()
+    .min(1, 'O e-mail é obrigatório.')
+    .email('Formato de e-mail inválido.'),
+
+  password: z
+    .string()
+    .min(6, 'A senha deve ter ao menos 6 caracteres.'),
+
+  confirmPassword: z
+    .string()
+    .min(1, 'Confirme sua senha.'),
+}).refine((data) => data.password === data.confirmPassword, {
+  message: 'As senhas não coincidem.',
+  path: ['confirmPassword'],
+})
