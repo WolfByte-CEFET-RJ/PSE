@@ -12,7 +12,7 @@ export function DemandsPage() {
         <Card>
           <h2 className="font-headline text-2xl font-bold text-text-primary">Central de demandas</h2>
           <p className="mt-2 text-text-secondary">
-            Aqui voce podera acompanhar tarefas, pendencias e atividades da plataforma.
+            Acompanhe as demandas da plataforma e atividades operacionais.
           </p>
         </Card>
       </div>
@@ -21,3 +21,5 @@ export function DemandsPage() {
     </main>
   )
 }
+
+

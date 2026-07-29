@@ -3,16 +3,39 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Card } from '../../../components/ui/Card/Card'
 import { Input } from '../../../components/ui/Input/Input'
 import { Button } from '../../../components/ui/Button/Button'
+// Importa a função de login real e o dicionário de erros do Firebase
+import { fazerLogin, ERROS_FIREBASE } from '../../../app/services/authService'
 
 export function Login() {
-  const [matricula, setMatricula] = useState('')
+  // ATENÇÃO: O Firebase Auth usa E-MAIL para autenticar, não matrícula.
+  // Por isso trocamos o campo de matrícula por e-mail no formulário.
+  // No futuro, podemos buscar o e-mail pelo número de matrícula se necessário.
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [error, setError] = useState('')      // Mensagem de erro ao fazer login
+  const [loading, setLoading] = useState(false) // Controla o estado do botão
   const navigate = useNavigate()
 
-  function handleSubmit(e) {
+  // Função assíncrona: espera a resposta do Firebase antes de continuar
+  async function handleSubmit(e) {
     e.preventDefault()
-    // Simula o login com sucesso e leva o usuário para a Home
-    navigate('/home')
+    setError('')
+    setLoading(true)
+
+    try {
+      // Chama a função real de login do authService.js
+      await fazerLogin(email, password)
+
+      // Deu certo! Redireciona para a Home
+      navigate('/home')
+
+    } catch (erro) {
+      // Traduz o código de erro técnico do Firebase para PT-BR
+      const mensagem = ERROS_FIREBASE[erro.code] || 'Erro ao fazer login. Tente novamente.'
+      setError(mensagem)
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -26,12 +49,12 @@ export function Login() {
 
           <form className="mt-6 grid gap-4" onSubmit={handleSubmit}>
             <label className="block">
-              <span className="mb-2 text-xs font-semibold text-text-secondary">Matrícula</span>
+              <span className="mb-2 text-xs font-semibold text-text-secondary">E-mail</span>
               <Input
-                type="text"
-                placeholder="1234567ABC"
-                value={matricula}
-                onChange={(e) => setMatricula(e.target.value)}
+                type="email"
+                placeholder="seu@email.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </label>
@@ -53,8 +76,14 @@ export function Login() {
               </Link>
             </div>
 
+            {/* Exibe mensagem de erro se o login falhar */}
+            {error && <p className="text-sm text-error">{error}</p>}
+
             <div className="mt-2">
-              <Button type="submit" fullWidth>Entrar</Button>
+              {/* Botão fica desabilitado enquanto aguarda resposta do Firebase */}
+              <Button type="submit" fullWidth disabled={loading}>
+                {loading ? 'Entrando...' : 'Entrar'}
+              </Button>
             </div>
           </form>
         </Card>
