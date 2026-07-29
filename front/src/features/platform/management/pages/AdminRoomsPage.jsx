@@ -311,7 +311,7 @@ export function AdminRoomsPage() {
       <button
         type="button"
         onClick={handleOpenCreateModal}
-        className="fixed bottom-24 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-xl hover:scale-105 transition-all duration-200 focus:outline-hidden"
+        className="fixed bottom-28 right-6 z-[250] flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-2xl hover:scale-105 transition-all duration-200 focus:outline-hidden"
         title="Cadastrar Novo Espaço Físico"
       >
         <PlusIcon />
