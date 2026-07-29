@@ -65,7 +65,7 @@ export function PseScheduleCard() {
     if (pendingStageId) {
       setActiveStageId(pendingStageId);
       const targetStage = schedule.find((s) => s.id === pendingStageId);
-      showFeedback(`✅ Fase alterada com sucesso para: "${targetStage?.title}"!`);
+      showFeedback(` Fase alterada com sucesso para: "${targetStage?.title}"!`);
     }
     setIsConfirmOpen(false);
     setPendingStageId(null);
@@ -75,7 +75,7 @@ export function PseScheduleCard() {
 
   return (
     <Card className="rounded-[28px] border-primary/30 bg-linear-to-r from-primary-light/40 via-white to-slate-50/90 p-6 shadow-md flex flex-col gap-5">
-      
+
       {/* Cabeçalho do Card com Seletor de Modo */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-border/60 pb-4">
         <div>
@@ -101,7 +101,7 @@ export function PseScheduleCard() {
             type="button"
             onClick={() => {
               setControlMode("automatico");
-              showFeedback("🤖 Modo Automático Ativado! As fases mudarão com base nas datas limites.");
+              showFeedback(" Modo Automático Ativado! As fases mudarão com base nas datas limites.");
             }}
             className={`
               rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5
@@ -110,14 +110,14 @@ export function PseScheduleCard() {
                 : "text-text-secondary hover:text-text-primary"}
             `}
           >
-            <span>🤖 Automático (Data/Hora)</span>
+            <span> Automático (Data/Hora)</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
               setControlMode("manual");
-              showFeedback("🎮 Modo Manual Ativado! Selecione a etapa e confirme a virada.");
+              showFeedback(" Modo Manual Ativado! Selecione a etapa e confirme a virada.");
             }}
             className={`
               rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5
@@ -126,7 +126,7 @@ export function PseScheduleCard() {
                 : "text-text-secondary hover:text-text-primary"}
             `}
           >
-            <span>🎮 Manual (Gestor)</span>
+            <span> Manual (Gestor)</span>
           </button>
         </div>
       </div>
@@ -184,7 +184,7 @@ export function PseScheduleCard() {
               className="text-xs py-1 px-3"
               onClick={() => setShowEditSchedule(!showEditSchedule)}
             >
-              {showEditSchedule ? "Fechar Edição" : "⚙️ Editar Datas Limites"}
+              {showEditSchedule ? "Fechar Edição" : "Editar Datas Limites"}
             </Button>
           </div>
 
@@ -251,10 +251,10 @@ export function PseScheduleCard() {
       {isConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
           <div className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl flex flex-col gap-4 text-center">
-            
+
             <span className="text-4xl">⚠️</span>
             <h3 className="text-xl font-bold text-text-primary">Confirmar Alteração de Fase?</h3>
-            
+
             <p className="text-sm text-text-secondary">
               Você tem certeza de que deseja alterar a fase ativa oficial do PSE para <strong className="text-primary">"{pendingStage?.title}"</strong>?
             </p>
