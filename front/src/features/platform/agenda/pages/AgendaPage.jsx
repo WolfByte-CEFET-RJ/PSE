@@ -26,24 +26,24 @@ const summaryItems = [
     description: "2 compromissos programados para o dia.",
   },
   {
-    title: "Proximo evento",
+    title: "Próximo evento",
     status: "success",
-    description: "Dinamica em grupo hoje, as 14h.",
+    description: "Dinâmica em grupo hoje, às 14h.",
   },
   {
     title: "Semana",
     status: "warning",
-    description: "5 eventos distribuidos entre PSE, reunioes e treinamentos.",
+    description: "5 eventos distribuidos entre PSE, reuniões e treinamentos.",
   },
   {
     title: "Semana",
     status: "error",
-    description: "5 eventos distribuidos entre PSE, reunioes e treinamentos.",
+    description: "5 eventos distribuidos entre PSE, reuniões e treinamentos.",
   },
   {
     title: "Semana",
     status: "info",
-    description: "5 eventos distribuidos entre PSE, reunioes e treinamentos.",
+    description: "5 eventos distribuidos entre PSE, reuniões e treinamentos.",
   },
 ];
 
@@ -52,8 +52,8 @@ const agendaItems = [
     id: 1,
     category: "pse",
     type: "PSE",
-    title: "Dinamica em grupo",
-    date: "03 de junho as 14h",
+    title: "Dinâmica em grupo",
+    date: "03 de junho às 14h",
     dateKey: "2026-06-03",
     time: "14h",
     buttonText: "Ver detalhes",
@@ -61,9 +61,9 @@ const agendaItems = [
   {
     id: 2,
     category: "meetings",
-    type: "Reuniao",
+    type: "Reunião",
     title: "Alinhamento com avaliadores",
-    date: "04 de junho as 19h",
+    date: "04 de junho às 19h",
     dateKey: "2026-06-04",
     time: "19h",
     buttonText: "Abrir evento",
@@ -73,7 +73,7 @@ const agendaItems = [
     category: "trainings",
     type: "Treinamento",
     title: "Workshop de onboarding",
-    date: "06 de junho as 09h",
+    date: "06 de junho às 09h",
     dateKey: "2026-06-06",
     time: "09h",
     buttonText: "Visualizar",
@@ -165,8 +165,8 @@ function AgendaViewToggle({ viewMode, onChange }) {
       </IconButton>
 
       <IconButton
-        aria-label="Visualizar calendario mensal"
-        title="Visualizar calendario mensal"
+        aria-label="Visualizar calendário mensal"
+        title="Visualizar calendário mensal"
         variant={viewMode === "calendar" ? "secondary" : "ghost"}
         onClick={() => onChange("calendar")}
         className="h-10 w-10"
@@ -196,8 +196,8 @@ function AgendaSummaryGrid({ items }) {
 function AgendaQuickList({ items, onSelectItem }) {
   return (
     <CalendarCard
-      title="Visao rapida"
-      subtitle="Resumo dos proximos compromissos"
+      title="Visão rápida"
+      subtitle="Resumo dos próximos compromissos"
     >
       <div className="grid gap-3">
         {items.map((item) => (
@@ -209,7 +209,9 @@ function AgendaQuickList({ items, onSelectItem }) {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-primary">{item.title}</p>
+                <p className="text-sm font-semibold text-primary">
+                  {item.title}
+                </p>
                 <p className="mt-1 text-sm text-text-secondary">{item.date}</p>
               </div>
               <span className="rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary">
@@ -263,13 +265,13 @@ function AgendaMonthCalendar({
 }) {
   return (
     <CalendarCard
-      title="Calendario mensal"
+      title="Calendário mensal"
       subtitle="Dias destacados possuem eventos na agenda"
     >
       <div className="mb-5 flex items-center justify-between gap-3">
         <IconButton
-          aria-label="Mes anterior"
-          title="Mes anterior"
+          aria-label="Mês anterior"
+          title="Mês anterior"
           variant="secondary"
           onClick={onPreviousMonth}
           className="h-10 w-10"
@@ -282,8 +284,8 @@ function AgendaMonthCalendar({
         </h3>
 
         <IconButton
-          aria-label="Proximo mes"
-          title="Proximo mes"
+          aria-label="Próximo mês"
+          title="Próximo mês"
           variant="secondary"
           onClick={onNextMonth}
           className="h-10 w-10"
@@ -416,8 +418,6 @@ export function AgendaPage() {
           <div className="min-w-0 flex-1">
             <DashboardHeader title="Agenda" initials="RF" />
           </div>
-
-          
         </div>
 
         <SegmentedFilter
@@ -431,7 +431,7 @@ export function AgendaPage() {
         <div className="flex justify-end">
           <AgendaViewToggle viewMode={viewMode} onChange={setViewMode} />
         </div>
-        
+
         {viewMode === "list" ? (
           <>
             <AgendaQuickList
