@@ -4,6 +4,7 @@ import { Card } from "../../../components/ui/Card/Card";
 import { Input } from "../../../components/ui/Input/Input";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
+import { teamOptions } from "../data/teams";
 // Importa a função de cadastro real e o dicionário de erros do Firebase
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
 
@@ -36,21 +37,6 @@ export function Signup() {
 
   //dados mocados para o select de equipes
   const [team, setTeam] = useState("");
-  const teams = [
-    { value: "WolfByteIA", label: "WolfByte - IA" },
-    { value: "WolfByteWeb", label: "WolfByte - Web" },
-    { value: "WolfByteHardware", label: "WolfByte - Hardware" },
-    { value: "WolfByteGames", label: "WolfByte - Games" },
-    { value: "FotonWolf", label: "FótonWolf" },
-    { value: "RocketWolf", label: "RocketWolf" },
-    { value: "WolfPower", label: "WolfPower" },
-    { value: "Gestão", label: "Gestão" },
-    { value: "SocialWolf", label: "SocialWolf" },
-    { value: "WIE", label: "WIE" },
-    { value: "WolfBotzSeguidorDeLinha", label: "WolfBotz - Seguidor de Linha" },
-    { value: "WolfBotzCombate", label: "WolfBotz - Combate" },
-    { value: "WolfBotzMiniSumo", label: "WolfBotz - Mini Sumô" },
-  ];
 
   //dados mocados para select de genero
   const [generoSelecionado, setGeneroSelecionado] = useState("");
@@ -186,7 +172,7 @@ export function Signup() {
                 Selecione a equipe que deseja integrar
               </span>
               <Select
-                options={teams}
+                options={teamOptions}
                 value={team}
                 onChange={(e) => setTeam(e.target.value)}
                 required
