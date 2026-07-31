@@ -1,6 +1,9 @@
-export function Input({ className = '', ...props }) {
+import { forwardRef } from 'react'
+
+export const Input = forwardRef(function Input({ className = '', ...props }, ref) {
   return (
     <input
+      ref={ref}
       className={`
         w-full
         min-h-[52px]
@@ -24,4 +27,4 @@ export function Input({ className = '', ...props }) {
       {...props}
     />
   );
-}
+})

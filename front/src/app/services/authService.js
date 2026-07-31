@@ -20,8 +20,12 @@ import {
 } from 'firebase/auth';
 
 import {
-  doc,     // Referência para um documento específico no Firestore
-  setDoc,  // Salvar/criar um documento no Firestore
+  doc,          // Referência para um documento específico no Firestore
+  setDoc,       // Salvar/criar um documento no Firestore
+  getDocs,      // Buscar vários documentos de uma query
+  query,        // Criar uma consulta filtrada
+  collection,   // Referência para uma coleção inteira
+  where,        // Filtro de igualdade para queries
 } from 'firebase/firestore';
 
 // Importa os 2 serviços que configuramos no firebase.js
@@ -38,6 +42,19 @@ import { auth, db } from './firebase';
 //   4. Retorna o usuário criado (ou lança um erro se falhar)
 // ─────────────────────────────────────────────────────────────
 export async function cadastrarUsuario(dados) {
+  // Passo 0: Verifica se a matrícula já está em uso por outro usuário.
+  // Faz uma query na coleção 'users' filtrando por matricula.
+  // Se encontrar algum documento, significa que já existe cadastro com essa matrícula.
+  const q = query(collection(db, 'users'), where('matricula', '==', dados.matricula));
+  const snapshot = await getDocs(q);
+
+  if (!snapshot.empty) {
+    // Lança erro com código customizado (tratado no ERROS_FIREBASE abaixo)
+    const erro = new Error('Matrícula já cadastrada.');
+    erro.code = 'auth/matricula-duplicada';
+    throw erro;
+  }
+
   // Passo 1: Cria a conta com e-mail e senha.
   // O Firebase criptografa a senha automaticamente — você NUNCA vê ela salva!
   const credencial = await createUserWithEmailAndPassword(
@@ -121,4 +138,5 @@ export const ERROS_FIREBASE = {
   'auth/weak-password':          'A senha deve ter pelo menos 6 caracteres.',
   'auth/too-many-requests':      'Muitas tentativas. Aguarde alguns minutos.',
   'auth/network-request-failed': 'Sem conexão com a internet.',
+  'auth/matricula-duplicada':    'Esta matrícula já está cadastrada.',
 };
