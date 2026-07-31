@@ -149,16 +149,16 @@ export function ManagerDynamicPage() {
           )}
         </Card>
 
-        {/* Navegação por Abas Responsivas (Sessões vs Remarcações) */}
+        {/* Navegação por Abas com Scroll Horizontal Deslizável no Celular */}
         <Card className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 py-3">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex items-center gap-2.5 overflow-x-auto whitespace-nowrap pb-1 sm:pb-0 scrollbar-none w-full sm:w-auto">
             
             {/* Botão da Aba 1: Sessões Criadas */}
             <button
               type="button"
               onClick={() => setActiveTab("sessoes")}
               className={`
-                flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] w-full sm:w-auto text-center
+                flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
                 ${activeTab === "sessoes"
                   ? "bg-primary text-white shadow-sm"
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
@@ -174,7 +174,7 @@ export function ManagerDynamicPage() {
                 type="button"
                 onClick={() => setActiveTab("remarcacoes")}
                 className={`
-                  relative flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] w-full sm:w-auto text-center
+                  relative flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
                   ${activeTab === "remarcacoes"
                     ? "bg-warning text-white shadow-sm"
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
