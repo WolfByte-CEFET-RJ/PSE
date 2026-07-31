@@ -47,7 +47,7 @@ export const ProfilePage = () => {
                 <h3 className="text-lg font-bold text-text-primary mt-0.5">Porcentagem de Presença</h3>
               </div>
               <span className="rounded-full bg-success-soft px-3.5 py-1 text-sm font-extrabold text-success border border-success/30">
-                85% 🟢
+                85% Frequência
               </span>
             </div>
 

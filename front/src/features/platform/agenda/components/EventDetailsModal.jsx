@@ -5,9 +5,9 @@
 // Como funciona para iniciantes:
 //   1. Recebe o objeto 'event' com as informações do compromisso.
 //   2. Calcula o status em tempo real com base no relógio do navegador:
-//      - ⏳ "Em breve": evento no futuro
-//      - 🟢 "Em andamento": evento acontecendo agora
-//      - 🔴 "Encerrado": evento já finalizado
+//      - "Em breve": evento no futuro
+//      - "Em andamento": evento acontecendo agora
+//      - "Encerrado": evento já finalizado
 //   3. Para TRAINEES: Mostra visão apenas de leitura com o botão de acessar o link.
 //   4. Para GESTORES/ADMINS: Exibe também o botão "Editar Evento" para alterar dados.
 // ============================================================
@@ -23,10 +23,6 @@ function getEventStatus(dateKey, startTime = "00:00", endTime = "23:59") {
   if (!dateKey) return { label: "Em breve", variant: "info" };
 
   const now = new Date();
-  
-  // Tenta montar as datas de início e fim do evento
-  const [startHour, startMin] = startTime.split(":").map(Number);
-  const [endHour, endMin] = endTime.split(":").map(Number);
 
   const eventStart = new Date(`${dateKey}T${startTime}:00`);
   const eventEnd = new Date(`${dateKey}T${endTime}:00`);
@@ -36,11 +32,11 @@ function getEventStatus(dateKey, startTime = "00:00", endTime = "23:59") {
   }
 
   if (now < eventStart) {
-    return { label: "⏳ Em breve", variant: "info" };
+    return { label: "Em breve", variant: "info" };
   } else if (now >= eventStart && now <= eventEnd) {
-    return { label: "🟢 Em andamento", variant: "success" };
+    return { label: "Em andamento", variant: "success" };
   } else {
-    return { label: "🔴 Encerrado", variant: "neutral" };
+    return { label: "Encerrado", variant: "neutral" };
   }
 }
 
@@ -87,7 +83,7 @@ export function EventDetailsModal({
               }}
               className="rounded-[18px]"
             >
-              ⚙️ Editar Evento
+              Editar Evento
             </Button>
           </Can>
         </div>
@@ -104,15 +100,15 @@ export function EventDetailsModal({
         {/* Informações de Data e Horário */}
         <div className="rounded-2xl border border-border/80 bg-background/60 p-4 flex flex-col gap-2">
           <div className="flex items-center gap-2 text-sm text-text-primary font-medium">
-            <span className="text-base">📅</span>
+            <span className="font-bold text-xs uppercase tracking-wider text-text-muted">Data:</span>
             <span>{event.date ?? "Data a definir"}</span>
           </div>
 
           {(event.startTime || event.endTime) && (
             <div className="flex items-center gap-2 text-sm text-text-secondary">
-              <span className="text-base">⏰</span>
+              <span className="font-bold text-xs uppercase tracking-wider text-text-muted">Horário:</span>
               <span>
-                Horário: {event.startTime ?? "--:--"} às {event.endTime ?? "--:--"}
+                {event.startTime ?? "--:--"} às {event.endTime ?? "--:--"}
               </span>
             </div>
           )}
@@ -125,8 +121,8 @@ export function EventDetailsModal({
           </span>
 
           {event.room ? (
-            <p className="text-sm font-semibold text-text-primary flex items-center gap-2">
-              <span>📍</span> Sala: {event.room}
+            <p className="text-sm font-semibold text-text-primary">
+              Sala: {event.room}
             </p>
           ) : null}
 
@@ -139,7 +135,7 @@ export function EventDetailsModal({
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-primary-hover transition-all"
               >
-                <span>💻</span> Entrar na Reunião Teams
+                Entrar na Reunião Teams
               </a>
             </div>
           ) : null}
@@ -153,7 +149,7 @@ export function EventDetailsModal({
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-2.5 text-sm font-bold text-text-primary shadow-xs hover:bg-border transition-all"
               >
-                <span>🎥</span> Assistir Gravação (Drive/YouTube)
+                Assistir Gravação (Drive/YouTube)
               </a>
             </div>
           ) : null}
@@ -175,7 +171,7 @@ export function EventDetailsModal({
                   key={instructor}
                   className="rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary"
                 >
-                  👤 {instructor}
+                  {instructor}
                 </span>
               ))}
             </div>

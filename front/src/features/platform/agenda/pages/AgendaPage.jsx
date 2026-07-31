@@ -24,16 +24,19 @@ const summaryItems = [
   {
     title: "Hoje",
     status: "primary",
+    badgeText: "2 Agendados",
     description: "2 compromissos programados para o dia.",
   },
   {
     title: "Próximo evento",
     status: "success",
+    badgeText: "Próximo às 14h",
     description: "Análise de dados com Pandas, às 14h.",
   },
   {
     title: "Semana",
     status: "warning",
+    badgeText: "5 na Semana",
     description: "5 eventos distribuídos entre PSE, reuniões e treinamentos.",
   },
 ];
@@ -188,6 +191,7 @@ function AgendaSummaryGrid({ items }) {
           key={`${item.title}-${item.status}-${index}`}
           title={item.title}
           status={item.status}
+          badgeText={item.badgeText}
         >
           <p className="text-sm text-text-secondary">{item.description}</p>
         </StatusCard>
