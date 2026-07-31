@@ -5,11 +5,26 @@ import { BottomNavigation } from "../../../components/ui/BottomNavigation/Bottom
 import { Card } from "../../../components/ui/Card/Card";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
+import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { navigationItems } from "../../platform/home/mocks/home.data";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
 import { CreateDynamicModal } from "../components/CreateDynamicModal";
+
+function BackArrowIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <path d="M19 12H5M12 19l-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 function PlusIcon() {
   return (
@@ -124,8 +139,20 @@ export function ManagerDynamicPage() {
     <main className="min-h-screen bg-background pb-24">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-8">
         
-        {/* Cabeçalho */}
-        <DashboardHeader title="Gestão de Dinâmicas em Grupo" initials="RF" />
+        {/* Cabeçalho com Botão de Voltar */}
+        <div className="flex items-center gap-3">
+          <IconButton
+            aria-label="Voltar para a página anterior"
+            variant="secondary"
+            onClick={() => navigate(-1)}
+            className="h-10 w-10 shrink-0"
+          >
+            <BackArrowIcon />
+          </IconButton>
+          <div className="min-w-0 flex-1">
+            <DashboardHeader title="Gestão de Dinâmicas em Grupo" initials="RF" />
+          </div>
+        </div>
 
         {/* Banner Didático de Informações da Etapa */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
