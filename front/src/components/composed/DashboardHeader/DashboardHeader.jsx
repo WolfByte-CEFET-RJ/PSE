@@ -1,12 +1,11 @@
 // ============================================================
 // DashboardHeader.jsx
-// Novo Top Header Global do Portal IEEE (Renderizado no topo de todas as telas)
+// Top Header Global do Portal IEEE (Limpo e Perfeitamente Alinhado)
 //
 // Como funciona para iniciantes:
-//   - Exibe o título oficial da marca: "Portal IEEE"
-//   - Exibe a pílula verde de status da sala do ramo: "ABERTA POR GESTÃO"
-//   - Exibe o botão 1 circular (🔄 Recarregar) no canto direito.
-//   - Não exibe o nome da tela, mantendo o topo limpo e padronizado.
+//   - Alinhado perfeitamente no fluxo normal da página (sem margens negativas).
+//   - Linha divisória suave abaixo (border-b border-border/60).
+//   - Exibe a marca "Portal IEEE", a pílula de status e o botão de recarregar.
 // ============================================================
 
 export function DashboardHeader() {
@@ -15,14 +14,14 @@ export function DashboardHeader() {
   }
 
   return (
-    <header className="mb-4 flex w-full items-center justify-between gap-4 pt-2 pb-1">
+    <header className="mb-3 flex w-full items-center justify-between gap-4 border-b border-border/60 pb-3">
       {/* LADO ESQUERDO: Marca Portal IEEE + Pílula de Status da Sala */}
       <div className="flex flex-col items-start">
         <h1 className="font-headline text-[26px] font-extrabold tracking-tight text-primary">
           Portal IEEE
         </h1>
 
-        {/* Pílula de Status (Futuro Mini-sistema de Sala Aberta/Fechada) */}
+        {/* Pílula de Status (Mini-sistema de Sala) */}
         <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-emerald-300/80 bg-emerald-50/90 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-700 shadow-2xs">
           <svg
             className="h-3.5 w-3.5 stroke-emerald-600"
@@ -40,7 +39,7 @@ export function DashboardHeader() {
         </div>
       </div>
 
-      {/* LADO DIREITO: Somente Botão 1 (🔄 Recarregar) */}
+      {/* LADO DIREITO: Botão 1 (🔄 Recarregar) */}
       <div className="flex items-center gap-2">
         <button
           type="button"
