@@ -7,15 +7,8 @@ export function SegmentedFilter({
   return (
     <div
       className={`
-        sticky
-        top-0
-        z-[150]
         w-full
-        bg-background/95
-        px-4
         py-1
-        backdrop-blur-md
-        md:px-8
         ${className}
       `}
     >
