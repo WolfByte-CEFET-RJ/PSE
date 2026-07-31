@@ -179,11 +179,33 @@ export function DynamicExecutionPage() {
             <p className="text-xs text-text-secondary mt-0.5">Local: Sala 02 (Bloco A) • Banca: Equipe de Avaliação</p>
           </div>
 
-          {/* Stepper Visual Simplificado dos Passos */}
+          {/* Stepper Clicável dos Passos */}
           <div className="flex items-center gap-2 text-xs font-bold">
-            <span className={`px-3 py-1.5 rounded-full ${currentStep === 'chamada' ? 'bg-primary text-white' : 'bg-white text-text-secondary'}`}>1. Chamada</span>
-            <span>➔</span>
-            <span className={`px-3 py-1.5 rounded-full ${currentStep === 'grupos' ? 'bg-primary text-white' : 'bg-white text-text-secondary'}`}>2. Grupos & Avaliação</span>
+            <button
+              type="button"
+              onClick={() => setCurrentStep("chamada")}
+              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${
+                currentStep === 'chamada'
+                  ? 'bg-primary text-white shadow-xs'
+                  : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
+              }`}
+            >
+              1. Chamada
+            </button>
+
+            <span className="text-text-secondary">➔</span>
+
+            <button
+              type="button"
+              onClick={() => setCurrentStep("grupos")}
+              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${
+                currentStep === 'grupos'
+                  ? 'bg-primary text-white shadow-xs'
+                  : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
+              }`}
+            >
+              2. Grupos & Avaliação
+            </button>
           </div>
         </Card>
 
