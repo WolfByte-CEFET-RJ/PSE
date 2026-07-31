@@ -39,6 +39,32 @@ export const ProfilePage = () => {
             </div>
           </div>
 
+          {/* Card de Frequência & Desempenho do Trainee na Etapa do Case */}
+          <div className="rounded-2xl border border-primary/20 bg-primary-light/30 p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-primary">Desempenho no Case • Frequência</span>
+                <h3 className="text-lg font-bold text-text-primary mt-0.5">Porcentagem de Presença</h3>
+              </div>
+              <span className="rounded-full bg-success-soft px-3.5 py-1 text-sm font-extrabold text-success border border-success/30">
+                85% Frequência
+              </span>
+            </div>
+
+            {/* Barra de Progresso em Porcentagem */}
+            <div className="w-full bg-surface rounded-full h-3.5 overflow-hidden border border-border/80">
+              <div
+                className="bg-primary h-full rounded-full transition-all duration-500"
+                style={{ width: "85%" }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-xs font-medium text-text-secondary pt-1">
+              <span>10 de 12 Aulas Assistidas</span>
+              <span>2 Faltas</span>
+            </div>
+          </div>
+
           <MetricsCard
             metrics={[
               { label: 'Check-ins realizados', value: 10 },

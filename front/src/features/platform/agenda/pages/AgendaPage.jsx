@@ -8,6 +8,7 @@ import { IconButton } from "../../../../components/ui/IconButton/IconButton";
 import { SegmentedFilter } from "../../../../components/ui/SegmentedFilter/SegmentedFilter";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
 import { AgendaTrainingModal } from "../components/AgendaTrainingModal";
+import { EventDetailsModal } from "../components/EventDetailsModal";
 import { navigationItems } from "../../home/mocks/home.data";
 import { Can } from "../../../../app/auth/Can";
 import { PERMISSIONS } from "../../../../app/auth/permissions";
@@ -15,7 +16,7 @@ import { PERMISSIONS } from "../../../../app/auth/permissions";
 const filterItems = [
   { label: "Todos", value: "all" },
   { label: "PSE", value: "pse" },
-  { label: "Reunioes", value: "meetings" },
+  { label: "Reuniões", value: "meetings" },
   { label: "Treinamentos", value: "trainings" },
 ];
 
@@ -23,64 +24,69 @@ const summaryItems = [
   {
     title: "Hoje",
     status: "primary",
+    badgeText: "2 Agendados",
     description: "2 compromissos programados para o dia.",
   },
   {
     title: "Próximo evento",
     status: "success",
-    description: "Dinâmica em grupo hoje, às 14h.",
+    badgeText: "Próximo às 14h",
+    description: "Análise de dados com Pandas, às 14h.",
   },
   {
     title: "Semana",
     status: "warning",
-    description: "5 eventos distribuidos entre PSE, reuniões e treinamentos.",
-  },
-  {
-    title: "Semana",
-    status: "error",
-    description: "5 eventos distribuidos entre PSE, reuniões e treinamentos.",
-  },
-  {
-    title: "Semana",
-    status: "info",
-    description: "5 eventos distribuidos entre PSE, reuniões e treinamentos.",
+    badgeText: "5 na Semana",
+    description: "5 eventos distribuídos entre PSE, reuniões e treinamentos.",
   },
 ];
 
-const agendaItems = [
+const initialAgendaItems = [
   {
     id: 1,
-    category: "pse",
-    type: "PSE",
-    title: "Dinâmica em grupo",
-    date: "03 de junho às 14h",
-    dateKey: "2026-06-03",
-    time: "14h",
+    category: "trainings",
+    type: "Treinamento",
+    title: "Análise de dados com Pandas",
+    date: "Hoje às 14h",
+    dateKey: new Date().toISOString().split("T")[0],
+    startTime: "14:00",
+    endTime: "16:00",
+    modality: "presential",
+    room: "E-206 (LAFOT)",
+    instructors: ["Wolfbyte (CS) - Geral"],
     buttonText: "Ver detalhes",
   },
   {
     id: 2,
     category: "meetings",
     type: "Reunião",
-    title: "Alinhamento com avaliadores",
-    date: "04 de junho às 19h",
-    dateKey: "2026-06-04",
-    time: "19h",
-    buttonText: "Abrir evento",
+    title: "Alinhamento com Gestão do Case",
+    date: "Amanhã às 19h",
+    dateKey: new Date(Date.now() + 86400000).toISOString().split("T")[0],
+    startTime: "19:00",
+    endTime: "20:00",
+    modality: "online",
+    meetingLink: "https://teams.microsoft.com/l/meetup-join/pse2026",
+    instructors: ["Gestão de Pessoas - Geral"],
+    buttonText: "Abrir reunião",
   },
   {
     id: 3,
     category: "trainings",
     type: "Treinamento",
-    title: "Workshop de onboarding",
-    date: "06 de junho às 09h",
-    dateKey: "2026-06-06",
-    time: "09h",
+    title: "Apresentação Canva e Oratória",
+    date: "Ontem às 09h",
+    dateKey: new Date(Date.now() - 86400000).toISOString().split("T")[0],
+    startTime: "09:00",
+    endTime: "11:00",
+    modality: "recorded",
+    videoLink: "https://drive.google.com/file/d/pse2026canva",
+    instructors: ["Marketing - Geral"],
     buttonText: "Visualizar",
   },
 ];
 
-const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"];
+const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 const monthFormatter = new Intl.DateTimeFormat("pt-BR", {
   month: "long",
@@ -153,7 +159,7 @@ function CalendarViewIcon() {
 
 function AgendaViewToggle({ viewMode, onChange }) {
   return (
-    <div className="flex shrink-0 items-center gap-2 rounded-full bg-surface p-1 shadow-sm ring-1 ring-border/70">
+    <div className="flex shrink-0 items-center gap-2 rounded-full bg-surface p-1 shadow-xs ring-1 ring-border/70">
       <IconButton
         aria-label="Visualizar em lista"
         title="Visualizar em lista"
@@ -185,6 +191,7 @@ function AgendaSummaryGrid({ items }) {
           key={`${item.title}-${item.status}-${index}`}
           title={item.title}
           status={item.status}
+          badgeText={item.badgeText}
         >
           <p className="text-sm text-text-secondary">{item.description}</p>
         </StatusCard>
@@ -209,9 +216,7 @@ function AgendaQuickList({ items, onSelectItem }) {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-primary">
-                  {item.title}
-                </p>
+                <p className="text-sm font-semibold text-primary">{item.title}</p>
                 <p className="mt-1 text-sm text-text-secondary">{item.date}</p>
               </div>
               <span className="rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary">
@@ -227,6 +232,7 @@ function AgendaQuickList({ items, onSelectItem }) {
 
 function AgendaEventsSection({
   items,
+  onOpenEvent,
   emptyStateTitle = "Nenhum evento encontrado",
   emptyStateSubtitle = "Ajuste os filtros para visualizar outros compromissos.",
   emptyStateClassName = "",
@@ -235,13 +241,18 @@ function AgendaEventsSection({
     <section className="grid gap-4 md:grid-cols-2">
       {items.length > 0 ? (
         items.map((item) => (
-          <EventCard
+          <div
             key={item.id}
-            type={item.type}
-            title={item.title}
-            date={item.date}
-            buttonText={item.buttonText}
-          />
+            onClick={() => onOpenEvent?.(item)}
+            className="cursor-pointer transition-transform duration-200 hover:-translate-y-1"
+          >
+            <EventCard
+              type={item.type}
+              title={item.title}
+              date={item.date}
+              buttonText={item.buttonText ?? "Ver detalhes"}
+            />
+          </div>
         ))
       ) : (
         <CalendarCard
@@ -361,12 +372,18 @@ function AgendaMonthCalendar({
 }
 
 export function AgendaPage() {
+  const [agendaItems, setAgendaItems] = useState(initialAgendaItems);
   const [activeFilter, setActiveFilter] = useState("all");
   const [viewMode, setViewMode] = useState("list");
+  
+  // Modais de Controle
+  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [eventToEdit, setEventToEdit] = useState(null);
   const [isTrainingModalOpen, setIsTrainingModalOpen] = useState(false);
-  const [currentMonth, setCurrentMonth] = useState(() => new Date(2026, 5, 1));
+  
+  const [currentMonth, setCurrentMonth] = useState(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState(
-    agendaItems[0]?.dateKey ?? "",
+    initialAgendaItems[0]?.dateKey ?? "",
   );
 
   const filteredAgendaItems = agendaItems.filter((item) => {
@@ -394,21 +411,68 @@ export function AgendaPage() {
   }
 
   function handleSelectQuickItem(item) {
-    setSelectedDateKey(item.dateKey);
-    setViewMode("calendar");
+    setSelectedEvent(item);
   }
 
   function handleAddEvent() {
+    setEventToEdit(null);
+    setIsTrainingModalOpen(true);
+  }
+
+  function handleOpenEditEvent(evt) {
+    setEventToEdit(evt);
     setIsTrainingModalOpen(true);
   }
 
   function handleCloseTrainingModal() {
     setIsTrainingModalOpen(false);
+    setEventToEdit(null);
   }
 
   function handleSubmitTraining(payload) {
-    console.log("Agendar treinamento", payload);
+    if (eventToEdit) {
+      // Atualiza evento existente
+      setAgendaItems((prev) =>
+        prev.map((item) =>
+          item.id === eventToEdit.id
+            ? {
+                ...item,
+                title: payload.trainingName,
+                dateKey: payload.date,
+                date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : item.date,
+                startTime: payload.startTime,
+                endTime: payload.endTime,
+                modality: payload.trainingType,
+                room: payload.room,
+                meetingLink: payload.meetingLink,
+                videoLink: payload.videoLink,
+                instructors: payload.instructors,
+              }
+            : item
+        )
+      );
+    } else {
+      // Cria novo evento
+      const newEvent = {
+        id: Date.now(),
+        category: payload.trainingType === "recorded" ? "trainings" : "trainings",
+        type: payload.trainingType === "online" ? "Reunião Online" : "Treinamento",
+        title: payload.trainingName,
+        date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : "Data a definir",
+        dateKey: payload.date || new Date().toISOString().split("T")[0],
+        startTime: payload.startTime,
+        endTime: payload.endTime,
+        modality: payload.trainingType,
+        room: payload.room,
+        meetingLink: payload.meetingLink,
+        videoLink: payload.videoLink,
+        instructors: payload.instructors,
+        buttonText: "Ver detalhes",
+      };
+      setAgendaItems((prev) => [newEvent, ...prev]);
+    }
     setIsTrainingModalOpen(false);
+    setEventToEdit(null);
   }
 
   return (
@@ -439,7 +503,10 @@ export function AgendaPage() {
               onSelectItem={handleSelectQuickItem}
             />
 
-            <AgendaEventsSection items={filteredAgendaItems} />
+            <AgendaEventsSection
+              items={filteredAgendaItems}
+              onOpenEvent={setSelectedEvent}
+            />
           </>
         ) : (
           <>
@@ -455,6 +522,7 @@ export function AgendaPage() {
 
             <AgendaEventsSection
               items={selectedDayEvents}
+              onOpenEvent={setSelectedEvent}
               emptyStateTitle="Nenhum evento selecionado"
               emptyStateSubtitle="Toque em um dia destacado para ver os compromissos"
               emptyStateClassName="md:col-span-2"
@@ -463,7 +531,6 @@ export function AgendaPage() {
         )}
       </div>
 
-      {/* O botão flutuante + só aparece para perfis com permissão de gestão */}
       <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
         <FloatingActionButton
           onClick={handleAddEvent}
@@ -471,8 +538,16 @@ export function AgendaPage() {
         />
       </Can>
 
+      <EventDetailsModal
+        open={!!selectedEvent}
+        event={selectedEvent}
+        onClose={() => setSelectedEvent(null)}
+        onEdit={handleOpenEditEvent}
+      />
+
       <AgendaTrainingModal
         open={isTrainingModalOpen}
+        eventToEdit={eventToEdit}
         onClose={handleCloseTrainingModal}
         onSubmit={handleSubmitTraining}
       />
