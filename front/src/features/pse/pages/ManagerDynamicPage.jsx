@@ -149,16 +149,16 @@ export function ManagerDynamicPage() {
           )}
         </Card>
 
-        {/* Navegação por Abas (Sessões vs Remarcações) */}
+        {/* Navegação por Abas Responsivas (Sessões vs Remarcações) */}
         <Card className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 py-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
             
             {/* Botão da Aba 1: Sessões Criadas */}
             <button
               type="button"
               onClick={() => setActiveTab("sessoes")}
               className={`
-                flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px]
+                flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] w-full sm:w-auto text-center
                 ${activeTab === "sessoes"
                   ? "bg-primary text-white shadow-sm"
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
@@ -174,7 +174,7 @@ export function ManagerDynamicPage() {
                 type="button"
                 onClick={() => setActiveTab("remarcacoes")}
                 className={`
-                  relative flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px]
+                  relative flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] w-full sm:w-auto text-center
                   ${activeTab === "remarcacoes"
                     ? "bg-warning text-white shadow-sm"
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
@@ -183,7 +183,7 @@ export function ManagerDynamicPage() {
                 <span className="text-lg shrink-0 leading-none">🔔</span>
                 <span>Solicitações de Remarcação</span>
                 {pendingCount > 0 && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger text-[11px] font-bold text-white shrink-0 ml-0.5">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger text-[11px] font-bold text-white shrink-0 ml-1">
                     {pendingCount}
                   </span>
                 )}
