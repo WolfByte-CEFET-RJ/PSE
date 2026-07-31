@@ -36,7 +36,7 @@ const initialCandidates = [
 ];
 
 const initialChatMessages = [
-  { id: "m1", author: "Profa. Helena", time: "14:15", text: "Bem-vindos à banca de avaliação! Vamos acompanhar o Grupo A no desafio 1." },
+  { id: "m1", author: "Profa. Helena", time: "14:15", text: "Bem-vindos à banca de avaliação! Vamos acompanhar os grupos no desafio." },
   { id: "m2", author: "Prof. Ricardo", time: "14:18", text: "João Silva demonstrou boa comunicação na apresentação." },
 ];
 
@@ -46,10 +46,9 @@ export function DynamicExecutionPage() {
   const { user, hasPermission } = useAuth();
 
   // Avaliadores podem ver a sessão, mas sem os controles de Gestor/Admin
-  // MANAGE_DYNAMIC é exclusivo do Gestor/Admin. EVALUATE_CANDIDATE é de todos os avaliadores.
   const isAvaliador = hasPermission(PERMISSIONS.EVALUATE_CANDIDATE) && !hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
 
-  // Etapas da execução: 'chamada' | 'grupos' | 'avaliacao' | 'concluido'
+  // Etapas da execução simplificada: 'chamada' | 'grupos' | 'concluido'
   const [currentStep, setCurrentStep] = useState("chamada");
   const [candidates, setCandidates] = useState(initialCandidates);
   
@@ -58,13 +57,15 @@ export function DynamicExecutionPage() {
     { id: "group-a", name: "Grupo A", candidateIds: [], status: "em_andamento" },
     { id: "group-b", name: "Grupo B", candidateIds: [], status: "em_andamento" },
   ]);
-  const [activeGroupId, setActiveGroupId] = useState("group-a");
+
+  // Grupo atualmente em edição/avaliação na tela
+  const [evaluatingGroupId, setEvaluatingGroupId] = useState(null);
 
   // Chat da banca
   const [chatMessages, setChatMessages] = useState(initialChatMessages);
   const [newMessage, setNewMessage] = useState("");
 
-  // Modal de Avaliação
+  // Modal de Avaliação de candidato individual
   const [evaluatingCandidate, setEvaluatingCandidate] = useState(null);
   const [evaluations, setEvaluations] = useState({});
 
@@ -78,7 +79,6 @@ export function DynamicExecutionPage() {
   // STEP 1: Finalizar Chamada (Elimina ausentes)
   const handleFinalizeAttendance = () => {
     setCurrentStep("grupos");
-    // Faz um sorteio automático inicial com os presentes
     handleRandomizeGroups();
   };
 
@@ -109,7 +109,7 @@ export function DynamicExecutionPage() {
     );
   };
 
-  // STEP 3: Enviar mensagem no chat da banca
+  // Enviar mensagem no chat da banca
   const handleSendMessage = (e) => {
     e.preventDefault();
     if (!newMessage.trim()) return;
@@ -126,33 +126,29 @@ export function DynamicExecutionPage() {
     setNewMessage("");
   };
 
-  // STEP 3: Salvar avaliação de um candidato
+  // Salvar avaliação de um candidato
   const handleSaveEvaluation = ({ candidateId, evaluation }) => {
     setEvaluations((prev) => ({ ...prev, [candidateId]: evaluation }));
   };
 
-  // STEP 3: Finalizar avaliação de um grupo
+  // Finalizar avaliação de um grupo (marca como concluído com sucesso)
   const handleFinalizeGroup = (groupId) => {
     setGroups((prev) =>
       prev.map((g) => (g.id === groupId ? { ...g, status: "finalizado" } : g))
     );
+    setEvaluatingGroupId(null);
   };
 
-  // STEP 3: Finalizar Dinâmica do Dia Master
+  // Finalizar Dinâmica do Dia Master
   const handleFinalizeMasterDynamic = () => {
     setCurrentStep("concluido");
   };
 
-  const activeGroup = groups.find((g) => g.id === activeGroupId);
-  const activeGroupCandidates = candidates.filter((c) =>
-    activeGroup?.candidateIds?.includes(c.id)
-  );
-
   const isGroupFullyEvaluated = (group) => {
-    return group.candidateIds.every((id) => Boolean(evaluations[id]));
+    return group.candidateIds.length > 0 && group.candidateIds.every((id) => Boolean(evaluations[id]));
   };
 
-  const allGroupsFinalized = groups.every((g) => g.status === "finalizado");
+  const allGroupsFinalized = groups.length > 0 && groups.every((g) => g.status === "finalizado");
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -184,13 +180,11 @@ export function DynamicExecutionPage() {
             <p className="text-xs text-text-secondary mt-0.5">Local: Sala 02 (Bloco A) • Banca: Profa. Helena & Equipe WolfByte</p>
           </div>
 
-          {/* Stepper Visual dos Passos */}
+          {/* Stepper Visual Simplificado dos Passos */}
           <div className="flex items-center gap-2 text-xs font-bold">
             <span className={`px-3 py-1.5 rounded-full ${currentStep === 'chamada' ? 'bg-primary text-white' : 'bg-white text-text-secondary'}`}>1. Chamada</span>
             <span>➔</span>
-            <span className={`px-3 py-1.5 rounded-full ${currentStep === 'grupos' ? 'bg-primary text-white' : 'bg-white text-text-secondary'}`}>2. Grupos</span>
-            <span>➔</span>
-            <span className={`px-3 py-1.5 rounded-full ${currentStep === 'avaliacao' ? 'bg-primary text-white' : 'bg-white text-text-secondary'}`}>3. Avaliação</span>
+            <span className={`px-3 py-1.5 rounded-full ${currentStep === 'grupos' ? 'bg-primary text-white' : 'bg-white text-text-secondary'}`}>2. Grupos & Avaliação</span>
           </div>
         </Card>
 
@@ -206,7 +200,7 @@ export function DynamicExecutionPage() {
                     : "Marque os candidatos presentes. Candidatos ausentes serão eliminados da sessão."}
                 </p>
               </div>
-              {/* Botão de Finalizar Chamada: oculto para Avaliadores */}
+              {/* Botão de Finalizar Chamada */}
               {!isAvaliador && (
                 <Button variant="primary" onClick={handleFinalizeAttendance}>
                   Finalizar Chamada e Ir para Grupos ➡
@@ -242,170 +236,206 @@ export function DynamicExecutionPage() {
           </Card>
         )}
 
-        {/* PASSO 2: SORTEIO E AJUSTE MANUAL DE GRUPOS */}
+        {/* PASSO 2: FORMAÇÃO E AVALIAÇÃO DE GRUPOS NA MESMA TELA */}
         {currentStep === "grupos" && (
-          <Card className="flex flex-col gap-5 py-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-border/60 pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-text-primary">Passo 2: Formação de Grupos para Avaliação</h3>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Candidatos presentes: {candidates.filter((c) => c.isPresent).length} • Ausentes eliminados: {candidates.filter((c) => !c.isPresent).length}
-                </p>
-              </div>
-              {/* Botões de controle de grupos: ocultos para Avaliadores */}
-              {!isAvaliador && (
-                <div className="flex items-center gap-2">
-                  <Button variant="secondary" onClick={() => setCurrentStep("chamada")}>
-                    ✏️ Reabrir Chamada
-                  </Button>
-                  <Button variant="secondary" onClick={handleRandomizeGroups}>
-                    🎲 Sorteio Aleatório
-                  </Button>
-                  <Button variant="primary" onClick={() => setCurrentStep("avaliacao")}>
-                    Iniciar Avaliação ➔
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            <div className="grid gap-6 md:grid-cols-2">
-              {groups.map((group) => {
-                const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id));
-                const otherGroupId = groups.find((g) => g.id !== group.id)?.id;
-
-                return (
-                  <div key={group.id} className="rounded-2xl border border-primary/20 bg-background/50 p-4">
-                    <div className="flex items-center justify-between border-b border-border/60 pb-3 mb-3">
-                      <h4 className="font-bold text-primary text-base">{group.name}</h4>
-                      <Badge variant="primary">{groupMembers.length} Candidatos</Badge>
-                    </div>
-
-                    <div className="space-y-2">
-                      {groupMembers.map((member) => (
-                        <div key={member.id} className="flex items-center justify-between rounded-xl border border-border/60 bg-white p-3">
-                          <div className="flex items-center gap-3">
-                            <Avatar initials={member.initials} size="sm" />
-                            <div>
-                              <p className="font-bold text-text-primary text-sm">{member.name}</p>
-                              <p className="text-xs text-text-secondary">{member.team}</p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleMoveCandidate(member.id, otherGroupId)}
-                            className="text-xs font-bold text-primary hover:underline"
-                          >
-                            Mover de Grupo ⇄
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-        )}
-
-        {/* PASSO 3: CENTRAL DOS GRUPOS, CHAT DA BANCA & AVALIAÇÃO INDIVIDUAL */}
-        {currentStep === "avaliacao" && (
           <div className="grid gap-6 md:grid-cols-3">
             
-            {/* Coluna 1 & 2: Menu de Grupos e Cards de Avaliação dos Candidatos */}
+            {/* Coluna 1 & 2: Grupos e Avaliação Direta */}
             <div className="md:col-span-2 flex flex-col gap-4">
               
-              {/* Seleção de Grupo */}
-              <Card className="flex items-center justify-between py-3">
-                <div className="flex items-center gap-2">
-                  {groups.map((group) => {
-                    const isFullyEvaluated = isGroupFullyEvaluated(group);
-                    return (
-                      <button
-                        key={group.id}
-                        type="button"
-                        onClick={() => setActiveGroupId(group.id)}
-                        className={`
-                          rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 flex items-center gap-2
-                          ${activeGroupId === group.id
-                            ? "bg-primary text-white shadow-sm"
-                            : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
-                        `}
-                      >
-                        <span>{group.name}</span>
-                        {group.status === "finalizado" ? (
-                          <Badge variant="success">Finalizado ✅</Badge>
-                        ) : isFullyEvaluated ? (
-                          <Badge variant="warning">Pronto p/ Finalizar</Badge>
-                        ) : null}
-                      </button>
-                    );
-                  })}
+              {/* Barra de Controles Gerais dos Grupos */}
+              <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-4">
+                <div>
+                  <h3 className="text-lg font-bold text-text-primary">Passo 2: Formação e Avaliação dos Grupos</h3>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    Candidatos presentes: {candidates.filter((c) => c.isPresent).length} • Ausentes eliminados: {candidates.filter((c) => !c.isPresent).length}
+                  </p>
                 </div>
 
-                {activeGroup?.status !== "finalizado" ? (
-                  <Button
-                    variant="success"
-                    disabled={!isGroupFullyEvaluated(activeGroup)}
-                    onClick={() => handleFinalizeGroup(activeGroup.id)}
-                  >
-                    Finalizar {activeGroup?.name} ✅
-                  </Button>
-                ) : (
-                  <Badge variant="success">Grupo Concluído</Badge>
+                {!isAvaliador && (
+                  <div className="flex items-center gap-2">
+                    <Button variant="secondary" onClick={() => setCurrentStep("chamada")}>
+                      ✏️ Reabrir Chamada
+                    </Button>
+                    <Button variant="secondary" onClick={handleRandomizeGroups}>
+                      🎲 Sorteio Aleatório
+                    </Button>
+                  </div>
                 )}
               </Card>
 
-              {/* Lista dos Candidatos do Grupo Selecionado */}
-              <Card className="flex flex-col gap-4 py-5">
-                <div className="flex items-center justify-between border-b border-border/60 pb-3">
-                  <h3 className="text-lg font-bold text-text-primary">Candidatos do {activeGroup?.name}</h3>
-                  <span className="text-xs text-text-secondary">Clique em "Avaliar" para dar notas</span>
-                </div>
+              {/* Lista dos Grupos na mesma tela */}
+              <div className="space-y-4">
+                {groups.map((group) => {
+                  const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id));
+                  const otherGroupId = groups.find((g) => g.id !== group.id)?.id;
+                  const isFinalized = group.status === "finalizado";
+                  const isFullyEvaluated = isGroupFullyEvaluated(group);
+                  const isEvaluatingThisGroup = evaluatingGroupId === group.id;
 
-                <div className="space-y-3">
-                  {activeGroupCandidates.map((candidato) => {
-                    const evalData = evaluations[candidato.id];
+                  return (
+                    <Card
+                      key={group.id}
+                      className={`
+                        transition-all duration-300 border-2
+                        ${isFinalized
+                          ? "border-emerald-500 bg-emerald-50/50 shadow-sm"
+                          : isEvaluatingThisGroup
+                          ? "border-primary bg-white shadow-md"
+                          : "border-border/70 bg-white"}
+                      `}
+                    >
+                      {/* Cabeçalho do Card do Grupo */}
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-border/60 pb-3 mb-3">
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-extrabold text-primary text-lg">{group.name}</h4>
+                          <Badge variant="primary">{groupMembers.length} Candidatos</Badge>
 
-                    return (
-                      <div key={candidato.id} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-2xl border border-border/60 bg-white">
-                        <div className="flex items-center gap-3.5">
-                          <Avatar initials={candidato.initials} size="md" />
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <p className="font-bold text-text-primary text-base">{candidato.name}</p>
-                              {evalData ? (
-                                <Badge variant="success">Nota: {evalData.finalScore} ⭐</Badge>
-                              ) : (
-                                <Badge variant="warning">Pendente</Badge>
-                              )}
-                            </div>
-                            <p className="text-xs text-text-secondary mt-0.5">{candidato.team} • Matrícula: {candidato.matricula}</p>
-                            {evalData?.comments ? (
-                              <p className="text-xs text-text-primary italic mt-1 bg-surface-muted/60 p-2 rounded-lg">
-                                "{evalData.comments}"
-                              </p>
-                            ) : null}
-                          </div>
+                          {/* Badge Verde quando Finalizado com Sucesso */}
+                          {isFinalized && (
+                            <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">
+                              ✅ Finalizado com Sucesso
+                            </Badge>
+                          )}
                         </div>
 
-                        <Button
-                          variant={evalData ? "secondary" : "primary"}
-                          onClick={() => setEvaluatingCandidate(candidato)}
-                          className="shrink-0"
-                        >
-                          {evalData ? "✏️ Editar Nota" : "📝 Avaliar Candidato"}
-                        </Button>
+                        {/* Botão de Avaliar ou Expandir o Grupo */}
+                        <div className="flex items-center gap-2">
+                          {isFinalized ? (
+                            <Button
+                              variant="secondary"
+                              onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
+                            >
+                              {isEvaluatingThisGroup ? "Fechar Avaliações 🔼" : "✏️ Ver / Editar Notas 📝"}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant={isEvaluatingThisGroup ? "secondary" : "primary"}
+                              onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
+                            >
+                              {isEvaluatingThisGroup ? "Recolher Painel 🔼" : "📝 Avaliar " + group.name}
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </Card>
 
-              {/* Botão Master para Finalizar a Dinâmica Inteira */}
+                      {/* Conteúdo Normal: Lista de Integrantes para Organizar */}
+                      {!isEvaluatingThisGroup ? (
+                        <div className="space-y-2">
+                          {groupMembers.map((member) => {
+                            const evalData = evaluations[member.id];
+                            return (
+                              <div
+                                key={member.id}
+                                className="flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-3"
+                              >
+                                <div className="flex items-center gap-3">
+                                  <Avatar initials={member.initials} size="sm" />
+                                  <div>
+                                    <div className="flex items-center gap-2">
+                                      <p className="font-bold text-text-primary text-sm">{member.name}</p>
+                                      {evalData ? (
+                                        <Badge variant="success">Nota: {evalData.finalScore} ⭐</Badge>
+                                      ) : null}
+                                    </div>
+                                    <p className="text-xs text-text-secondary">{member.team}</p>
+                                  </div>
+                                </div>
+
+                                {!isFinalized && !isAvaliador && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveCandidate(member.id, otherGroupId)}
+                                    className="text-xs font-bold text-primary hover:underline cursor-pointer"
+                                  >
+                                    Mover de Grupo ⇄
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        /* Painel Expandido de Avaliação dos Candidatos do Grupo */
+                        <div className="flex flex-col gap-4 pt-2">
+                          <div className="rounded-xl bg-primary-light/20 p-3 border border-primary/20">
+                            <p className="text-xs font-bold text-primary">
+                              📌 Avaliação Individual dos Integrantes do {group.name}:
+                            </p>
+                            <p className="text-[11px] text-text-secondary mt-0.5">
+                              Clique em "Avaliar Candidato" em cada integrante. Após preencher todas as notas, clique em "Concluir Avaliação do {group.name}".
+                            </p>
+                          </div>
+
+                          <div className="space-y-3">
+                            {groupMembers.map((member) => {
+                              const evalData = evaluations[member.id];
+
+                              return (
+                                <div
+                                  key={member.id}
+                                  className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-border/70 bg-white"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <Avatar initials={member.initials} size="md" />
+                                    <div>
+                                      <div className="flex items-center gap-2">
+                                        <p className="font-bold text-text-primary text-base">{member.name}</p>
+                                        {evalData ? (
+                                          <Badge variant="success">Nota: {evalData.finalScore} ⭐</Badge>
+                                        ) : (
+                                          <Badge variant="warning">Pendente</Badge>
+                                        )}
+                                      </div>
+                                      <p className="text-xs text-text-secondary mt-0.5">{member.team} • Matrícula: {member.matricula}</p>
+                                      {evalData?.comments ? (
+                                        <p className="text-xs text-text-primary italic mt-1 bg-surface-muted/60 p-2 rounded-lg">
+                                          "{evalData.comments}"
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <Button
+                                    variant={evalData ? "secondary" : "primary"}
+                                    onClick={() => setEvaluatingCandidate(member)}
+                                    className="shrink-0"
+                                  >
+                                    {evalData ? "✏️ Editar Nota" : "📝 Avaliar Candidato"}
+                                  </Button>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Botão de Finalizar Avaliação do Grupo */}
+                          <div className="flex justify-end pt-2 border-t border-border/60 mt-2">
+                            <Button
+                              variant="success"
+                              disabled={!isFullyEvaluated}
+                              onClick={() => handleFinalizeGroup(group.id)}
+                            >
+                              Finalizar Avaliação do {group.name} ✅
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+
+              {/* Botão Master quando TODOS os grupos foram finalizados */}
               {allGroupsFinalized ? (
-                <Card className="border-success bg-success-light/30 py-4 text-center animate-fade-in">
-                  <h3 className="text-lg font-bold text-success mb-2">🎉 Todos os grupos foram avaliados e finalizados!</h3>
-                  <Button variant="primary" className="mx-auto" onClick={handleFinalizeMasterDynamic}>
+                <Card className="border-2 border-emerald-500 bg-emerald-50 py-5 text-center shadow-md animate-fade-in mt-2">
+                  <span className="text-3xl">🎉</span>
+                  <h3 className="text-xl font-extrabold text-emerald-800 mt-1 mb-1">
+                    Todos os grupos foram avaliados e finalizados com sucesso!
+                  </h3>
+                  <p className="text-xs text-emerald-700 mb-4 max-w-md mx-auto">
+                    As notas e presenças de toda a banca avaliadora estão prontas para serem consolidadas no sistema.
+                  </p>
+                  <Button variant="primary" className="mx-auto text-base px-6 py-3" onClick={handleFinalizeMasterDynamic}>
                     🏆 Encerrar e Salvar Dinâmica do Dia
                   </Button>
                 </Card>
@@ -413,7 +443,7 @@ export function DynamicExecutionPage() {
 
             </div>
 
-            {/* Coluna 3: Bate-Papo / Chat da Banca Avaliadora */}
+            {/* Coluna 3: Chat da Banca Avaliadora */}
             <div className="flex flex-col gap-4">
               <Card className="flex flex-col h-[520px] p-4">
                 <div className="border-b border-border/60 pb-3 mb-3">
@@ -453,7 +483,7 @@ export function DynamicExecutionPage() {
           </div>
         )}
 
-        {/* PASSO 4: SESSÃO FINALIZADA */}
+        {/* PASSO 3: SESSÃO FINALIZADA COM SUCESSO */}
         {currentStep === "concluido" && (
           <Card className="flex flex-col items-center justify-center py-12 text-center border-success bg-success-light/20">
             <span className="text-5xl mb-3">🏆</span>
