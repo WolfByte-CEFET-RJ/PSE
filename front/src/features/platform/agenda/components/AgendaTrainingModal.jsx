@@ -122,6 +122,7 @@ function moveActiveIndex(currentIndex, key, itemsLength) {
 
 export function AgendaTrainingModal({
   open = false,
+  eventToEdit = null,
   onClose,
   onSubmit,
 }) {
@@ -169,6 +170,23 @@ export function AgendaTrainingModal({
     setShowInstructorSuggestions(false);
     setActiveInstructorIndex(-1);
   }
+
+  // Preenche o formulário se estiver em modo de edição
+  useEffect(() => {
+    if (open && eventToEdit) {
+      setTrainingName(eventToEdit.title ?? "");
+      setDate(eventToEdit.dateKey ?? "");
+      setTrainingType(eventToEdit.modality ?? "presential");
+      setStartTime(eventToEdit.startTime ?? "");
+      setEndTime(eventToEdit.endTime ?? "23:59");
+      setRoom(eventToEdit.room ?? "");
+      setMeetingLink(eventToEdit.meetingLink ?? "");
+      setVideoLink(eventToEdit.videoLink ?? "");
+      setSelectedInstructors(eventToEdit.instructors ?? []);
+    } else if (open && !eventToEdit) {
+      resetForm();
+    }
+  }, [open, eventToEdit]);
 
   useEffect(() => {
     if (!open) {
@@ -315,7 +333,7 @@ export function AgendaTrainingModal({
   return (
     <Modal
       open={open}
-      title="Agendar Treinamento"
+      title={eventToEdit ? "Editar Compromisso" : "Agendar Treinamento / Reunião"}
       onClose={handleClose}
       position="bottom"
       className="max-w-2xl border-none bg-surface px-6 pt-6 pb-4 sm:rounded-[32px] sm:p-8"
@@ -326,7 +344,7 @@ export function AgendaTrainingModal({
           fullWidth
           className="rounded-[20px] text-lg shadow-[0_16px_34px_rgba(0,98,155,0.20)]"
         >
-          Agendar
+          {eventToEdit ? "Salvar Alterações" : "Agendar"}
         </Button>
       }
       footerClassName="bg-surface"

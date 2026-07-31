@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader"
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
 import { navigationItems } from "../../home/mocks/home.data"
@@ -6,6 +6,7 @@ import { NotificationCard } from "../../../../components/composed/NotificationCa
 import { Button } from "../../../../components/ui/Button/Button"
 import { useAuth } from "../../../../app/auth/AuthContext"
 import { ROLES } from "../../../../app/auth/roles"
+import { getUserNotifications } from "../../../../app/services/notificationService";
 
 // Notificações mockadas separadas por perfil
 const traineeNotifications = [
@@ -122,9 +123,34 @@ const adminNotifications = [
 ];
 
 export function NotificationsPage() {
-  const { currentRole } = useAuth();
+  const { currentRole, user } = useAuth();
+  const [trainingNotifications, setTrainingNotifications] = useState([]);
   const isAdmin = currentRole === ROLES.ADMIN || currentRole === ROLES.GESTOR;
-  const notifications = isAdmin ? adminNotifications : traineeNotifications;
+
+  useEffect(() => {
+    if (!user?.id) {
+      setTrainingNotifications([]);
+      return undefined;
+    }
+
+    let active = true;
+    getUserNotifications(user.id)
+      .then((items) => {
+        if (!active) return;
+        setTrainingNotifications(items.map((item) => ({
+          ...item,
+          date: item.createdAt?.toDate?.().toLocaleString("pt-BR") ?? "Agora",
+          actions: null,
+        })));
+      })
+      .catch((error) => console.error("Não foi possível carregar suas notificações.", error));
+
+    return () => { active = false; };
+  }, [user?.id]);
+
+  const notifications = isAdmin
+    ? [...trainingNotifications, ...adminNotifications]
+    : [...trainingNotifications, ...traineeNotifications];
 
   // Contagem de não lidas para exibir no header
   const unreadCount = notifications.filter((n) => !n.isRead).length;

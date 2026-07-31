@@ -1,0 +1,15 @@
+export const teamOptions = [
+  { value: "WolfByteIA", label: "WolfByte - IA" },
+  { value: "WolfByteWeb", label: "WolfByte - Web" },
+  { value: "WolfByteHardware", label: "WolfByte - Hardware" },
+  { value: "WolfByteGames", label: "WolfByte - Games" },
+  { value: "FotonWolf", label: "FótonWolf" },
+  { value: "RocketWolf", label: "RocketWolf" },
+  { value: "WolfPower", label: "WolfPower" },
+  { value: "Gestão", label: "Gestão" },
+  { value: "SocialWolf", label: "SocialWolf" },
+  { value: "WIE", label: "WIE" },
+  { value: "WolfBotzSeguidorDeLinha", label: "WolfBotz - Seguidor de Linha" },
+  { value: "WolfBotzCombate", label: "WolfBotz - Combate" },
+  { value: "WolfBotzMiniSumo", label: "WolfBotz - Mini Sumô" },
+];

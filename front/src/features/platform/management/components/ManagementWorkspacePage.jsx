@@ -10,6 +10,7 @@ export function ManagementWorkspacePage({
   description,
   helperTitle = "Proximos passos",
   helperText = "Esta tela pode receber cards, listagens e acoes administrativas conforme a funcionalidade evoluir.",
+  children,
 }) {
   const navigate = useNavigate();
 
@@ -32,6 +33,13 @@ export function ManagementWorkspacePage({
             <DashboardHeader title={title} initials="RF" />
           </div>
         </div>
+        {children ? children : (
+          <Card className="grid gap-2 border-primary/15 bg-primary-light/20">
+            <h2 className="font-headline text-xl font-bold text-text-primary">{helperTitle}</h2>
+            <p className="text-sm leading-6 text-text-secondary">{description}</p>
+            <p className="text-sm leading-6 text-text-secondary">{helperText}</p>
+          </Card>
+        )}
       </div>
 
       <BottomNavigation items={navigationItems} />

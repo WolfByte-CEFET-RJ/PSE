@@ -19,6 +19,7 @@ import { AdminDemandsPage } from './features/platform/management/pages/AdminDema
 import { AdminRoomsPage } from './features/platform/management/pages/AdminRoomsPage'
 import { AdminTeamPage } from './features/platform/management/pages/AdminTeamPage'
 import { AdminTrainingPage } from './features/platform/management/pages/AdminTrainingPage'
+import { AdminEventsPage } from './features/platform/management/pages/AdminEventsPage'
 import { AdminUsersPage } from './features/platform/management/pages/AdminUsersPage'
 import { AdminGestaoPage } from './features/platform/management/pages/AdminGestaoPage'
 import { ApplicationSummaryPage } from './features/pse/pages/ApplicationSummaryPage'
@@ -57,6 +58,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/admin/salas" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminRoomsPage /></ProtectedRoute>} />
         <Route path="/admin/equipe" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTeamPage /></ProtectedRoute>} />
         <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingPage /></ProtectedRoute>} />
+        <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminEventsPage /></ProtectedRoute>} />
         <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminUsersPage /></ProtectedRoute>} />
         <Route path="/admin/gestao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminGestaoPage /></ProtectedRoute>} />
       </Routes>

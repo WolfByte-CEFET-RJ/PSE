@@ -7,6 +7,7 @@ import { Input } from "../../../components/ui/Input/Input";
 import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
+import { teamOptions } from "../data/teams";
 // Importa a função de cadastro real e o dicionário de erros do Firebase
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
 import { signupSchema } from "../schemas/signupSchema";
