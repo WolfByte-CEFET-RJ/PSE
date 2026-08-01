@@ -115,6 +115,20 @@ export function DynamicExecutionPage() {
 
   // STEP 2: Mover candidato de grupo manualmente
   const handleMoveCandidate = (candidateId, targetGroupId) => {
+    // Encontra o grupo de origem do candidato
+    const sourceGroup = groups.find((g) => g.candidateIds.includes(candidateId));
+    if (!sourceGroup) return;
+
+    // Impede mover se o grupo de origem ficaria vazio
+    if (sourceGroup.candidateIds.length <= 1) return;
+
+    // Impede mover se algum candidato do grupo de origem já foi avaliado
+    const sourceHasEvaluations = sourceGroup.candidateIds.some((cId) => Boolean(evaluations[cId]));
+    // Impede mover se o grupo de destino já possui avaliações
+    const targetGroup = groups.find((g) => g.id === targetGroupId);
+    const targetHasEvaluations = targetGroup?.candidateIds.some((cId) => Boolean(evaluations[cId]));
+    if (sourceHasEvaluations || targetHasEvaluations) return;
+
     setGroups((prev) =>
       prev.map((g) => {
         if (g.id === targetGroupId) {
@@ -461,15 +475,31 @@ export function DynamicExecutionPage() {
                                 </div>
                               </div>
 
-                              {!isFinalized && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleMoveCandidate(member.id, otherGroupId)}
-                                  className="text-xs font-bold text-primary hover:underline cursor-pointer"
-                                >
-                                  Mover de Grupo ⇄
-                                </button>
-                              )}
+                              {!isFinalized && (() => {
+                                const groupHasEvaluations = group.candidateIds.some((cId) => Boolean(evaluations[cId]));
+                                const isLastMember = group.candidateIds.length <= 1;
+                                const isDisabled = groupHasEvaluations || isLastMember;
+
+                                let disabledReason = '';
+                                if (groupHasEvaluations) disabledReason = 'Movimentação bloqueada: grupo já possui avaliações';
+                                else if (isLastMember) disabledReason = 'O grupo deve ter pelo menos 1 pessoa';
+
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveCandidate(member.id, otherGroupId)}
+                                    disabled={isDisabled}
+                                    title={disabledReason}
+                                    className={`text-xs font-bold ${
+                                      isDisabled
+                                        ? 'text-text-secondary/50 cursor-not-allowed'
+                                        : 'text-primary hover:underline cursor-pointer'
+                                    }`}
+                                  >
+                                    Mover de Grupo ⇄
+                                  </button>
+                                );
+                              })()}
                             </div>
                           );
                         })}

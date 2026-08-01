@@ -41,7 +41,10 @@ export const signupSchema = z.object({
   email: z
     .string()
     .min(1, 'O e-mail é obrigatório.')
-    .email('Formato de e-mail inválido.'),
+    .regex(
+      /^[a-zA-Z]+(\.[a-zA-Z]+)+(\.\d+)?@aluno\.cefet-rj\.br$/,
+      'Use seu e-mail institucional (ex: nome.sobrenome@aluno.cefet-rj.br).'
+    ),
 
   password: z
     .string()
