@@ -114,7 +114,7 @@ export function ManagerDynamicPage() {
     };
 
     setSessions((prev) => [newSession, ...prev]);
-    showToast("✅ Nova dinâmica agendada com sucesso!");
+    showToast("Nova dinâmica agendada com sucesso!");
   };
 
   // Aceitar solicitação de remarcação
@@ -122,7 +122,7 @@ export function ManagerDynamicPage() {
     setRescheduleRequests((prev) =>
       prev.map((req) => (req.id === requestId ? { ...req, status: "aprovado" } : req))
     );
-    showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
+    showToast("Solicitação de remarcação APROVADA com sucesso!");
   };
 
   // Recusar solicitação de remarcação
@@ -130,7 +130,7 @@ export function ManagerDynamicPage() {
     setRescheduleRequests((prev) =>
       prev.map((req) => (req.id === requestId ? { ...req, status: "recusado" } : req))
     );
-    showToast("❌ Solicitação de remarcação recusada.");
+    showToast("Solicitação de remarcação recusada.");
   };
 
   const pendingCount = rescheduleRequests.filter((r) => r.status === "pendente").length;
@@ -185,13 +185,12 @@ export function ManagerDynamicPage() {
               type="button"
               onClick={() => setActiveTab("sessoes")}
               className={`
-                flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
+                flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
                 ${activeTab === "sessoes"
                   ? "bg-primary text-white shadow-sm"
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
               `}
             >
-              <span className="text-lg shrink-0 leading-none">📅</span>
               <span>Sessões Criadas ({sessions.length})</span>
             </button>
 
@@ -201,13 +200,12 @@ export function ManagerDynamicPage() {
                 type="button"
                 onClick={() => setActiveTab("remarcacoes")}
                 className={`
-                  relative flex items-center justify-center gap-2.5 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
+                  relative flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
                   ${activeTab === "remarcacoes"
                     ? "bg-warning text-white shadow-sm"
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                 `}
               >
-                <span className="text-lg shrink-0 leading-none">🔔</span>
                 <span>Solicitações de Remarcação</span>
                 {pendingCount > 0 && (
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger text-[11px] font-bold text-white shrink-0 ml-1">
@@ -321,10 +319,10 @@ export function ManagerDynamicPage() {
                           }
                         >
                           {req.status === "aprovado"
-                            ? "Aprovado ✅"
+                            ? "Aprovado"
                             : req.status === "recusado"
-                            ? "Recusado ❌"
-                            : "Pendente ⏳"}
+                            ? "Recusado"
+                            : "Pendente"}
                         </Badge>
                       </div>
 
@@ -345,14 +343,14 @@ export function ManagerDynamicPage() {
                           onClick={() => handleRejectReschedule(req.id)}
                           className="text-xs px-3"
                         >
-                          Recusar ❌
+                          Recusar
                         </Button>
                         <Button
                           variant="success"
                           onClick={() => handleApproveReschedule(req.id)}
                           className="text-xs px-3"
                         >
-                          Aceitar Remarcação ✅
+                          Aceitar Remarcação
                         </Button>
                       </div>
                     ) : null}

@@ -5,14 +5,14 @@ import { BottomNavigation } from "../../../components/ui/BottomNavigation/Bottom
 import { Card } from "../../../components/ui/Card/Card";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
+import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Input } from "../../../components/ui/Input/Input";
 import { Select } from "../../../components/ui/Select/Select";
-import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { navigationItems } from "../../platform/home/mocks/home.data";
-import { CreateInterviewModal } from "../components/CreateInterviewModal";
+import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
-import { useAuth } from "../../../app/auth/AuthContext";
+import { CreateInterviewModal } from "../components/CreateInterviewModal";
 
 function BackArrowIcon() {
   return (
@@ -30,73 +30,61 @@ function BackArrowIcon() {
 
 function PlusIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-    >
-      <line x1="12" y1="5" x2="12" y2="19" strokeLinecap="round" />
-      <line x1="5" y1="12" x2="19" y2="12" strokeLinecap="round" />
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <path d="M12 5v14M5 12h14" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
-const initialInterviewSlots = [
+const initialSlots = [
   {
-    id: "int-1",
+    id: "slot-1",
     candidateName: "João Silva",
-    team: "WolfByte (IA & Web)",
-    date: "Quinta-feira, 18/08",
-    time: "15:00 - 15:30",
-    location: "Sala 03 (Bloco A)",
+    team: "WolfByte (Programação)",
+    date: "Quinta-feira, 12/08",
+    time: "14:00 - 14:30",
+    location: "Sala 01 (Presencial)",
     interviewer: "Prof. Ricardo",
-    status: "agendada",
+    status: "agendado",
   },
   {
-    id: "int-2",
+    id: "slot-2",
     candidateName: "Maria Santos",
     team: "WolfBotz (Robótica)",
     date: "Sexta-feira, 19/08",
     time: "10:00 - 10:30",
     location: "Link Google Meet (Online)",
     interviewer: "Profa. Helena",
-    status: "agendada",
+    status: "agendado",
   },
 ];
 
 const initialQuestions = [
   {
     id: "q1",
-    text: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
+    text: "Por que você quer fazer parte do Ramo Estudantil IEEE?",
     category: "Alinhamento",
-    responseType: "Texto Livre",
+    responseType: "Escala 1 a 5 + Comentário",
   },
   {
     id: "q2",
-    text: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
-    category: "Disponibilidade",
+    text: "Como você organiza seu tempo entre a faculdade e projetos extracurriculares?",
+    category: "Comportamental",
     responseType: "Texto Livre",
   },
   {
     id: "q3",
-    text: "Qual seu nível de conhecimento prévio nas tecnologias da equipe?",
-    category: "Técnico",
-    responseType: "Nota (0-10)",
-  },
-  {
-    id: "q4",
-    text: "O candidato demonstrou boa comunicação e valores de trabalho em equipe?",
-    category: "Comportamental",
-    responseType: "Sim/Não",
+    text: "Descreva uma experiência em que você teve que resolver um problema em equipe.",
+    category: "Trabalho em Equipe",
+    responseType: "Escala 1 a 5 + Comentário",
   },
 ];
 
 const responseTypeOptions = [
-  { label: "Texto Livre (Parágrafo)", value: "Texto Livre" },
-  { label: "Nota Numérica (0 a 10)", value: "Nota (0-10)" },
-  { label: "Escolha Binária (Sim/Não)", value: "Sim/Não" },
+  { value: "Escala 1 a 5 + Comentário", label: "Escala 1 a 5 + Comentário" },
+  { value: "Texto Livre", label: "Texto Livre" },
+  { value: "Nota de 0 a 10", label: "Nota de 0 a 10" },
+  { value: "Sim / Não", label: "Sim / Não" },
 ];
 
 export function ManagerInterviewPage() {
@@ -104,32 +92,49 @@ export function ManagerInterviewPage() {
   const { hasPermission } = useAuth();
   const isManager = hasPermission(PERMISSIONS.MANAGE_INTERVIEW);
 
-  // 'sessoes' | 'perguntas' | 'remarcacoes'
+  // Aba ativa: 'sessoes' | 'perguntas'
   const [activeTab, setActiveTab] = useState("sessoes");
-  const [slots, setSlots] = useState(initialInterviewSlots);
-  const [questions, setQuestions] = useState(initialQuestions);
-  const [isInterviewModalOpen, setIsInterviewModalOpen] = useState(false);
 
-  // Estados do CRUD de Perguntas
+  // Estado das Sessões de Entrevistas
+  const [slots, setSlots] = useState(initialSlots);
+
+  // Estado do Banco de Perguntas (CRUD)
+  const [questions, setQuestions] = useState(initialQuestions);
+
+  // Estado para Criar/Editar Pergunta
   const [isAddingQuestion, setIsAddingQuestion] = useState(false);
   const [editingQuestionId, setEditingQuestionId] = useState(null);
   const [questionText, setQuestionText] = useState("");
   const [category, setCategory] = useState("Alinhamento");
-  const [responseType, setResponseType] = useState("Texto Livre");
+  const [responseType, setResponseType] = useState("Escala 1 a 5 + Comentário");
 
+  // Modal de Criação de Nova Entrevista
+  const [isInterviewModalOpen, setIsInterviewModalOpen] = useState(false);
   const [toast, setToast] = useState("");
-
-  const handleCreateInterview = (newSlot) => {
-    setSlots((prev) => [newSlot, ...prev]);
-    showToast(`✨ Entrevista para "${newSlot.candidateName}" cadastrada com sucesso!`);
-  };
 
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(""), 4000);
   };
 
-  // ADICIONAR NOVA PERGUNTA
+  // CRIAR NOVA ENTREVISTA
+  const handleCreateInterview = (newSlot) => {
+    const createdSlot = {
+      id: `slot-${Date.now()}`,
+      candidateName: newSlot.candidateName,
+      team: newSlot.team,
+      date: newSlot.date,
+      time: `${newSlot.startTime} - ${newSlot.endTime}`,
+      location: `${newSlot.location} (${newSlot.mode})`,
+      interviewer: newSlot.interviewer,
+      status: "agendado",
+    };
+
+    setSlots((prev) => [createdSlot, ...prev]);
+    showToast(`Entrevista para "${newSlot.candidateName}" cadastrada com sucesso!`);
+  };
+
+  // SALVAR PERGUNTA (CRIAR OU EDITAR)
   const handleSaveQuestion = (e) => {
     e.preventDefault();
     if (!questionText.trim()) return;
@@ -142,7 +147,7 @@ export function ManagerInterviewPage() {
             : q
         )
       );
-      showToast("✏️ Pergunta atualizada com sucesso!");
+      showToast("Pergunta atualizada com sucesso!");
     } else {
       const newQ = {
         id: `q-${Date.now()}`,
@@ -151,16 +156,15 @@ export function ManagerInterviewPage() {
         responseType,
       };
       setQuestions((prev) => [...prev, newQ]);
-      showToast("✨ Nova pergunta adicionada ao formulário de entrevista!");
+      showToast("Nova pergunta adicionada ao formulário de entrevista!");
     }
 
-    // Reset formulário
     setQuestionText("");
     setEditingQuestionId(null);
     setIsAddingQuestion(false);
   };
 
-  // INICIAR EDIÇÃO
+  // INICIAR EDIÇÃO DE PERGUNTA
   const handleStartEdit = (q) => {
     setEditingQuestionId(q.id);
     setQuestionText(q.text);
@@ -172,7 +176,7 @@ export function ManagerInterviewPage() {
   // EXCLUIR PERGUNTA
   const handleDeleteQuestion = (id) => {
     setQuestions((prev) => prev.filter((q) => q.id !== id));
-    showToast("🗑️ Pergunta removida do formulário.");
+    showToast("Pergunta removida do formulário.");
   };
 
   return (
@@ -198,24 +202,29 @@ export function ManagerInterviewPage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 2026 • Etapa 3</span>
-            <h2 className="text-2xl font-bold text-text-primary mt-1">Entrevistas Individuais</h2>
-            <p className="text-xs text-text-secondary mt-0.5">Conduza entrevistas e gerencie o banco de perguntas oficiais do formulário.</p>
+            <h2 className="text-xl font-bold text-text-primary mt-1">
+              {isManager ? "Painel de Controle do Gestor" : "Espaço dos Avaliadores"}
+            </h2>
+            <p className="text-xs text-text-secondary mt-1 max-w-xl">
+              Gerencie agendamentos de entrevistas individuais, personalize o formulário de perguntas e conduza avaliações ao vivo.
+            </p>
           </div>
+
           <div className="flex items-center gap-3">
-            <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center min-w-[100px]">
-              <span className="text-xs font-bold uppercase text-text-secondary">Entrevistas</span>
-              <p className="text-2xl font-headline font-bold text-primary">{slots.length}</p>
+            <div className="rounded-2xl bg-white p-3 border border-border/60 text-center shadow-xs">
+              <span className="block text-2xl font-extrabold text-primary">{slots.length}</span>
+              <span className="text-[10px] font-bold uppercase text-text-secondary">Sessões Agendadas</span>
             </div>
-            <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center min-w-[100px]">
-              <span className="text-xs font-bold uppercase text-primary">Perguntas</span>
-              <p className="text-2xl font-headline font-bold text-primary">{questions.length}</p>
+            <div className="rounded-2xl bg-white p-3 border border-border/60 text-center shadow-xs">
+              <span className="block text-2xl font-extrabold text-primary">{questions.length}</span>
+              <span className="text-[10px] font-bold uppercase text-text-secondary">Perguntas Ativas</span>
             </div>
           </div>
         </Card>
 
         {/* Feedback Temporário (Toast) */}
         {toast ? (
-          <div className="rounded-xl border border-primary bg-primary-light p-4 text-sm font-bold text-primary animate-fade-in">
+          <div className="rounded-xl border border-primary/30 bg-primary-light/40 p-3 text-xs font-bold text-primary animate-fade-in">
             {toast}
           </div>
         ) : null}
@@ -233,7 +242,7 @@ export function ManagerInterviewPage() {
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
               `}
             >
-              🎙️ Sessões de Entrevista ({slots.length})
+              Sessões de Entrevista ({slots.length})
             </button>
 
             <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
@@ -247,7 +256,7 @@ export function ManagerInterviewPage() {
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                 `}
               >
-                <span>⚙️ CRUD de Perguntas ({questions.length})</span>
+                <span>CRUD de Perguntas ({questions.length})</span>
               </button>
             </Can>
           </div>
@@ -274,7 +283,7 @@ export function ManagerInterviewPage() {
                     <h3 className="font-bold text-text-primary text-base">{slot.candidateName}</h3>
                     <Badge variant="primary">{slot.team}</Badge>
                   </div>
-                  <p className="text-xs text-text-secondary">📅 {slot.date} às {slot.time} • 📍 {slot.location}</p>
+                  <p className="text-xs text-text-secondary">{slot.date} às {slot.time} • {slot.location}</p>
                   <p className="text-xs text-text-secondary">Entrevistador Responsável: <strong className="text-text-primary">{slot.interviewer}</strong></p>
                 </div>
 
@@ -283,7 +292,7 @@ export function ManagerInterviewPage() {
                   className="shadow-sm"
                   onClick={() => navigate(`/admin/entrevistas/${slot.id}/conduzir`)}
                 >
-                  🎙️ Conduzir Entrevista ao Vivo ➔
+                  Conduzir Entrevista ao Vivo ➔
                 </Button>
               </Card>
             ))}
@@ -322,7 +331,7 @@ export function ManagerInterviewPage() {
               <Card className="border-primary/40 bg-primary-light/10 p-5 animate-fade-in">
                 <form onSubmit={handleSaveQuestion} className="flex flex-col gap-4">
                   <h4 className="font-bold text-primary text-base">
-                    {editingQuestionId ? "✏️ Editar Pergunta" : "✨ Nova Pergunta para o Formulário"}
+                    {editingQuestionId ? "Editar Pergunta" : "Nova Pergunta para o Formulário"}
                   </h4>
 
                   <div>
@@ -398,10 +407,10 @@ export function ManagerInterviewPage() {
 
                   <div className="flex items-center gap-2 shrink-0 ml-3">
                     <Button variant="ghost" className="text-xs py-1 px-2.5 min-h-0" onClick={() => handleStartEdit(q)}>
-                      ✏️ Editar
+                      Editar
                     </Button>
                     <Button variant="ghost" className="text-xs py-1 px-2.5 min-h-0 text-danger hover:bg-danger-light" onClick={() => handleDeleteQuestion(q.id)}>
-                      🗑️ Excluir
+                      Excluir
                     </Button>
                   </div>
                 </Card>
