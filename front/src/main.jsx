@@ -43,9 +43,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/dynamic" element={<TraineeDynamicPage />} />
         <Route path="/admin/dinamicas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerDynamicPage /></ProtectedRoute>} />
         <Route path="/admin/dinamicas/:id/execucao" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
+        <Route path="/admin/dinamicas/execucao/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
         <Route path="/interview" element={<TraineeInterviewPage />} />
         <Route path="/admin/entrevistas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerInterviewPage /></ProtectedRoute>} />
         <Route path="/admin/entrevistas/:id/conduzir" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
+        <Route path="/admin/entrevistas/conduzir/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />

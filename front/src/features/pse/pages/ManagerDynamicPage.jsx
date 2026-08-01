@@ -278,7 +278,7 @@ export function ManagerDynamicPage() {
                   <Button
                     variant="primary"
                     className="w-full text-xs py-2"
-                    onClick={() => navigate(`/admin/dinamicas/execucao/${session.id}`)}
+                    onClick={() => navigate(`/admin/dinamicas/${session.id}/execucao`)}
                   >
                     {session.status === "em_andamento" ? "Acessar Sessão Ao Vivo ➔" : "Iniciar / Ver Sessão ➔"}
                   </Button>
