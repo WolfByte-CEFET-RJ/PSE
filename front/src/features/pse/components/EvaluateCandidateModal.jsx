@@ -37,8 +37,8 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
-      <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-white/80 bg-white p-6 shadow-2xl">
         
         {/* Cabeçalho do Modal */}
         <div className="flex items-center justify-between border-b border-border/60 pb-4">
