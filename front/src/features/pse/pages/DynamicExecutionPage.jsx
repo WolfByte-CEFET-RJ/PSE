@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
@@ -32,6 +32,16 @@ const initialCandidates = [
   { id: "c4", name: "Gabriel Oliveira", email: "gabriel@email.com", team: "WolfByte", matricula: "1004", initials: "GO", isPresent: true },
   { id: "c5", name: "Thaís Souza", email: "thais@email.com", team: "FótonWolf", matricula: "1005", initials: "TS", isPresent: true },
   { id: "c6", name: "Bianca Lima", email: "bianca@email.com", team: "Gestão", matricula: "1006", initials: "BL", isPresent: true },
+  { id: "c7", name: "Pedro Gomes", email: "pedro@email.com", team: "Gestão", matricula: "1007", initials: "PG", isPresent: true },
+  { id: "c8", name: "Lucas Martins", email: "lucas@email.com", team: "WolfBotz", matricula: "1008", initials: "LM", isPresent: true },
+  { id: "c9", name: "Julia Rocha", email: "julia@email.com", team: "RocketWolf", matricula: "1009", initials: "JR", isPresent: true },
+  { id: "c10", name: "Ana Alves", email: "ana@email.com", team: "WolfByte", matricula: "1010", initials: "AA", isPresent: true },
+  { id: "c11", name: "Rafael Barros", email: "rafael@email.com", team: "FótonWolf", matricula: "1011", initials: "RB", isPresent: true },
+  { id: "c12", name: "Bruno Silva", email: "bruno@email.com", team: "Gestão", matricula: "1012", initials: "BS", isPresent: true },
+  { id: "c13", name: "Carla Souza", email: "carla@email.com", team: "WolfBotz", matricula: "1013", initials: "CS", isPresent: true },
+  { id: "c14", name: "Diego Mendes", email: "diego@email.com", team: "RocketWolf", matricula: "1014", initials: "DM", isPresent: true },
+  { id: "c15", name: "Eduardo Pinto", email: "eduardo@email.com", team: "WolfByte", matricula: "1015", initials: "EP", isPresent: true },
+  { id: "c16", name: "Felipe Castro", email: "felipe@email.com", team: "FótonWolf", matricula: "1016", initials: "FC", isPresent: true },
 ];
 
 const initialEvaluators = [
@@ -48,14 +58,14 @@ export function DynamicExecutionPage() {
   // Etapas da execução simplificada: 'chamada' | 'grupos' | 'concluido'
   const [currentStep, setCurrentStep] = useState("chamada");
   const [attendanceSubTab, setAttendanceSubTab] = useState("trainees"); // 'trainees' | 'evaluators'
-  
+
   // Lista de Candidatos e Lista de Avaliadores da Banca
   const [candidates, setCandidates] = useState(initialCandidates);
   const [evaluators, setEvaluators] = useState(initialEvaluators);
 
   // Líder da Banca do Dia (definido por quem clica no botão "Assumir Líder")
   const [sessionLeader, setSessionLeader] = useState(null);
-  
+
   // Grupos formados
   const [groups, setGroups] = useState([
     { id: "group-a", name: "Grupo A", candidateIds: [], status: "em_andamento" },
@@ -64,6 +74,13 @@ export function DynamicExecutionPage() {
 
   // Grupo atualmente em edição/avaliação na tela
   const [evaluatingGroupId, setEvaluatingGroupId] = useState(null);
+
+  // Controla quais grupos estão colapsados (Set de groupIds)
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState(new Set());
+
+  // Drag-and-drop
+  const [draggedCandidateId, setDraggedCandidateId] = useState(null);
+  const [dragOverGroupId, setDragOverGroupId] = useState(null);
 
   // Modal de Avaliação de candidato individual
   const [evaluatingCandidate, setEvaluatingCandidate] = useState(null);
@@ -98,45 +115,132 @@ export function DynamicExecutionPage() {
     handleRandomizeGroups();
   };
 
-  // STEP 2: Sorteia candidatos presentes entre os grupos
+  // STEP 2: Sorteia candidatos presentes entre os grupos (1 grupo a cada 3 presentes)
+  const groupLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  // Bloqueia re-sorteio se qualquer avaliação já foi feita
+  const hasAnyEvaluation = Object.keys(evaluations).length > 0;
   const handleRandomizeGroups = () => {
+    if (hasAnyEvaluation) return;
     const presentCandidates = candidates.filter((c) => c.isPresent);
     const shuffled = [...presentCandidates].sort(() => 0.5 - Math.random());
-    
-    const mid = Math.ceil(shuffled.length / 2);
-    const groupA = shuffled.slice(0, mid).map((c) => c.id);
-    const groupB = shuffled.slice(mid).map((c) => c.id);
+    const numGroups = Math.max(1, Math.ceil(shuffled.length / 3));
 
-    setGroups([
-      { id: "group-a", name: "Grupo A", candidateIds: groupA, status: "em_andamento" },
-      { id: "group-b", name: "Grupo B", candidateIds: groupB, status: "em_andamento" },
-    ]);
+    const newGroups = Array.from({ length: numGroups }, (_, i) => ({
+      id: `group-${groupLetters[i].toLowerCase()}`,
+      name: `Grupo ${groupLetters[i]}`,
+      candidateIds: [],
+      status: "em_andamento",
+    }));
+
+    // Round-robin distribution
+    shuffled.forEach((c, i) => {
+      newGroups[i % numGroups].candidateIds.push(c.id);
+    });
+
+    setGroups(newGroups);
+    setEvaluatingGroupId(null);
+    setCollapsedGroupIds(new Set());
   };
 
-  // STEP 2: Mover candidato de grupo manualmente
+  // STEP 2: Mover candidato de grupo manualmente (funciona com N grupos)
   const handleMoveCandidate = (candidateId, targetGroupId) => {
-    // Encontra o grupo de origem do candidato
     const sourceGroup = groups.find((g) => g.candidateIds.includes(candidateId));
-    if (!sourceGroup) return;
-
-    // Impede mover se o grupo de origem ficaria vazio
+    if (!sourceGroup || sourceGroup.id === targetGroupId) return;
     if (sourceGroup.candidateIds.length <= 1) return;
 
-    // Impede mover se algum candidato do grupo de origem já foi avaliado
-    const sourceHasEvaluations = sourceGroup.candidateIds.some((cId) => Boolean(evaluations[cId]));
-    // Impede mover se o grupo de destino já possui avaliações
+    const sourceHasEvals = sourceGroup.candidateIds.some((cId) => Boolean(evaluations[cId]));
     const targetGroup = groups.find((g) => g.id === targetGroupId);
-    const targetHasEvaluations = targetGroup?.candidateIds.some((cId) => Boolean(evaluations[cId]));
-    if (sourceHasEvaluations || targetHasEvaluations) return;
+    const targetHasEvals = targetGroup?.candidateIds.some((cId) => Boolean(evaluations[cId]));
+    if (sourceHasEvals || targetHasEvals) return;
+    if (sourceGroup.status === 'finalizado' || targetGroup?.status === 'finalizado') return;
 
     setGroups((prev) =>
       prev.map((g) => {
         if (g.id === targetGroupId) {
           return { ...g, candidateIds: [...g.candidateIds, candidateId] };
         }
-        return { ...g, candidateIds: g.candidateIds.filter((id) => id !== candidateId) };
+        if (g.id === sourceGroup.id) {
+          return { ...g, candidateIds: g.candidateIds.filter((id) => id !== candidateId) };
+        }
+        return g;
       })
     );
+  };
+
+  // Drag handlers — Pointer Events API (funciona em mouse E touch/mobile)
+  // Usa um ghost element flutuante que segue o ponteiro
+  const ghostRef = useRef(null);
+
+  const handlePointerDown = (e, candidateId, draggable) => {
+    if (!draggable) return;
+    // Previne scroll no touch e seleção de texto
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    setDraggedCandidateId(candidateId);
+
+    // Cria um ghost visual que segue o dedo/mouse
+    const ghost = document.createElement('div');
+    ghost.id = 'drag-ghost';
+    ghost.textContent = '✋ Movendo candidato...';
+    ghost.style.cssText = `
+      position: fixed; z-index: 9999; pointer-events: none;
+      background: var(--color-primary, #1e40af); color: white;
+      padding: 8px 14px; border-radius: 12px; font-size: 12px; font-weight: bold;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.3); transform: translate(-50%, -110%);
+      white-space: nowrap; top: ${e.clientY}px; left: ${e.clientX}px;
+    `;
+    document.body.appendChild(ghost);
+    ghostRef.current = ghost;
+  };
+
+  const handlePointerMove = (e) => {
+    if (!draggedCandidateId) return;
+    // Move o ghost
+    if (ghostRef.current) {
+      ghostRef.current.style.top = `${e.clientY}px`;
+      ghostRef.current.style.left = `${e.clientX}px`;
+    }
+    // Hit-test: descobre qual grupo card está sob o ponteiro
+    const elements = document.elementsFromPoint(e.clientX, e.clientY);
+    const dropTarget = elements.find(el => el.dataset.groupId);
+    setDragOverGroupId(dropTarget ? dropTarget.dataset.groupId : null);
+  };
+
+  const handlePointerUp = (e) => {
+    if (ghostRef.current) {
+      ghostRef.current.remove();
+      ghostRef.current = null;
+    }
+    if (draggedCandidateId && dragOverGroupId) {
+      handleMoveCandidate(draggedCandidateId, dragOverGroupId);
+    }
+    setDraggedCandidateId(null);
+    setDragOverGroupId(null);
+  };
+
+  // Mantidos para compatibilidade com HTML5 drag em desktop
+  const handleDragLeave = () => setDragOverGroupId(null);
+  const handleDragEnd = () => {
+    setDraggedCandidateId(null);
+    setDragOverGroupId(null);
+  };
+
+  // Toggle collapse de grupo
+  const toggleGroupCollapse = (groupId) => {
+    setCollapsedGroupIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
+
+  // Verifica se um candidato pode ser arrastado (grupo sem avaliações e não finalizado)
+  const canDragFromGroup = (group) => {
+    if (group.status === 'finalizado') return false;
+    if (group.candidateIds.some((cId) => Boolean(evaluations[cId]))) return false;
+    if (group.candidateIds.length <= 1) return false;
+    return true;
   };
 
   // Salvar avaliação de um candidato
@@ -166,7 +270,7 @@ export function DynamicExecutionPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -198,11 +302,10 @@ export function DynamicExecutionPage() {
             <button
               type="button"
               onClick={() => setCurrentStep("chamada")}
-              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${
-                currentStep === 'chamada'
+              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${currentStep === 'chamada'
                   ? 'bg-primary text-white shadow-xs'
                   : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
-              }`}
+                }`}
             >
               1. Chamada
             </button>
@@ -212,11 +315,10 @@ export function DynamicExecutionPage() {
             <button
               type="button"
               onClick={() => setCurrentStep("grupos")}
-              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${
-                currentStep === 'grupos'
+              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${currentStep === 'grupos'
                   ? 'bg-primary text-white shadow-xs'
                   : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
-              }`}
+                }`}
             >
               2. Grupos & Avaliação
             </button>
@@ -377,7 +479,7 @@ export function DynamicExecutionPage() {
         {/* PASSO 2: FORMAÇÃO E AVALIAÇÃO DE GRUPOS NA MESMA TELA */}
         {currentStep === "grupos" && (
           <div className="flex flex-col gap-4">
-            
+
             {/* Barra de Controles Gerais dos Grupos */}
             <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-4">
               <div>
@@ -388,10 +490,20 @@ export function DynamicExecutionPage() {
               </div>
 
               <div className="flex items-center gap-2">
-                <Button variant="secondary" onClick={() => setCurrentStep("chamada")}>
+                <Button variant="secondary" onClick={() => {
+                  setEvaluations({});
+                  setEvaluatingGroupId(null);
+                  setCollapsedGroupIds(new Set());
+                  setCurrentStep("chamada");
+                }}>
                   Reabrir Chamada
                 </Button>
-                <Button variant="secondary" onClick={handleRandomizeGroups}>
+                <Button
+                  variant="secondary"
+                  onClick={handleRandomizeGroups}
+                  disabled={hasAnyEvaluation}
+                  title={hasAnyEvaluation ? 'Não é possível re-sortear após avaliações iniciadas' : ''}
+                >
                   Sorteio Aleatório
                 </Button>
               </div>
@@ -401,10 +513,12 @@ export function DynamicExecutionPage() {
             <div className="space-y-4">
               {groups.map((group) => {
                 const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id));
-                const otherGroupId = groups.find((g) => g.id !== group.id)?.id;
                 const isFinalized = group.status === "finalizado";
                 const isFullyEvaluated = isGroupFullyEvaluated(group);
                 const isEvaluatingThisGroup = evaluatingGroupId === group.id;
+                const isCollapsed = collapsedGroupIds.has(group.id);
+                const isDragTarget = dragOverGroupId === group.id;
+                const draggable = canDragFromGroup(group);
 
                 return (
                   <Card
@@ -413,18 +527,38 @@ export function DynamicExecutionPage() {
                       transition-all duration-300 border-2
                       ${isFinalized
                         ? "border-emerald-500 bg-emerald-50/50 shadow-sm"
-                        : isEvaluatingThisGroup
-                        ? "border-primary bg-white shadow-md"
-                        : "border-border/70 bg-white"}
+                        : isDragTarget
+                          ? "border-primary border-dashed bg-primary-light/10 shadow-lg"
+                          : isEvaluatingThisGroup
+                            ? "border-primary bg-white shadow-md"
+                            : "border-border/70 bg-white"}
                     `}
+                    data-group-id={group.id}
                   >
                     {/* Cabeçalho do Card do Grupo */}
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-border/60 pb-3 mb-3">
+                    <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-3 mb-3">
                       <div className="flex items-center gap-2">
+                        {/* Chevron de expandir/colapsar */}
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupCollapse(group.id)}
+                          className="p-1 rounded-lg hover:bg-surface-muted transition-colors cursor-pointer"
+                          title={isCollapsed ? "Expandir grupo" : "Recolher grupo"}
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            className={`h-5 w-5 text-primary transition-transform duration-200 ${isCollapsed ? '-rotate-90' : ''}`}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.5"
+                          >
+                            <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </button>
+
                         <h4 className="font-extrabold text-primary text-lg">{group.name}</h4>
                         <Badge variant="primary">{groupMembers.length} Candidatos</Badge>
 
-                        {/* Badge Verde quando Finalizado com Sucesso */}
                         {isFinalized && (
                           <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">
                             Finalizado com Sucesso
@@ -432,141 +566,103 @@ export function DynamicExecutionPage() {
                         )}
                       </div>
 
-                      {/* Botão de Avaliar ou Expandir o Grupo */}
-                      <div className="flex items-center gap-2">
-                        {isFinalized ? (
-                          <Button
-                            variant="secondary"
-                            onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
-                          >
-                            {isEvaluatingThisGroup ? "Fechar Avaliações" : "Ver / Editar Notas"}
-                          </Button>
-                        ) : (
-                          <Button
-                            variant={isEvaluatingThisGroup ? "secondary" : "primary"}
-                            onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
-                          >
-                            {isEvaluatingThisGroup ? "Recolher Painel" : "Avaliar " + group.name}
-                          </Button>
-                        )}
-                      </div>
+                      {/* Badge de status ao lado direito do header */}
+                      {isFinalized && (
+                        <Button
+                          variant="secondary"
+                          onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
+                          className="text-xs"
+                        >
+                          {isEvaluatingThisGroup ? "Fechar Notas" : "Ver / Editar Notas"}
+                        </Button>
+                      )}
                     </div>
 
-                    {/* Conteúdo Normal: Lista de Integrantes para Organizar */}
-                    {!isEvaluatingThisGroup ? (
-                      <div className="space-y-2">
-                        {groupMembers.map((member) => {
-                          const evalData = evaluations[member.id];
-                          return (
-                            <div
-                              key={member.id}
-                              className="flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-3"
-                            >
-                              <div className="flex items-center gap-3">
-                                <Avatar initials={member.initials} size="sm" />
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <p className="font-bold text-text-primary text-sm">{member.name}</p>
-                                    {evalData ? (
-                                      <Badge variant="success">Nota: {evalData.finalScore}</Badge>
-                                    ) : null}
-                                  </div>
-                                  <p className="text-xs text-text-secondary">{member.team}</p>
-                                </div>
-                              </div>
-
-                              {!isFinalized && (() => {
-                                const groupHasEvaluations = group.candidateIds.some((cId) => Boolean(evaluations[cId]));
-                                const isLastMember = group.candidateIds.length <= 1;
-                                const isDisabled = groupHasEvaluations || isLastMember;
-
-                                let disabledReason = '';
-                                if (groupHasEvaluations) disabledReason = 'Movimentação bloqueada: grupo já possui avaliações';
-                                else if (isLastMember) disabledReason = 'O grupo deve ter pelo menos 1 pessoa';
-
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMoveCandidate(member.id, otherGroupId)}
-                                    disabled={isDisabled}
-                                    title={disabledReason}
-                                    className={`text-xs font-bold ${
-                                      isDisabled
-                                        ? 'text-text-secondary/50 cursor-not-allowed'
-                                        : 'text-primary hover:underline cursor-pointer'
-                                    }`}
-                                  >
-                                    Mover de Grupo ⇄
-                                  </button>
-                                );
-                              })()}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      /* Painel Expandido de Avaliação dos Candidatos do Grupo */
-                      <div className="flex flex-col gap-4 pt-2">
-                        <div className="rounded-xl bg-primary-light/20 p-3 border border-primary/20">
-                          <p className="text-xs font-bold text-primary">
-                            Avaliação Individual dos Integrantes do {group.name}:
-                          </p>
-                          <p className="text-[11px] text-text-secondary mt-0.5">
-                            Clique em "Avaliar Candidato" em cada integrante. Após preencher todas as notas, clique em "Concluir Avaliação do {group.name}".
-                          </p>
-                        </div>
-
-                        <div className="space-y-3">
+                    {/* Conteúdo do grupo (oculto quando colapsado) */}
+                    {!isCollapsed && (
+                      <div className="flex flex-col gap-3">
+                        {/* Lista de membros com drag-and-drop */}
+                        <div className="space-y-2">
                           {groupMembers.map((member) => {
                             const evalData = evaluations[member.id];
+                            const isBeingDragged = draggedCandidateId === member.id;
 
                             return (
                               <div
                                 key={member.id}
-                                className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-border/70 bg-white"
+                                className={`
+                                  flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-3
+                                  transition-all duration-200
+                                  ${isBeingDragged ? 'opacity-40 scale-95' : ''}
+                                `}
                               >
                                 <div className="flex items-center gap-3">
-                                  <Avatar initials={member.initials} size="md" />
+                                  {/* Grip handle de arrastar — apenas este elemento inicia o drag */}
+                                  {draggable && (
+                                    <span
+                                      className="text-text-secondary/60 text-lg select-none cursor-grab active:cursor-grabbing touch-none p-1"
+                                      title="Arraste para mover de grupo"
+                                      onPointerDown={(e) => handlePointerDown(e, member.id, draggable)}
+                                      onPointerMove={handlePointerMove}
+                                      onPointerUp={handlePointerUp}
+                                      onPointerCancel={handlePointerUp}
+                                    >⠿</span>
+                                  )}
+                                  <Avatar initials={member.initials} size="sm" />
                                   <div>
                                     <div className="flex items-center gap-2">
-                                      <p className="font-bold text-text-primary text-base">{member.name}</p>
+                                      <p className="font-bold text-text-primary text-sm">{member.name}</p>
                                       {evalData ? (
                                         <Badge variant="success">Nota: {evalData.finalScore}</Badge>
-                                      ) : (
-                                        <Badge variant="warning">Pendente</Badge>
-                                      )}
+                                      ) : null}
                                     </div>
-                                    <p className="text-xs text-text-secondary mt-0.5">{member.team} • Matrícula: {member.matricula}</p>
-                                    {evalData?.comments ? (
-                                      <p className="text-xs text-text-primary italic mt-1 bg-surface-muted/60 p-2 rounded-lg">
-                                        "{evalData.comments}"
-                                      </p>
-                                    ) : null}
+                                    <p className="text-xs text-text-secondary">{member.team}</p>
                                   </div>
                                 </div>
 
-                                <Button
-                                  variant={evalData ? "secondary" : "primary"}
-                                  onClick={() => setEvaluatingCandidate(member)}
-                                  className="shrink-0"
-                                >
-                                  {evalData ? "Editar Nota" : "Avaliar Candidato"}
-                                </Button>
+                                {/* Botão de avaliar individual (aparece no modo avaliação) */}
+                                {isEvaluatingThisGroup && (
+                                  <Button
+                                    variant={evalData ? "secondary" : "primary"}
+                                    onClick={() => setEvaluatingCandidate(member)}
+                                    className="shrink-0 text-xs"
+                                  >
+                                    {evalData ? "Editar Nota" : "Avaliar Candidato"}
+                                  </Button>
+                                )}
                               </div>
                             );
                           })}
                         </div>
 
-                        {/* Botão de Finalizar Avaliação do Grupo */}
-                        <div className="flex justify-end pt-2 border-t border-border/60 mt-2">
-                          <Button
-                            variant="success"
-                            disabled={!isFullyEvaluated}
-                            onClick={() => handleFinalizeGroup(group.id)}
-                          >
-                            Finalizar Avaliação do {group.name}
-                          </Button>
-                        </div>
+                        {/* Drop zone hint quando arrastando */}
+                        {isDragTarget && (
+                          <div className="flex items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary-light/10 py-4 text-xs font-bold text-primary animate-pulse">
+                            Solte aqui para mover para o {group.name}
+                          </div>
+                        )}
+
+                        {/* Footer do grupo: Avaliar + Finalizar */}
+                        {!isFinalized && (
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3 border-t border-border/60 mt-1">
+                            <Button
+                              variant={isEvaluatingThisGroup ? "secondary" : "primary"}
+                              onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
+                              className="text-xs flex-1"
+                            >
+                              {isEvaluatingThisGroup ? "Fechar Painel" : `Avaliar ${group.name}`}
+                            </Button>
+
+                            <Button
+                              variant="success"
+                              disabled={!isFullyEvaluated}
+                              onClick={() => handleFinalizeGroup(group.id)}
+                              className="text-xs flex-1"
+                            >
+                              Finalizar {group.name}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </Card>
