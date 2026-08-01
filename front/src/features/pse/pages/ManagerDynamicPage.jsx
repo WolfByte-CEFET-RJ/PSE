@@ -7,10 +7,10 @@ import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { navigationItems } from "../../platform/home/mocks/home.data";
-import { CreateDynamicModal } from "../components/CreateDynamicModal";
+import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
-import { useAuth } from "../../../app/auth/AuthContext";
+import { CreateDynamicModal } from "../components/CreateDynamicModal";
 
 function BackArrowIcon() {
   return (
@@ -28,111 +28,121 @@ function BackArrowIcon() {
 
 function PlusIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-    >
-      <line x1="12" y1="5" x2="12" y2="19" strokeLinecap="round" />
-      <line x1="5" y1="12" x2="19" y2="12" strokeLinecap="round" />
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <path d="M12 5v14M5 12h14" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
 const initialSessions = [
   {
-    id: "slot-1",
-    date: "Quinta-feira, 12/08",
+    id: "1208",
+    title: "Sessão 12/08 • Presencial",
+    date: "Quinta, 12/08",
     time: "14:00 - 17:00",
     location: "Sala 02 (Bloco A)",
-    availableSeats: 10,
-    bookedCount: 6,
-    instructor: "Profa. Helena & Equipe WolfByte",
-    status: "agendada",
+    totalCandidates: 6,
+    evaluatedCandidates: 6,
+    status: "em_andamento",
+    evaluators: ["Profa. Helena", "Prof. Ricardo"],
   },
   {
-    id: "slot-2",
-    date: "Sexta-feira, 13/08",
+    id: "1308",
+    title: "Sessão 13/08 • Presencial",
+    date: "Sexta, 13/08",
     time: "09:00 - 12:00",
-    location: "Sala 04 (Bloco B)",
-    availableSeats: 8,
-    bookedCount: 6,
-    instructor: "Prof. Ricardo & Equipe WolfBotz",
+    location: "Auditório Principal",
+    totalCandidates: 8,
+    evaluatedCandidates: 0,
     status: "agendada",
+    evaluators: ["Profa. Helena"],
   },
   {
-    id: "slot-3",
-    date: "Sexta-feira, 13/08",
-    time: "14:00 - 17:00",
-    location: "Auditório Principal",
-    availableSeats: 12,
-    bookedCount: 6,
-    instructor: "Banca Geral do PSE",
-    status: "agendada",
+    id: "1408",
+    title: "Sessão 14/08 • Online",
+    date: "Sábado, 14/08",
+    time: "15:00 - 18:00",
+    location: "Google Meet",
+    totalCandidates: 5,
+    evaluatedCandidates: 5,
+    status: "concluida",
+    evaluators: ["Prof. Ricardo"],
   },
 ];
 
-const initialPendingReschedules = [
+const initialRescheduleRequests = [
   {
-    id: "resched-1",
-    candidateName: "Rafael Souza",
-    email: "rafael@pse.com.br",
-    team: "WolfByte (IA & Web)",
-    currentSlot: "Quinta-feira, 12/08 às 14:00",
-    requestedSlot: "Sexta-feira, 13/08 às 09:00",
-    justification: "Terei uma prova presencial na faculdade no horário atual.",
+    id: "req-1",
+    candidateName: "Maria Santos",
+    candidateTeam: "WolfBotz",
+    currentSessionDate: "Quinta, 12/08 • 14:00",
+    requestedSessionDate: "Sexta, 13/08 • 09:00",
+    reason: "Conflito de horário com prova da faculdade na quinta à tarde.",
     status: "pendente",
-    dateSent: "Hoje às 10:30",
   },
 ];
 
 export function ManagerDynamicPage() {
   const navigate = useNavigate();
   const { hasPermission } = useAuth();
-  const isManager = hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
 
   const [activeTab, setActiveTab] = useState("sessoes"); // 'sessoes' | 'remarcacoes'
   const [sessions, setSessions] = useState(initialSessions);
-  const [reschedules, setReschedules] = useState(initialPendingReschedules);
+  const [rescheduleRequests, setRescheduleRequests] = useState(initialRescheduleRequests);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [feedback, setFeedback] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
 
-  const pendingCount = reschedules.filter((r) => r.status === "pendente").length;
-
-  const handleCreateSession = (newSession) => {
-    setSessions((prev) => [newSession, ...prev]);
-    showToast(`✨ Dinâmica "${newSession.date}" criada com sucesso!`);
-  };
-
-  const handleAcceptReschedule = (id) => {
-    setReschedules((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: "aprovado" } : r))
-    );
-    showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
-  };
-
-  const handleRejectReschedule = (id) => {
-    setReschedules((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: "recusado" } : r))
-    );
-    showToast("❌ Solicitação de remarcação recusada.");
-  };
+  const canManage = hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
 
   const showToast = (msg) => {
-    setFeedback(msg);
-    setTimeout(() => setFeedback(""), 4000);
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(""), 4000);
   };
 
+  // Criar nova dinâmica
+  const handleCreateDynamic = (newDynamicData) => {
+    const newSession = {
+      id: String(Date.now()).slice(-4),
+      title: `${newDynamicData.title} • ${newDynamicData.mode}`,
+      date: newDynamicData.date,
+      time: `${newDynamicData.startTime} - ${newDynamicData.endTime}`,
+      location: newDynamicData.location,
+      totalCandidates: 0,
+      evaluatedCandidates: 0,
+      status: "agendada",
+      evaluators: ["Equipe de Avaliação"],
+    };
+
+    setSessions((prev) => [newSession, ...prev]);
+    showToast("Nova dinâmica agendada com sucesso!");
+  };
+
+  // Aceitar solicitação de remarcação
+  const handleApproveReschedule = (requestId) => {
+    setRescheduleRequests((prev) =>
+      prev.map((req) => (req.id === requestId ? { ...req, status: "aprovado" } : req))
+    );
+    showToast("Solicitação de remarcação APROVADA com sucesso!");
+  };
+
+  // Recusar solicitação de remarcação
+  const handleRejectReschedule = (requestId) => {
+    setRescheduleRequests((prev) =>
+      prev.map((req) => (req.id === requestId ? { ...req, status: "recusado" } : req))
+    );
+    showToast("Solicitação de remarcação recusada.");
+  };
+
+  const pendingCount = rescheduleRequests.filter((r) => r.status === "pendente").length;
+
   return (
-    <main className="min-h-screen bg-background pb-28 relative">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
+    <main className="min-h-screen bg-background pb-24">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-8">
         
-        {/* Cabeçalho com botão de Voltar */}
+        {/* Cabeçalho com Botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
-            aria-label="Voltar para a Home"
+            aria-label="Voltar para a página anterior"
             variant="secondary"
             onClick={() => navigate(-1)}
             className="h-10 w-10 shrink-0"
@@ -140,76 +150,65 @@ export function ManagerDynamicPage() {
             <BackArrowIcon />
           </IconButton>
           <div className="min-w-0 flex-1">
-            <DashboardHeader title={isManager ? "Gestão de Dinâmicas" : "Agenda de Avaliação"} initials="RF" />
+            <DashboardHeader title="Gestão de Dinâmicas em Grupo" initials="RF" />
           </div>
         </div>
 
-        {/* Banner de Métrica Limpo do Gestor */}
+        {/* Banner Didático de Informações da Etapa */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              {isManager ? "PSE 2026 • Painel do Gestor" : "PSE 2026 • Painel do Avaliador"}
-            </span>
-            <h2 className="text-2xl font-bold text-text-primary mt-1">
-              {isManager ? "Dinâmicas em Grupo Organizadas" : "Sua Agenda de Avaliações"}
-            </h2>
-            <p className="text-xs text-text-secondary mt-0.5">
-              {isManager
-                ? "Gerencie os dias de avaliação, avaliadores e remarcações."
-                : "Visualize as sessões de dinâmica em grupo atribuídas a você."}
+            <span className="text-xs font-bold text-primary uppercase tracking-wider">Etapa 3 • Dinâmicas de Grupo</span>
+            <h2 className="text-xl font-bold text-text-primary mt-1">Gerenciamento de Bancas e Sessões Ao Vivo</h2>
+            <p className="text-xs text-text-secondary mt-1 max-w-xl">
+              Organize os agendamentos, execute chamadas e avaliações ao vivo com os grupos de candidatos.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center min-w-[100px]">
-              <span className="text-xs font-bold uppercase text-text-secondary">Sessões</span>
-              <p className="text-2xl font-headline font-bold text-primary">{sessions.length}</p>
-            </div>
-            {isManager ? (
-              <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-warning/40 text-center min-w-[100px]">
-                <span className="text-xs font-bold uppercase text-warning-dark">Pedidos</span>
-                <p className="text-2xl font-headline font-bold text-warning-dark">{pendingCount}</p>
-              </div>
-            ) : null}
-          </div>
+
+          {canManage && (
+            <Button
+              variant="primary"
+              onClick={() => setIsModalOpen(true)}
+              className="shrink-0 flex items-center gap-2 shadow-sm"
+            >
+              <PlusIcon />
+              <span>Nova Dinâmica</span>
+            </Button>
+          )}
         </Card>
 
-        {/* Feedback Temporário (Toast) */}
-        {feedback ? (
-          <div className="rounded-xl border border-primary bg-primary-light p-4 text-sm font-bold text-primary animate-fade-in">
-            {feedback}
-          </div>
-        ) : null}
-
-        {/* Navegação por Abas (Sessões vs Remarcações) */}
-        <Card className="flex items-center justify-between py-3">
-          <div className="flex items-center gap-2">
+        {/* Navegação por Abas com Scroll Horizontal Deslizável no Celular */}
+        <Card className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 py-3">
+          <div className="flex items-center gap-2.5 overflow-x-auto whitespace-nowrap pb-1 sm:pb-0 scrollbar-none w-full sm:w-auto">
+            
+            {/* Botão da Aba 1: Sessões Criadas */}
             <button
               type="button"
               onClick={() => setActiveTab("sessoes")}
               className={`
-                rounded-full px-4 py-2 text-sm font-bold transition-all duration-200
+                flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
                 ${activeTab === "sessoes"
                   ? "bg-primary text-white shadow-sm"
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
               `}
             >
-              📅 Sessões Criadas ({sessions.length})
+              <span>Sessões Criadas ({sessions.length})</span>
             </button>
 
+            {/* Botão da Aba 2: Solicitações de Remarcação */}
             <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
               <button
                 type="button"
                 onClick={() => setActiveTab("remarcacoes")}
                 className={`
-                  relative rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 flex items-center gap-2
+                  relative flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-200 cursor-pointer min-h-[44px] shrink-0
                   ${activeTab === "remarcacoes"
                     ? "bg-warning text-white shadow-sm"
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                 `}
               >
-                <span>🔔 Solicitações de Remarcação</span>
+                <span>Solicitações de Remarcação</span>
                 {pendingCount > 0 && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger text-[11px] font-bold text-white">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger text-[11px] font-bold text-white shrink-0 ml-1">
                     {pendingCount}
                   </span>
                 )}
@@ -220,7 +219,7 @@ export function ManagerDynamicPage() {
           <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
             <Button
               variant="primary"
-              className="hidden sm:flex items-center gap-1.5 shadow-sm"
+              className="hidden md:flex items-center gap-1.5 shadow-sm shrink-0"
               onClick={() => setIsModalOpen(true)}
             >
               <PlusIcon />
@@ -238,29 +237,50 @@ export function ManagerDynamicPage() {
                 className="flex flex-col justify-between gap-5 p-5 border-border/80 hover:border-primary/40 transition-all duration-200"
               >
                 <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-text-primary text-sm">{session.date}</span>
-                    <Badge variant="primary">{session.bookedCount}/{session.availableSeats} Inscritos</Badge>
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge
+                      variant={
+                        session.status === "em_andamento"
+                          ? "primary"
+                          : session.status === "concluida"
+                          ? "success"
+                          : "secondary"
+                      }
+                    >
+                      {session.status === "em_andamento"
+                        ? "Ao Vivo"
+                        : session.status === "concluida"
+                        ? "Concluída"
+                        : "Agendada"}
+                    </Badge>
+                    <span className="text-xs font-bold text-text-secondary">#Sessão {session.id}</span>
                   </div>
 
-                  <div className="rounded-xl border border-border/60 bg-background/60 p-3">
-                    <p className="text-lg font-bold font-headline text-primary">{session.time}</p>
-                    <p className="text-xs text-text-secondary mt-1">📍 {session.location}</p>
+                  <div>
+                    <h3 className="font-bold text-text-primary text-base">{session.title}</h3>
+                    <p className="text-xs text-text-secondary mt-1">{session.date} • {session.time}</p>
+                    <p className="text-xs text-text-secondary mt-0.5">📍 {session.location}</p>
                   </div>
 
-                  <div className="text-xs text-text-secondary">
-                    <span>Avaliadores: <strong className="text-text-primary">{session.instructor}</strong></span>
+                  <div className="rounded-xl bg-background p-3 border border-border/60 text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-text-secondary">Candidatos:</span>
+                      <span className="font-bold text-text-primary">{session.totalCandidates} inscritos</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-text-secondary">Banca:</span>
+                      <span className="font-bold text-text-primary">{session.evaluators.join(", ")}</span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2 pt-2 border-t border-border/60">
+                <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
                   <Button
-                    fullWidth
                     variant="primary"
-                    className="shadow-sm"
+                    className="w-full text-xs py-2"
                     onClick={() => navigate(`/admin/dinamicas/${session.id}/execucao`)}
                   >
-                    🚀 Iniciar Dinâmica ao Vivo
+                    {session.status === "em_andamento" ? "Acessar Sessão Ao Vivo ➔" : "Iniciar / Ver Sessão ➔"}
                   </Button>
                 </div>
               </Card>
@@ -270,87 +290,96 @@ export function ManagerDynamicPage() {
 
         {/* CONTEÚDO DA ABA 2: SOLICITAÇÕES DE REMARCAÇÃO */}
         {activeTab === "remarcacoes" && (
-          <div className="flex flex-col gap-4">
-            {reschedules.length > 0 ? (
-              reschedules.map((req) => (
-                <Card
-                  key={req.id}
-                  className={`
-                    flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-5 transition-all duration-200
-                    ${req.status === "pendente" ? "border-warning/50 bg-warning-light/20" : ""}
-                  `}
-                >
-                  <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-text-primary text-base">{req.candidateName}</h3>
-                      <span className="text-xs text-text-secondary">({req.team})</span>
-                      {req.status === "pendente" && <Badge variant="warning">Pendente de Análise</Badge>}
-                      {req.status === "aprovado" && <Badge variant="success">Aprovado</Badge>}
-                      {req.status === "recusado" && <Badge variant="danger">Recusado</Badge>}
+          <Card className="flex flex-col gap-4 py-5">
+            <div className="border-b border-border/60 pb-3">
+              <h3 className="text-lg font-bold text-text-primary">Solicitações de Remarcação Pendentes</h3>
+              <p className="text-xs text-text-secondary mt-0.5">
+                Avalie e responda aos pedidos de alteração de horário dos candidatos.
+              </p>
+            </div>
+
+            {rescheduleRequests.length > 0 ? (
+              <div className="space-y-4">
+                {rescheduleRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-4 rounded-2xl border border-border/70 bg-background/50"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-text-primary text-base">{req.candidateName}</span>
+                        <Badge variant="primary">{req.candidateTeam}</Badge>
+                        <Badge
+                          variant={
+                            req.status === "aprovado"
+                              ? "success"
+                              : req.status === "recusado"
+                              ? "danger"
+                              : "warning"
+                          }
+                        >
+                          {req.status === "aprovado"
+                            ? "Aprovado"
+                            : req.status === "recusado"
+                            ? "Recusado"
+                            : "Pendente"}
+                        </Badge>
+                      </div>
+
+                      <p className="text-xs text-text-secondary">
+                        <span className="font-bold text-danger">Data Atual:</span> {req.currentSessionDate} ➔{" "}
+                        <span className="font-bold text-success">Nova Data Solicitada:</span> {req.requestedSessionDate}
+                      </p>
+
+                      <p className="text-xs text-text-primary italic mt-1 bg-white p-2.5 rounded-xl border border-border/60">
+                        "{req.reason}"
+                      </p>
                     </div>
 
-                    <p className="text-xs text-text-secondary">
-                      Horário Atual: <strong className="text-danger">{req.currentSlot}</strong> ➔ Solicitado: <strong className="text-success">{req.requestedSlot}</strong>
-                    </p>
-
-                    <div className="mt-2 rounded-xl bg-white p-3 border border-border/60 text-xs text-text-primary">
-                      <span className="font-bold text-text-secondary uppercase text-[10px] block mb-1">Justificativa enviada pelo candidato:</span>
-                      "{req.justification}"
-                    </div>
+                    {req.status === "pendente" && canManage ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          variant="secondary"
+                          onClick={() => handleRejectReschedule(req.id)}
+                          className="text-xs px-3"
+                        >
+                          Recusar
+                        </Button>
+                        <Button
+                          variant="success"
+                          onClick={() => handleApproveReschedule(req.id)}
+                          className="text-xs px-3"
+                        >
+                          Aceitar Remarcação
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
-
-                  {/* Ações de Aprovação / Recusa */}
-                  {req.status === "pendente" ? (
-                    <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                      <Button
-                        variant="ghost"
-                        className="text-danger hover:bg-danger-light"
-                        onClick={() => handleRejectReschedule(req.id)}
-                      >
-                        Recusar ❌
-                      </Button>
-                      <Button
-                        variant="primary"
-                        onClick={() => handleAcceptReschedule(req.id)}
-                      >
-                        Aceitar Remarcação ✅
-                      </Button>
-                    </div>
-                  ) : (
-                    <span className="text-xs font-bold text-text-secondary shrink-0">
-                      Processado ({req.status})
-                    </span>
-                  )}
-                </Card>
-              ))
+                ))}
+              </div>
             ) : (
-              <Card className="py-10 text-center text-text-secondary">
+              <div className="py-8 text-center text-text-secondary">
                 <p className="text-base font-semibold">Nenhuma solicitação de remarcação pendente.</p>
-              </Card>
+              </div>
             )}
-          </div>
+          </Card>
         )}
 
+        {/* Feedback Toast Temporário */}
+        {toastMessage ? (
+          <div className="fixed bottom-20 right-6 z-50 rounded-2xl bg-slate-900 px-5 py-3 text-xs font-bold text-white shadow-2xl animate-bounce">
+            {toastMessage}
+          </div>
+        ) : null}
+
+        {/* Modal de Criação de Nova Dinâmica */}
+        <CreateDynamicModal
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          onCreate={handleCreateDynamic}
+        />
+
       </div>
-
-      {/* Botão Flutuante (FAB) para Mobile / Acesso Rápido */}
-      <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
-        <button
-          type="button"
-          onClick={() => setIsModalOpen(true)}
-          className="fixed bottom-20 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 sm:hidden"
-          aria-label="Criar nova dinâmica"
-        >
-          <PlusIcon />
-        </button>
-      </Can>
-
-      {/* Modal de Criação de Dinâmica */}
-      <CreateDynamicModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onCreate={handleCreateSession}
-      />
 
       <BottomNavigation items={navigationItems} />
     </main>
