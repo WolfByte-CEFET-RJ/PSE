@@ -198,7 +198,7 @@ export function ManagerInterviewPage() {
           </div>
         </div>
 
-        {/* Banner de Métrica Limpo */}
+        {/* Banner de Métrica com Botão de Adicionar Integrado */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 2026 • Etapa 3</span>
@@ -208,6 +208,18 @@ export function ManagerInterviewPage() {
             <p className="text-xs text-text-secondary mt-1 max-w-xl">
               Gerencie agendamentos de entrevistas individuais, personalize o formulário de perguntas e conduza avaliações ao vivo.
             </p>
+
+            {/* Botão de Adição no Banner (igual à página de Dinâmicas) */}
+            {isManager && (
+              <Button
+                variant="primary"
+                onClick={() => setIsInterviewModalOpen(true)}
+                className="mt-3 flex items-center gap-2 shadow-sm"
+              >
+                <PlusIcon />
+                <span>Nova Entrevista</span>
+              </Button>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -231,7 +243,7 @@ export function ManagerInterviewPage() {
 
         {/* Abas do Gestor/Avaliador */}
         <Card className="flex items-center justify-between py-3">
-          <div className="flex items-center gap-2 overflow-x-auto">
+          <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap scrollbar-none w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setActiveTab("sessoes")}
@@ -264,7 +276,7 @@ export function ManagerInterviewPage() {
           <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
             <Button
               variant="primary"
-              className="hidden sm:flex items-center gap-1.5 shadow-sm"
+              className="hidden md:flex items-center gap-1.5 shadow-sm shrink-0"
               onClick={() => setIsInterviewModalOpen(true)}
             >
               <PlusIcon />
@@ -421,18 +433,6 @@ export function ManagerInterviewPage() {
         )}
 
       </div>
-
-      {/* Botão Flutuante (FAB) para Criar Entrevista */}
-      <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
-        <button
-          type="button"
-          onClick={() => setIsInterviewModalOpen(true)}
-          className="fixed bottom-20 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 sm:hidden"
-          aria-label="Criar nova entrevista"
-        >
-          <PlusIcon />
-        </button>
-      </Can>
 
       {/* Modal de Criação de Entrevista */}
       <CreateInterviewModal
