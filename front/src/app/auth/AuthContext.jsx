@@ -65,7 +65,15 @@ export function AuthProvider({ children }) {
 
         if (docSnap.exists()) {
           // Perfil encontrado no banco! Pega os dados.
-          const perfil = docSnap.data();
+          let perfil = docSnap.data();
+
+          // Sincroniza o e-mail: se o usuário confirmou a alteração de e-mail no Firebase Auth,
+          // atualiza no Firestore para manter a consistência.
+          if (firebaseUser.email && firebaseUser.email !== perfil.email) {
+            const updateDoc = (await import('firebase/firestore')).updateDoc;
+            await updateDoc(docRef, { email: firebaseUser.email });
+            perfil.email = firebaseUser.email;
+          }
 
           // Atualiza o estado global com os dados REAIS do usuário
           setUser({
@@ -80,6 +88,7 @@ export function AuthProvider({ children }) {
             neurodivergente: perfil.neurodivergente,
             cargo:          perfil.cargo,
             status:         perfil.status,
+            criadoEm:       perfil.criadoEm ?? null,
           });
 
           // Define o cargo real do usuário no sistema RBAC
@@ -145,6 +154,7 @@ export function AuthProvider({ children }) {
     user: user
       ? { ...user, role: currentRole, roleLabel: ROLE_LABELS[currentRole] }
       : null,
+    setUser,
     currentRole,
     activeStageId,
     setActiveStageId,
