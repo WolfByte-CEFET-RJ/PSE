@@ -34,7 +34,7 @@ export function RescheduleModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
       <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl">
         
         {/* Cabeçalho do Modal */}

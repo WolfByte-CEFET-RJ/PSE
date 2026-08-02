@@ -6,6 +6,7 @@ import { Card } from "../../../components/ui/Card/Card";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
+import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../platform/home/mocks/home.data";
 import { RescheduleModal } from "../components/RescheduleModal";
 
@@ -90,11 +91,22 @@ export function TraineeDynamicPage() {
   const [confirmedSlotId, setConfirmedSlotId] = useState("");
   const [pendingReschedule, setPendingReschedule] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [slotToConfirm, setSlotToConfirm] = useState(null);
 
-  // Confirmação simples de agendamento
-  const handleConfirmBooking = (slotId) => {
-    setConfirmedSlotId(slotId);
-    setBookingStatus("confirmado");
+  const openConfirmModal = (slot) => {
+    setSlotToConfirm(slot);
+    setConfirmModalOpen(true);
+  };
+
+  // Confirmação final após o popup
+  const handleConfirmBooking = () => {
+    if (slotToConfirm) {
+      setConfirmedSlotId(slotToConfirm.id);
+      setBookingStatus("confirmado");
+    }
+    setConfirmModalOpen(false);
+    setSlotToConfirm(null);
   };
 
   // Submissão do modal de remarcação
@@ -218,7 +230,7 @@ export function TraineeDynamicPage() {
                       <Button
                         fullWidth
                         variant="primary"
-                        onClick={() => handleConfirmBooking(slot.id)}
+                        onClick={() => openConfirmModal(slot)}
                       >
                         Confirmar Presença
                       </Button>
@@ -261,6 +273,45 @@ export function TraineeDynamicPage() {
           availableSlots={mockDynamicSlots}
           currentSlotId={confirmedSlotId}
         />
+
+        {/* Modal de Confirmação Inicial */}
+        <Modal
+          open={confirmModalOpen}
+          title="Confirmar Presença?"
+          onClose={() => setConfirmModalOpen(false)}
+          position="bottom"
+          footer={
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Button
+                variant="ghost"
+                className="flex-1"
+                onClick={() => setConfirmModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1"
+                onClick={handleConfirmBooking}
+              >
+                Sim, confirmar
+              </Button>
+            </div>
+          }
+        >
+          <div className="flex flex-col gap-4 text-text-primary">
+            <p>
+              Você está confirmando presença para <strong className="text-primary">{slotToConfirm?.date} às {slotToConfirm?.time}</strong>.
+            </p>
+            <div className="rounded-xl border border-warning/30 bg-warning-light/30 p-4">
+              <p className="text-sm font-medium text-warning-dark">
+                <strong>Atenção:</strong> Após confirmar, você não poderá mudar o dia livremente. 
+                Caso seja necessário alterar a data depois de aceitar, você deverá escrever 
+                uma justificativa solicitando a remarcação para a gestão analisar.
+              </p>
+            </div>
+          </div>
+        </Modal>
 
       </div>
 
