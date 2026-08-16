@@ -216,16 +216,6 @@ export function ManagerDynamicPage() {
             </Can>
           </div>
 
-          <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
-            <Button
-              variant="primary"
-              className="hidden md:flex items-center gap-1.5 shadow-sm shrink-0"
-              onClick={() => setIsModalOpen(true)}
-            >
-              <PlusIcon />
-              <span>Nova Dinâmica</span>
-            </Button>
-          </Can>
         </Card>
 
         {/* CONTEÚDO DA ABA 1: SESSÕES CRIADAS */}

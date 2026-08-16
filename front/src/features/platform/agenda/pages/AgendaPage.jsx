@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { CalendarCard } from "../../../../components/composed/CalendarCard/CalendarCard";
 import { EventCard } from "../../../../components/composed/EventCard/EventCard";
@@ -12,6 +12,7 @@ import { EventDetailsModal } from "../components/EventDetailsModal";
 import { navigationItems } from "../../home/mocks/home.data";
 import { Can } from "../../../../app/auth/Can";
 import { PERMISSIONS } from "../../../../app/auth/permissions";
+import { getTrainings } from "../../../../app/services/trainingService";
 
 const filterItems = [
   { label: "Todos", value: "all" },
@@ -380,6 +381,7 @@ export function AgendaPage() {
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [eventToEdit, setEventToEdit] = useState(null);
   const [isTrainingModalOpen, setIsTrainingModalOpen] = useState(false);
+  const [trainingOptions, setTrainingOptions] = useState([]);
   
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState(
@@ -398,6 +400,20 @@ export function AgendaPage() {
   const selectedDayEvents = eventsByDate[selectedDateKey] ?? [];
   const monthDays = getMonthDays(currentMonth);
 
+  async function loadTrainingOptions() {
+    try {
+      const trainings = await getTrainings();
+      setTrainingOptions(trainings.map((training) => ({ value: training.id, label: training.title })));
+    } catch (error) {
+      console.error("Não foi possível carregar as capacitações.", error);
+      setTrainingOptions([]);
+    }
+  }
+
+  useEffect(() => {
+    loadTrainingOptions();
+  }, []);
+
   function handlePreviousMonth() {
     setCurrentMonth(
       (date) => new Date(date.getFullYear(), date.getMonth() - 1, 1),
@@ -415,6 +431,7 @@ export function AgendaPage() {
   }
 
   function handleAddEvent() {
+    loadTrainingOptions();
     setEventToEdit(null);
     setIsTrainingModalOpen(true);
   }
@@ -438,6 +455,7 @@ export function AgendaPage() {
             ? {
                 ...item,
                 title: payload.trainingName,
+                trainingId: payload.trainingId,
                 dateKey: payload.date,
                 date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : item.date,
                 startTime: payload.startTime,
@@ -458,6 +476,7 @@ export function AgendaPage() {
         category: payload.trainingType === "recorded" ? "trainings" : "trainings",
         type: payload.trainingType === "online" ? "Reunião Online" : "Treinamento",
         title: payload.trainingName,
+        trainingId: payload.trainingId,
         date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : "Data a definir",
         dateKey: payload.date || new Date().toISOString().split("T")[0],
         startTime: payload.startTime,
@@ -548,6 +567,7 @@ export function AgendaPage() {
       <AgendaTrainingModal
         open={isTrainingModalOpen}
         eventToEdit={eventToEdit}
+        trainingOptions={trainingOptions}
         onClose={handleCloseTrainingModal}
         onSubmit={handleSubmitTraining}
       />
