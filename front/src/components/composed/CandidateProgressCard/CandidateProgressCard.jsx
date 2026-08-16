@@ -354,15 +354,27 @@ export function CandidateProgressCard({
               ) : null}
             </div>
 
-            <Button
-              fullWidth
-              className="mt-5 rounded-full shadow-[0_12px_30px_rgba(0,98,155,0.18)]"
-              onClick={handleOpenStep}
-              disabled={!currentStep?.route}
-            >
-              {actionLabel}
-              <ArrowIcon />
-            </Button>
+            <div className="mt-5 flex flex-col gap-2">
+              <Button
+                fullWidth
+                className="rounded-full shadow-[0_12px_30px_rgba(0,98,155,0.18)]"
+                onClick={handleOpenStep}
+                disabled={!currentStep?.route}
+              >
+                {actionLabel}
+                <ArrowIcon />
+              </Button>
+
+              {/* Botão de Feedback e Resultado Oficial da Etapa */}
+              <Button
+                fullWidth
+                variant="secondary"
+                className="rounded-full text-xs font-bold"
+                onClick={() => navigate("/pse/status")}
+              >
+                Ver Feedback e Resultado da Etapa
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}
