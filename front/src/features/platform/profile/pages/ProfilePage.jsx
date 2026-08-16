@@ -1,3 +1,4 @@
+import { useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader"
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
@@ -9,12 +10,42 @@ import { ROLES } from "../../../../app/auth/roles"
 import { ProfileIcon } from "../../../../components/icons/icons"
 import { MetricsCard } from "../../../../components/composed/MetricsCard/MetricsCard"
 // Importa a função real de logout do Firebase
-import { fazerLogout } from "../../../../app/services/authService"
+import { atualizarFotoPerfil, fazerLogout } from "../../../../app/services/authService"
 
 export const ProfilePage = () => {
   const navigate = useNavigate();
   // Pega o usuário logado e o cargo do contexto global (AuthContext)
-  const { user, currentRole, switchRole } = useAuth();
+  const { user, setUser, currentRole, switchRole } = useAuth();
+  const photoInputRef = useRef(null);
+  const [photoError, setPhotoError] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  async function handlePhotoChange(event) {
+    const file = event.target.files?.[0];
+    if (!file || !user?.id) return;
+
+    setPhotoError("");
+    if (!file.type.startsWith("image/")) {
+      setPhotoError("Escolha um arquivo de imagem.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setPhotoError("A imagem deve ter no máximo 5 MB.");
+      return;
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const photoURL = await atualizarFotoPerfil(user.id, file);
+      setUser((currentUser) => ({ ...currentUser, photoURL }));
+    } catch (error) {
+      console.error("Não foi possível atualizar a foto de perfil.", error);
+      setPhotoError("Não foi possível enviar a foto. Tente novamente.");
+    } finally {
+      setUploadingPhoto(false);
+      event.target.value = "";
+    }
+  }
 
   const analyticsMetrics = [
     { label: 'Check-ins realizados', value: '10' },
@@ -28,8 +59,35 @@ export const ProfilePage = () => {
 
         <Card className="py-10 flex justify-center flex-col gap-10">
           <div className="flex items-center w-full gap-2 flex-col">
-            <div className="flex justify-center items-center rounded-full bg-blue-200 w-32 aspect-square">
-              <ProfileIcon />
+            <div className="relative flex h-32 w-32 items-center justify-center overflow-visible rounded-full bg-blue-200">
+              {user?.photoURL ? (
+                <img src={user.photoURL} alt="Foto de perfil" className="h-full w-full rounded-full object-cover" />
+              ) : (
+                <ProfileIcon />
+              )}
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={handlePhotoChange}
+              />
+              <button
+                type="button"
+                aria-label="Adicionar foto de perfil"
+                title="Adicionar foto de perfil"
+                disabled={uploadingPhoto}
+                onClick={() => photoInputRef.current?.click()}
+                className="absolute bottom-0 right-0 flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-primary text-white shadow-sm transition hover:bg-primary/90 disabled:cursor-wait disabled:opacity-70"
+              >
+                {uploadingPhoto ? (
+                  <span className="text-xl leading-none">…</span>
+                ) : (
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                  </svg>
+                )}
+              </button>
             </div>
             <div className="flex flex-col justify-center items-center">
               {/* Exibe o nome real do usuário logado vindo do Firestore */}
@@ -37,6 +95,8 @@ export const ProfilePage = () => {
               {/* Exibe a matrícula real do usuário logado vindo do Firestore */}
               <p className="text-sm text-text-secondary font-medium">Matrícula: {user?.matricula ?? '---'}</p>
             </div>
+            {photoError && <p className="text-xs text-error">{photoError}</p>}
+            {!photoError && <p className="text-xs text-text-secondary">Adicione uma foto de perfil (opcional).</p>}
           </div>
 
           {/* Card de Frequência & Desempenho do Trainee na Etapa do Case */}

@@ -7,8 +7,6 @@ import { Input } from "../../../components/ui/Input/Input";
 import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
-import { teamOptions } from "../data/teams";
-// Importa a função de cadastro real e o dicionário de erros do Firebase
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
 import { signupSchema } from "../schemas/signupSchema";
 
@@ -94,14 +92,14 @@ export function Signup() {
       // Chama a função real do Firebase (criada no authService.js)
       // Ela cria a conta no Auth E salva o perfil no Firestore
       await cadastrarUsuario({
-        name:            data.name,
-        email:           data.email,
-        password:        data.password,
-        matricula:       data.matricula,
-        telefone:        data.telefone,
-        team:            data.team,
-        genero:          data.genero,
-        pcd:             data.pcd,
+        name: data.name,
+        email: data.email,
+        password: data.password,
+        matricula: data.matricula,
+        telefone: data.telefone,
+        team: data.team,
+        genero: data.genero,
+        pcd: data.pcd,
         neurodivergente: data.neurodivergente,
       });
 
@@ -144,6 +142,7 @@ export function Signup() {
               <p className="mt-2 text-xs text-text-secondary leading-relaxed">
                 Se você já realizou sua inscrição a tempo, acesse sua conta para acompanhar o andamento das etapas.
               </p>
+
             </div>
 
             <Button
