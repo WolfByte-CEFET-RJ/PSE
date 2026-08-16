@@ -88,6 +88,11 @@ export function DynamicExecutionPage() {
 
   // Assume a liderança da sala dinamicamente utilizando o nome do usuario logado
   const handleClaimLeadership = () => {
+    if (sessionLeader) {
+      setSessionLeader(null);
+      return;
+    }
+
     setSessionLeader({
       id: user?.uid || "leader-current",
       name: user?.name || "Avaliador Ativo",

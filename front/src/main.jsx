@@ -15,7 +15,7 @@ import { AgendaPage } from './features/platform/agenda/pages/AgendaPage'
 import { ProfilePage } from './features/platform/profile/pages/ProfilePage'
 import { NotificationsPage } from './features/platform/notifications/pages/NotificationsPage'
 import { AdminPage } from './features/platform/management/pages/AdminPage'
-import { AdminTrainingPage } from './features/platform/management/pages/AdminTrainingPage'
+import { AdminTrainingFirestorePage } from './features/platform/management/pages/AdminTrainingFirestorePage'
 import { AdminEventsPage } from './features/platform/management/pages/AdminEventsPage'
 import { AdminUsersPage } from './features/platform/management/pages/AdminUsersPage'
 import { ApplicationSummaryPage } from './features/pse/pages/ApplicationSummaryPage'
@@ -52,7 +52,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/perfil" element={<ProfilePage />} />
         <Route path="/notificacoes" element={<NotificationsPage />} />
         <Route path="/admin" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminPage /></ProtectedRoute>} />
-        <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingPage /></ProtectedRoute>} />
+        <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingFirestorePage /></ProtectedRoute>} />
         <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminEventsPage /></ProtectedRoute>} />
         <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminUsersPage /></ProtectedRoute>} />
       </Routes>

@@ -26,10 +26,14 @@ import {
   query,        // Criar uma consulta filtrada
   collection,   // Referência para uma coleção inteira
   where,        // Filtro de igualdade para queries
+  updateDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
 
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+
 // Importa os 2 serviços que configuramos no firebase.js
-import { auth, db } from './firebase';
+import { auth, db, storage } from './firebase';
 
 // ─────────────────────────────────────────────────────────────
 // FUNÇÃO 1: cadastrarUsuario
@@ -83,6 +87,17 @@ export async function cadastrarUsuario(dados) {
     criadoEm:         new Date().toISOString(),  // Data/hora do cadastro
   });
 
+  // A foto é opcional, mas esta notificação orienta o novo participante.
+  await setDoc(doc(db, 'users', uid, 'notifications', 'profile-photo-recommendation'), {
+    title: 'Complete seu perfil',
+    description: 'É recomendável adicionar uma foto de perfil para as próximas etapas do processo seletivo, mas isso não é obrigatório.',
+    statusBadgeText: 'Recomendação',
+    statusBadgeVariant: 'info',
+    avatarInitials: '📷',
+    isRead: false,
+    createdAt: serverTimestamp(),
+  });
+
   // Passo 4: Retorna os dados do usuário recém-criado
   return credencial.user;
 }
@@ -117,6 +132,15 @@ export async function fazerLogin(email, senha) {
 // ─────────────────────────────────────────────────────────────
 export async function fazerLogout() {
   await signOut(auth);
+}
+
+// Envia a foto escolhida ao Storage e guarda sua URL no perfil do usuário.
+export async function atualizarFotoPerfil(userId, file) {
+  const photoRef = ref(storage, `profile-photos/${userId}/${Date.now()}-${file.name}`);
+  await uploadBytes(photoRef, file, { contentType: file.type });
+  const photoURL = await getDownloadURL(photoRef);
+  await updateDoc(doc(db, 'users', userId), { photoURL });
+  return photoURL;
 }
 
 // ─────────────────────────────────────────────────────────────

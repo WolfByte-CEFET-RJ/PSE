@@ -88,6 +88,7 @@ export function AuthProvider({ children }) {
             neurodivergente: perfil.neurodivergente,
             cargo:          perfil.cargo,
             status:         perfil.status,
+            photoURL:       perfil.photoURL ?? null,
             criadoEm:       perfil.criadoEm ?? null,
           });
 

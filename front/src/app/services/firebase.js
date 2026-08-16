@@ -18,6 +18,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 // Configuração do projeto Firebase.
 // Os valores vêm do arquivo .env.local (ficam ocultos no código).
@@ -42,3 +43,6 @@ export const auth = getAuth(app);
 // 3. Exporta o serviço de Banco de Dados (Firestore).
 //    Usado para: salvar perfis, salas, inscrições etc.
 export const db = getFirestore(app);
+
+// Armazenamento de arquivos, usado para as fotos de perfil.
+export const storage = getStorage(app);
