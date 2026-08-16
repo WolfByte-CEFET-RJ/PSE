@@ -30,6 +30,8 @@ import { DynamicExecutionPage } from './features/pse/pages/DynamicExecutionPage'
 import { TraineeInterviewPage } from './features/pse/pages/TraineeInterviewPage'
 import { ManagerInterviewPage } from './features/pse/pages/ManagerInterviewPage'
 import { ConductInterviewPage } from './features/pse/pages/ConductInterviewPage'
+import { PseHistoryPage } from './features/pse/pages/PseHistoryPage'
+import { PseEditionDetailsPage } from './features/pse/pages/PseEditionDetailsPage'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -61,6 +63,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminEventsPage /></ProtectedRoute>} />
         <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminUsersPage /></ProtectedRoute>} />
         <Route path="/admin/gestao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminGestaoPage /></ProtectedRoute>} />
+        <Route path="/admin/historico" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><PseHistoryPage /></ProtectedRoute>} />
+        <Route path="/admin/historico/:edicao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><PseEditionDetailsPage /></ProtectedRoute>} />
       </Routes>
     </BrowserRouter>
     </AuthProvider>
