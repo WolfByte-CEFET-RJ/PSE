@@ -15,6 +15,9 @@ export function Signup() {
   const [firebaseError, setFirebaseError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // DIDÁTICO: Estado para simulação de Inscrições Abertas vs Encerradas no Portal
+  const [inscricoesAbertas, setInscricoesAbertas] = useState(false);
+
   const {
     register,
     handleSubmit,
@@ -114,155 +117,218 @@ export function Signup() {
   }
 
   return (
-    <main className="min-h-screen bg-background flex items-center justify-center px-4 py-8">
-      <div className="w-full max-w-md">
-        <Card>
-          <h2 className="text-2xl font-bold text-text-primary">Criar conta</h2>
-          <p className="mt-2 text-sm text-text-secondary">
-            Cadastre-se para acessar o sistema
-          </p>
-
-          <form className="mt-6 grid gap-4" onSubmit={handleSubmit(onSubmit)} noValidate>
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Nome
+    <main className="min-h-screen bg-background flex flex-col items-center justify-center px-4 py-8">
+      <div className="w-full max-w-md flex flex-col gap-4">
+        
+        {/* ============================================================ */}
+        {/* SE AS INSCRIÇÕES ESTIVEREM ENCERRADAS                        */}
+        {/* ============================================================ */}
+        {!inscricoesAbertas ? (
+          <Card className="w-full p-6 text-center flex flex-col items-center gap-4 border-border shadow-xs">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-muted text-text-secondary border border-border text-2xl">
+              🔒
+            </div>
+            
+            <div>
+              <span className="rounded-full bg-surface-muted border border-border px-3 py-1 text-[11px] font-bold text-text-secondary uppercase">
+                PSE 2026.1 • Inscrições Encerradas
               </span>
-              <Input
-                type="text"
-                placeholder="Seu nome completo"
-                {...register("name")}
-              />
-              {errors.name && <p className="mt-1 text-xs text-error">{errors.name.message}</p>}
-            </label>
+              <h2 className="mt-3 text-2xl font-bold text-text-primary">
+                Período de Inscrições Finalizado
+              </h2>
+              <p className="mt-2 text-xs text-text-secondary leading-relaxed">
+                O período de novas candidaturas para o <strong>Processo Seletivo Estudantil (PSE 2026.1)</strong> está encerrado.
+              </p>
+              <p className="mt-2 text-xs text-text-secondary leading-relaxed">
+                Se você já realizou sua inscrição a tempo, acesse sua conta para acompanhar o andamento das etapas.
+              </p>
 
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Matrícula
-              </span>
-              <Input
-                type="text"
-                placeholder="1234567ABC"
-                {...register("matricula")}
-              />
-              {errors.matricula && <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Telefone
-              </span>
-              <Input
-                type="text"
-                placeholder="(00) 91234-5678"
-                maxLength={15}
-                {...telefoneField}
-                onChange={(e) => {
-                  e.target.value = formatarTelefone(e.target.value);
-                  telefoneField.onChange(e);
-                }}
-              />
-              {errors.telefone && <p className="mt-1 text-xs text-error">{errors.telefone.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Neurodivergente
-              </span>
-              <Select
-                options={neurodivergenteOptions}
-                placeholder="Escolha sua condição"
-                {...register("neurodivergente")}
-              />
-              {errors.neurodivergente && <p className="mt-1 text-xs text-error">{errors.neurodivergente.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                PCD
-              </span>
-              <Select
-                options={PCDOptions}
-                placeholder="Escolha sua condição"
-                {...register("pcd")}
-              />
-              {errors.pcd && <p className="mt-1 text-xs text-error">{errors.pcd.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Selecione a equipe que deseja integrar
-              </span>
-              <Select
-                options={teams}
-                placeholder="Escolha uma equipe"
-                {...register("team")}
-              />
-              {errors.team && <p className="mt-1 text-xs text-error">{errors.team.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Gênero:
-              </span>
-              <Select
-                options={genero}
-                placeholder="Escolha seu gênero"
-                {...register("genero")}
-              />
-              {errors.genero && <p className="mt-1 text-xs text-error">{errors.genero.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                E-mail
-              </span>
-              <Input
-                type="email"
-                placeholder="nome.sobrenome@aluno.cefet-rj.br"
-                {...register("email")}
-              />
-              {errors.email && <p className="mt-1 text-xs text-error">{errors.email.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Senha
-              </span>
-              <PasswordInput
-                placeholder="Crie uma senha"
-                {...register("password")}
-              />
-              {errors.password && <p className="mt-1 text-xs text-error">{errors.password.message}</p>}
-            </label>
-
-            <label>
-              <span className="mb-2 text-xs font-semibold text-text-secondary">
-                Confirmar senha
-              </span>
-              <PasswordInput
-                placeholder="Confirme sua senha"
-                {...register("confirmPassword")}
-              />
-              {errors.confirmPassword && <p className="mt-1 text-xs text-error">{errors.confirmPassword.message}</p>}
-            </label>
-
-            {firebaseError && <p className="text-sm text-error mt-1">{firebaseError}</p>}
-
-            <div className="mt-2">
-              {/* O botão fica desabilitado enquanto o Firebase processa o cadastro */}
-              <Button type="submit" fullWidth disabled={loading}>
-                {loading ? 'Criando conta...' : 'Cadastre-se'}
-              </Button>
             </div>
 
-            <p className="mt-3 text-sm text-text-secondary">
-              Já tem conta?{" "}
-              <Link to="/login" className="text-primary hover:underline">
-                Entrar
-              </Link>
+            <Button
+              type="button"
+              fullWidth
+              className="mt-2 shadow-xs"
+              onClick={() => navigate('/login')}
+            >
+              🔑 Acessar Minha Conta no Login ➔
+            </Button>
+          </Card>
+        ) : (
+          /* ============================================================ */
+          /* SE AS INSCRIÇÕES ESTIVEREM ABERTAS: FORMULÁRIO COMPLETO     */
+          /* ============================================================ */
+          <Card>
+            <h2 className="text-2xl font-bold text-text-primary">Criar conta</h2>
+            <p className="mt-2 text-sm text-text-secondary">
+              Cadastre-se para acessar o sistema
             </p>
-          </form>
-        </Card>
+
+            <form className="mt-6 grid gap-4" onSubmit={handleSubmit(onSubmit)} noValidate>
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Nome
+                </span>
+                <Input
+                  type="text"
+                  placeholder="Seu nome completo"
+                  {...register("name")}
+                />
+                {errors.name && <p className="mt-1 text-xs text-error">{errors.name.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Matrícula
+                </span>
+                <Input
+                  type="text"
+                  placeholder="1234567ABC"
+                  {...register("matricula")}
+                />
+                {errors.matricula && <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Telefone
+                </span>
+                <Input
+                  type="text"
+                  placeholder="(00) 91234-5678"
+                  maxLength={15}
+                  {...telefoneField}
+                  onChange={(e) => {
+                    e.target.value = formatarTelefone(e.target.value);
+                    telefoneField.onChange(e);
+                  }}
+                />
+                {errors.telefone && <p className="mt-1 text-xs text-error">{errors.telefone.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Neurodivergente
+                </span>
+                <Select
+                  options={neurodivergenteOptions}
+                  placeholder="Escolha sua condição"
+                  {...register("neurodivergente")}
+                />
+                {errors.neurodivergente && <p className="mt-1 text-xs text-error">{errors.neurodivergente.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  PCD
+                </span>
+                <Select
+                  options={PCDOptions}
+                  placeholder="Escolha sua condição"
+                  {...register("pcd")}
+                />
+                {errors.pcd && <p className="mt-1 text-xs text-error">{errors.pcd.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Selecione a equipe que deseja integrar
+                </span>
+                <Select
+                  options={teams}
+                  placeholder="Escolha uma equipe"
+                  {...register("team")}
+                />
+                {errors.team && <p className="mt-1 text-xs text-error">{errors.team.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Gênero:
+                </span>
+                <Select
+                  options={genero}
+                  placeholder="Escolha seu gênero"
+                  {...register("genero")}
+                />
+                {errors.genero && <p className="mt-1 text-xs text-error">{errors.genero.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  E-mail
+                </span>
+                <Input
+                  type="email"
+                  placeholder="seu@email.com"
+                  {...register("email")}
+                />
+                {errors.email && <p className="mt-1 text-xs text-error">{errors.email.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Senha
+                </span>
+                <PasswordInput
+                  placeholder="Crie uma senha"
+                  {...register("password")}
+                />
+                {errors.password && <p className="mt-1 text-xs text-error">{errors.password.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Confirmar senha
+                </span>
+                <PasswordInput
+                  placeholder="Confirme sua senha"
+                  {...register("confirmPassword")}
+                />
+                {errors.confirmPassword && <p className="mt-1 text-xs text-error">{errors.confirmPassword.message}</p>}
+              </label>
+
+              {firebaseError && <p className="text-sm text-error mt-1">{firebaseError}</p>}
+
+              <div className="mt-2">
+                <Button type="submit" fullWidth disabled={loading}>
+                  {loading ? 'Criando conta...' : 'Cadastre-se'}
+                </Button>
+              </div>
+
+              <p className="mt-3 text-sm text-text-secondary">
+                Já tem conta?{" "}
+                <Link to="/login" className="text-primary hover:underline">
+                  Entrar
+                </Link>
+              </p>
+            </form>
+          </Card>
+        )}
+
+        {/* DEMO SWITCHER NO RODAPÉ (Para testar os 2 estados facilmente) */}
+        <div className="flex items-center justify-center gap-2 pt-2 text-[11px] text-text-secondary">
+          <span className="font-semibold">Simular Status:</span>
+          <button
+            type="button"
+            onClick={() => setInscricoesAbertas(true)}
+            className={`px-2 py-0.5 rounded-md font-bold transition-all ${
+              inscricoesAbertas ? 'bg-primary text-white' : 'bg-surface-muted text-text-secondary'
+            }`}
+          >
+            Abertas
+          </button>
+          <button
+            type="button"
+            onClick={() => setInscricoesAbertas(false)}
+            className={`px-2 py-0.5 rounded-md font-bold transition-all ${
+              !inscricoesAbertas ? 'bg-primary text-white' : 'bg-surface-muted text-text-secondary'
+            }`}
+          >
+            Encerradas
+          </button>
+        </div>
+
       </div>
     </main>
   );

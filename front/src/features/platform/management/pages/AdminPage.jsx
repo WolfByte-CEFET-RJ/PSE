@@ -55,7 +55,29 @@ function UsersIcon() {
   );
 }
 
+function HistoryIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+    >
+      <path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 const adminSections = [
+  {
+    title: "Histórico de PSEs",
+    description:
+      "Acesse o arquivo de processos seletivos anteriores, relatórios de conversão e trainees aprovados.",
+    actionLabel: "Abrir histórico",
+    route: "/admin/historico",
+    icon: <HistoryIcon />,
+  },
   {
     title: "Capacitação",
     description:
