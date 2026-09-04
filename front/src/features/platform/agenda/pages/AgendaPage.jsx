@@ -13,78 +13,13 @@ import { navigationItems } from "../../home/mocks/home.data";
 import { Can } from "../../../../app/auth/Can";
 import { PERMISSIONS } from "../../../../app/auth/permissions";
 import { getTrainings } from "../../../../app/services/trainingService";
+import { getAgendaEvents, createAgendaEvent, updateAgendaEvent } from "../../../../app/services/agendaService";
 
 const filterItems = [
   { label: "Todos", value: "all" },
   { label: "PSE", value: "pse" },
   { label: "Reuniões", value: "meetings" },
   { label: "Treinamentos", value: "trainings" },
-];
-
-const summaryItems = [
-  {
-    title: "Hoje",
-    status: "primary",
-    badgeText: "2 Agendados",
-    description: "2 compromissos programados para o dia.",
-  },
-  {
-    title: "Próximo evento",
-    status: "success",
-    badgeText: "Próximo às 14h",
-    description: "Análise de dados com Pandas, às 14h.",
-  },
-  {
-    title: "Semana",
-    status: "warning",
-    badgeText: "5 na Semana",
-    description: "5 eventos distribuídos entre PSE, reuniões e treinamentos.",
-  },
-];
-
-const initialAgendaItems = [
-  {
-    id: 1,
-    category: "trainings",
-    type: "Treinamento",
-    title: "Análise de dados com Pandas",
-    date: "Hoje às 14h",
-    dateKey: new Date().toISOString().split("T")[0],
-    startTime: "14:00",
-    endTime: "16:00",
-    modality: "presential",
-    room: "E-206 (LAFOT)",
-    instructors: ["Wolfbyte (CS) - Geral"],
-    buttonText: "Ver detalhes",
-  },
-  {
-    id: 2,
-    category: "meetings",
-    type: "Reunião",
-    title: "Alinhamento com Gestão do Case",
-    date: "Amanhã às 19h",
-    dateKey: new Date(Date.now() + 86400000).toISOString().split("T")[0],
-    startTime: "19:00",
-    endTime: "20:00",
-    modality: "online",
-    meetingLink: "https://teams.microsoft.com/l/meetup-join/pse2026",
-    instructors: ["Gestão de Pessoas - Geral"],
-    buttonText: "Abrir reunião",
-  },
-  {
-    id: 3,
-    category: "trainings",
-    type: "Treinamento",
-    title: "Apresentação Canva e Oratória",
-    date: "Ontem às 09h",
-    dateKey: new Date(Date.now() - 86400000).toISOString().split("T")[0],
-    startTime: "09:00",
-    endTime: "11:00",
-    modality: "recorded",
-    videoLink: "https://drive.google.com/file/d/pse2026canva",
-    instructors: ["Marketing - Geral"],
-    buttonText: "Visualizar",
-  },
 ];
 
 const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -373,7 +308,7 @@ function AgendaMonthCalendar({
 }
 
 export function AgendaPage() {
-  const [agendaItems, setAgendaItems] = useState(initialAgendaItems);
+  const [agendaItems, setAgendaItems] = useState([]);
   const [activeFilter, setActiveFilter] = useState("all");
   const [viewMode, setViewMode] = useState("list");
   
@@ -384,9 +319,7 @@ export function AgendaPage() {
   const [trainingOptions, setTrainingOptions] = useState([]);
   
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
-  const [selectedDateKey, setSelectedDateKey] = useState(
-    initialAgendaItems[0]?.dateKey ?? "",
-  );
+  const [selectedDateKey, setSelectedDateKey] = useState("");
 
   const filteredAgendaItems = agendaItems.filter((item) => {
     return activeFilter === "all" || item.category === activeFilter;
@@ -410,8 +343,28 @@ export function AgendaPage() {
     }
   }
 
+  async function loadAgendaEvents() {
+    try {
+      const events = await getAgendaEvents();
+      // Sort by dateKey and startTime
+      const sortedEvents = events.sort((a, b) => {
+        if (a.dateKey === b.dateKey) {
+          return (a.startTime || "").localeCompare(b.startTime || "");
+        }
+        return a.dateKey.localeCompare(b.dateKey);
+      });
+      setAgendaItems(sortedEvents);
+      if (sortedEvents.length > 0) {
+        setSelectedDateKey(sortedEvents[0].dateKey);
+      }
+    } catch (error) {
+      console.error("Erro ao buscar agenda:", error);
+    }
+  }
+
   useEffect(() => {
     loadTrainingOptions();
+    loadAgendaEvents();
   }, []);
 
   function handlePreviousMonth() {
@@ -446,53 +399,86 @@ export function AgendaPage() {
     setEventToEdit(null);
   }
 
-  function handleSubmitTraining(payload) {
+  async function handleSubmitTraining(payload) {
     if (eventToEdit) {
       // Atualiza evento existente
-      setAgendaItems((prev) =>
-        prev.map((item) =>
-          item.id === eventToEdit.id
-            ? {
-                ...item,
-                title: payload.trainingName,
-                trainingId: payload.trainingId,
-                dateKey: payload.date,
-                date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : item.date,
-                startTime: payload.startTime,
-                endTime: payload.endTime,
-                modality: payload.trainingType,
-                room: payload.room,
-                meetingLink: payload.meetingLink,
-                videoLink: payload.videoLink,
-                instructors: payload.instructors,
-              }
-            : item
-        )
-      );
+      const updatedData = {
+        title: payload.trainingName || "Evento sem nome",
+        trainingId: payload.trainingId || null,
+        dateKey: payload.date || null,
+        date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : eventToEdit.date,
+        startTime: payload.startTime || null,
+        endTime: payload.endTime || null,
+        modality: payload.trainingType || null,
+        room: payload.room || null,
+        meetingLink: payload.meetingLink || null,
+        videoLink: payload.videoLink || null,
+        instructors: payload.instructors || [],
+      };
+      
+      try {
+        await updateAgendaEvent(eventToEdit.id, updatedData);
+        setAgendaItems((prev) =>
+          prev.map((item) => (item.id === eventToEdit.id ? { ...item, ...updatedData } : item))
+        );
+      } catch (err) {
+        console.error("Erro ao atualizar evento", err);
+      }
     } else {
       // Cria novo evento
-      const newEvent = {
-        id: Date.now(),
+      const newEventData = {
         category: payload.trainingType === "recorded" ? "trainings" : "trainings",
         type: payload.trainingType === "online" ? "Reunião Online" : "Treinamento",
-        title: payload.trainingName,
-        trainingId: payload.trainingId,
+        title: payload.trainingName || "Evento sem nome",
+        trainingId: payload.trainingId || null,
         date: payload.date ? `Dia ${payload.date.split("-").reverse().join("/")} às ${payload.startTime || "14h"}` : "Data a definir",
         dateKey: payload.date || new Date().toISOString().split("T")[0],
-        startTime: payload.startTime,
-        endTime: payload.endTime,
-        modality: payload.trainingType,
-        room: payload.room,
-        meetingLink: payload.meetingLink,
-        videoLink: payload.videoLink,
-        instructors: payload.instructors,
+        startTime: payload.startTime || null,
+        endTime: payload.endTime || null,
+        modality: payload.trainingType || null,
+        room: payload.room || null,
+        meetingLink: payload.meetingLink || null,
+        videoLink: payload.videoLink || null,
+        instructors: payload.instructors || [],
         buttonText: "Ver detalhes",
       };
-      setAgendaItems((prev) => [newEvent, ...prev]);
+      
+      try {
+        const created = await createAgendaEvent(newEventData);
+        setAgendaItems((prev) => [...prev, created]);
+      } catch (err) {
+        console.error("Erro ao criar evento", err);
+      }
     }
     setIsTrainingModalOpen(false);
     setEventToEdit(null);
   }
+
+  // Gera dados resumidos
+  const todayStr = new Date().toISOString().split("T")[0];
+  const todayEvents = agendaItems.filter(e => e.dateKey === todayStr);
+  const nextEvent = agendaItems.find(e => e.dateKey >= todayStr);
+  
+  const summaryItems = [
+    {
+      title: "Hoje",
+      status: "primary",
+      badgeText: `${todayEvents.length} Agendados`,
+      description: `${todayEvents.length} compromissos programados para o dia.`,
+    },
+    {
+      title: "Próximo evento",
+      status: "success",
+      badgeText: nextEvent ? `Próximo às ${nextEvent.startTime || "??h"}` : "Nenhum",
+      description: nextEvent ? `${nextEvent.title}, às ${nextEvent.startTime || "??h"}.` : "Nenhum compromisso marcado.",
+    },
+    {
+      title: "Geral",
+      status: "warning",
+      badgeText: `${agendaItems.length} Cadastrados`,
+      description: `${agendaItems.length} eventos distribuídos na base.`,
+    },
+  ];
 
   return (
     <main className="min-h-screen bg-background pb-28">

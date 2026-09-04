@@ -1,12 +1,11 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import './index.css'
 import { AuthProvider } from './app/auth/AuthContext'
 import { ProtectedRoute } from './app/auth/ProtectedRoute'
 import { PERMISSIONS } from './app/auth/permissions'
 
-import { Teste } from './features/Teste'
 import { Login } from './features/auth/pages/Login'
 import { ForgotPassword } from './features/auth/pages/ForgotPassword'
 import { Signup } from './features/auth/pages/Signup'
@@ -34,35 +33,34 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <AuthProvider>
       <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/forgot" element={<ForgotPassword />} />
-        <Route path="/signup" element={<Signup />} />
-        <Route path="/teste" element={<Teste />} />
-        <Route path="/home" element={<HomePage />} />
-        <Route path="/pse/inscricao" element={<ApplicationSummaryPage />} />
-        <Route path="/pse/inscritos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><ApplicantsListPage /></ProtectedRoute>} />
-        <Route path="/pse/status" element={<TraineeStatusPage />} />
-        <Route path="/dynamic" element={<TraineeDynamicPage />} />
-        <Route path="/admin/dinamicas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerDynamicPage /></ProtectedRoute>} />
-        <Route path="/admin/dinamicas/:id/execucao" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
-        <Route path="/admin/dinamicas/execucao/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
-        <Route path="/interview" element={<TraineeInterviewPage />} />
-        <Route path="/admin/entrevistas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerInterviewPage /></ProtectedRoute>} />
-        <Route path="/admin/entrevistas/:id/conduzir" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
-        <Route path="/admin/entrevistas/conduzir/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
-        <Route path="/agenda" element={<AgendaPage />} />
-        <Route path="/perfil" element={<ProfilePage />} />
-        <Route path="/notificacoes" element={<NotificationsPage />} />
-        <Route path="/admin" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminPage /></ProtectedRoute>} />
-        <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingFirestorePage /></ProtectedRoute>} />
-        <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminEventsPage /></ProtectedRoute>} />
-        <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminUsersPage /></ProtectedRoute>} />
-        <Route path="/admin/historico" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><PseHistoryPage /></ProtectedRoute>} />
-        <Route path="/admin/historico/:edicao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><PseEditionDetailsPage /></ProtectedRoute>} />
-      </Routes>
-    </BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Login />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/forgot" element={<ForgotPassword />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/pse/inscricao" element={<ApplicationSummaryPage />} />
+          <Route path="/pse/inscritos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><ApplicantsListPage /></ProtectedRoute>} />
+          <Route path="/pse/status" element={<TraineeStatusPage />} />
+          <Route path="/dynamic" element={<TraineeDynamicPage />} />
+          <Route path="/admin/dinamicas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerDynamicPage /></ProtectedRoute>} />
+          <Route path="/admin/dinamicas/:id/execucao" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
+          <Route path="/admin/dinamicas/execucao/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><DynamicExecutionPage /></ProtectedRoute>} />
+          <Route path="/interview" element={<TraineeInterviewPage />} />
+          <Route path="/admin/entrevistas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerInterviewPage /></ProtectedRoute>} />
+          <Route path="/admin/entrevistas/:id/conduzir" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
+          <Route path="/admin/entrevistas/conduzir/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
+          <Route path="/agenda" element={<AgendaPage />} />
+          <Route path="/perfil" element={<ProfilePage />} />
+          <Route path="/notificacoes" element={<NotificationsPage />} />
+          <Route path="/admin" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminPage /></ProtectedRoute>} />
+          <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingFirestorePage /></ProtectedRoute>} />
+          <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminEventsPage /></ProtectedRoute>} />
+          <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminUsersPage /></ProtectedRoute>} />
+          <Route path="/admin/historico" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><PseHistoryPage /></ProtectedRoute>} />
+          <Route path="/admin/historico/:edicao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><PseEditionDetailsPage /></ProtectedRoute>} />
+        </Routes>
+      </BrowserRouter>
     </AuthProvider>
   </React.StrictMode>
 )

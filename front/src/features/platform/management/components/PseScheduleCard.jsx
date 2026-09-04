@@ -4,92 +4,182 @@ import { Badge } from "../../../../components/ui/Badge/Badge";
 import { Button } from "../../../../components/ui/Button/Button";
 import { Input } from "../../../../components/ui/Input/Input";
 import { useAuth } from "../../../../app/auth/AuthContext";
-
-const defaultSchedule = [
-  { id: "application", title: "Inscrição", deadlineDate: "2026-08-10", deadlineTime: "23:59" },
-  { id: "group-dynamic", title: "Dinâmica em grupo", deadlineDate: "2026-08-17", deadlineTime: "23:59" },
-  { id: "interview", title: "Entrevista", deadlineDate: "2026-08-24", deadlineTime: "23:59" },
-  { id: "case", title: "Case", deadlineDate: "2026-08-31", deadlineTime: "23:59" },
-];
+import { startPse, updatePseConfig } from "../../../../app/services/pseService";
 
 export function PseScheduleCard() {
-  const { activeStageId, setActiveStageId } = useAuth();
+  const { activePse, reloadPse } = useAuth();
 
-  // Modos: 'automatico' | 'manual'
-  const [controlMode, setControlMode] = useState("automatico");
-  const [schedule, setSchedule] = useState(defaultSchedule);
+  // Estados locais para edição
+  const [localSchedule, setLocalSchedule] = useState([]);
   const [showEditSchedule, setShowEditSchedule] = useState(false);
   const [toast, setToast] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Estados do Modal de Confirmação
+  // Estados de Início de Novo PSE
+  const [isStartModalOpen, setIsStartModalOpen] = useState(false);
+  const [newEditionName, setNewEditionName] = useState("");
+  const [isStarting, setIsStarting] = useState(false);
+
+  // Estados do Modal de Confirmação de Mudança de Fase Manual
   const [pendingStageId, setPendingStageId] = useState(null);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+
+  // Sincroniza o state local com os dados da nuvem quando habilitar edição
+  useEffect(() => {
+    if (activePse && activePse.schedule) {
+      setLocalSchedule(activePse.schedule);
+    }
+  }, [activePse, showEditSchedule]);
 
   const showFeedback = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(""), 4000);
   };
 
-  // Atualiza data/hora de uma etapa no modo automático
-  const handleUpdateDeadline = (id, field, value) => {
-    setSchedule((prev) =>
+  const handleStartPse = async () => {
+    setIsStarting(true);
+    try {
+      const novoPse = await startPse(); // Sem argumentos, edição calculada automaticamente
+      await reloadPse();
+      showFeedback(`PSE ${novoPse.edition} iniciado com sucesso!`);
+      setIsStartModalOpen(false);
+    } catch (err) {
+      console.error(err);
+      alert("Erro ao iniciar PSE");
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  // Alternar entre Automático e Manual
+  const handleControlModeChange = async (mode) => {
+    if (activePse.controlMode === mode) return;
+    try {
+      await updatePseConfig(activePse.id, { controlMode: mode });
+      await reloadPse();
+      showFeedback(`Modo ${mode === "automatico" ? "Automático" : "Manual"} Ativado!`);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  // Salvar a edição das datas limites
+  const handleSaveSchedule = async () => {
+    setIsSaving(true);
+    try {
+      await updatePseConfig(activePse.id, { schedule: localSchedule });
+      await reloadPse();
+      showFeedback("Datas salvas com sucesso!");
+      setShowEditSchedule(false);
+    } catch (err) {
+      console.error(err);
+      alert("Erro ao salvar o cronograma.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUpdateLocalDeadline = (id, field, value) => {
+    setLocalSchedule((prev) =>
       prev.map((s) => (s.id === id ? { ...s, [field]: value } : s))
     );
   };
 
-  // Determina a etapa ativa no modo automático baseado na data/hora atual
+  // Determina a etapa ativa no modo automático baseado na data/hora atual (apenas lógica de leitura)
+  // No mundo ideal o backend (cloud function) viraria a chave, mas podemos fazer a checagem lazy aqui.
   useEffect(() => {
-    if (controlMode !== "automatico") return;
+    if (!activePse || activePse.controlMode !== "automatico") return;
 
     const now = new Date();
-    for (let i = 0; i < schedule.length; i++) {
-      const stage = schedule[i];
+    let expectedStageId = activePse.schedule[activePse.schedule.length - 1].id;
+
+    for (let i = 0; i < activePse.schedule.length; i++) {
+      const stage = activePse.schedule[i];
       const deadline = new Date(`${stage.deadlineDate}T${stage.deadlineTime}:00`);
       if (now <= deadline) {
-        setActiveStageId(stage.id);
-        return;
+        expectedStageId = stage.id;
+        break;
       }
     }
-    setActiveStageId(schedule[schedule.length - 1].id);
-  }, [controlMode, schedule, setActiveStageId]);
+
+    if (expectedStageId !== activePse.activeStageId) {
+      // Avança a etapa no banco porque o relógio ultrapassou
+      updatePseConfig(activePse.id, { activeStageId: expectedStageId }).then(() => reloadPse());
+    }
+  }, [activePse]);
 
   // Solicitou alteração de etapa no modo manual -> Abre Modal de Confirmação
   const handleRequestStageChange = (stageId) => {
-    if (stageId === activeStageId) return;
+    if (stageId === activePse?.activeStageId) return;
     setPendingStageId(stageId);
     setIsConfirmOpen(true);
   };
 
   // Confirmou alteração no modal
-  const handleConfirmStageChange = () => {
-    if (pendingStageId) {
-      setActiveStageId(pendingStageId);
-      const targetStage = schedule.find((s) => s.id === pendingStageId);
-      showFeedback(` Fase alterada com sucesso para: "${targetStage?.title}"!`);
+  const handleConfirmStageChange = async () => {
+    if (pendingStageId && activePse) {
+      try {
+        await updatePseConfig(activePse.id, { activeStageId: pendingStageId });
+        await reloadPse();
+        const targetStage = activePse.schedule.find((s) => s.id === pendingStageId);
+        showFeedback(` Fase alterada com sucesso para: "${targetStage?.title}"!`);
+      } catch (err) {
+        console.error(err);
+      }
     }
     setIsConfirmOpen(false);
     setPendingStageId(null);
   };
 
-  const pendingStage = schedule.find((s) => s.id === pendingStageId);
+  // ----------------------------------------------------
+  // ESTADO VAZIO: NENHUM PSE ATIVO
+  // ----------------------------------------------------
+  if (!activePse) {
+    return (
+      <Card className="rounded-[28px] border-primary/30 bg-linear-to-r from-primary-light/40 via-white to-slate-50/90 p-6 shadow-md flex flex-col items-center justify-center gap-5 text-center min-h-[250px]">
+        <h2 className="font-headline text-2xl font-bold text-text-primary">Nenhum Processo Seletivo Ativo</h2>
+        <p className="text-sm text-text-secondary max-w-lg">
+          No momento, não há nenhum processo seletivo em andamento na base de dados. Inicie um novo processo para disponibilizar a plataforma aos Trainees.
+        </p>
+        
+        {!isStartModalOpen ? (
+          <Button onClick={() => setIsStartModalOpen(true)}>🚀 Iniciar Novo PSE</Button>
+        ) : (
+          <div className="flex flex-col gap-3 items-center bg-white p-4 rounded-xl border border-border/80 shadow-xs">
+            <span className="text-xs font-bold text-text-secondary uppercase">Confirmar início de um novo PSE?</span>
+            <div className="flex gap-2">
+              <Button onClick={handleStartPse} disabled={isStarting}>
+                {isStarting ? "Iniciando..." : "Sim, Iniciar"}
+              </Button>
+              <Button variant="ghost" onClick={() => setIsStartModalOpen(false)}>Cancelar</Button>
+            </div>
+          </div>
+        )}
+      </Card>
+    );
+  }
+
+  // ----------------------------------------------------
+  // ESTADO ATIVO: EXISTE UM PSE ROLANDO
+  // ----------------------------------------------------
+  const pendingStage = activePse.schedule.find((s) => s.id === pendingStageId);
 
   return (
     <Card className="rounded-[28px] border-primary/30 bg-linear-to-r from-primary-light/40 via-white to-slate-50/90 p-6 shadow-md flex flex-col gap-5">
-
       {/* Cabeçalho do Card com Seletor de Modo */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-border/60 pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <Badge variant="primary">Controle Oficial do PSE 2026</Badge>
+            <Badge variant="primary">Controle Oficial do PSE {activePse.edition}</Badge>
             <span className="text-xs font-bold text-text-secondary">Painel Admin</span>
           </div>
           <h2 className="font-headline text-2xl font-bold text-text-primary mt-1">
-            {controlMode === "automatico"
-              ? `Fase Ativa (Automática): ${schedule.find((s) => s.id === activeStageId)?.title}`
-              : `Fase Ativa (Manual): ${schedule.find((s) => s.id === activeStageId)?.title}`}
+            {activePse.controlMode === "automatico"
+              ? `Fase Ativa (Automática): ${activePse.schedule.find((s) => s.id === activePse.activeStageId)?.title}`
+              : `Fase Ativa (Manual): ${activePse.schedule.find((s) => s.id === activePse.activeStageId)?.title}`}
           </h2>
           <p className="text-xs text-text-secondary mt-0.5">
-            {controlMode === "automatico"
+            {activePse.controlMode === "automatico"
               ? "O sistema avança as fases automaticamente com base na Data e Hora limite configuradas."
               : "Você está no controle manual. Clique no botão de cada etapa para virar a chave."}
           </p>
@@ -99,13 +189,10 @@ export function PseScheduleCard() {
         <div className="flex items-center gap-1 rounded-full bg-surface-muted p-1 border border-border/80 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              setControlMode("automatico");
-              showFeedback(" Modo Automático Ativado! As fases mudarão com base nas datas limites.");
-            }}
+            onClick={() => handleControlModeChange("automatico")}
             className={`
               rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5
-              ${controlMode === "automatico"
+              ${activePse.controlMode === "automatico"
                 ? "bg-primary text-white shadow-xs"
                 : "text-text-secondary hover:text-text-primary"}
             `}
@@ -115,13 +202,10 @@ export function PseScheduleCard() {
 
           <button
             type="button"
-            onClick={() => {
-              setControlMode("manual");
-              showFeedback(" Modo Manual Ativado! Selecione a etapa e confirme a virada.");
-            }}
+            onClick={() => handleControlModeChange("manual")}
             className={`
               rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5
-              ${controlMode === "manual"
+              ${activePse.controlMode === "manual"
                 ? "bg-primary text-white shadow-xs"
                 : "text-text-secondary hover:text-text-primary"}
             `}
@@ -139,15 +223,15 @@ export function PseScheduleCard() {
       ) : null}
 
       {/* PAINEL NO MODO MANUAL */}
-      {controlMode === "manual" && (
+      {activePse.controlMode === "manual" && (
         <div className="flex flex-col gap-3">
           <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
             Selecione a etapa que deseja ativar para todos os candidatos:
           </span>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {schedule.map((stage, idx) => {
-              const isSelected = stage.id === activeStageId;
+            {activePse.schedule.map((stage, idx) => {
+              const isSelected = stage.id === activePse.activeStageId;
               return (
                 <button
                   key={stage.id}
@@ -173,24 +257,40 @@ export function PseScheduleCard() {
       )}
 
       {/* PAINEL NO MODO AUTOMÁTICO (CRONOGRAMA DE DATAS LIMITES) */}
-      {controlMode === "automatico" && (
+      {activePse.controlMode === "automatico" && (
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
               Cronograma Programado por Data e Hora Limite:
             </span>
-            <Button
-              variant="secondary"
-              className="text-xs py-1 px-3"
-              onClick={() => setShowEditSchedule(!showEditSchedule)}
-            >
-              {showEditSchedule ? "Fechar Edição" : "Editar Datas Limites"}
-            </Button>
+            <div className="flex gap-2">
+              {showEditSchedule && (
+                <Button
+                  variant="primary"
+                  className="text-xs py-1 px-3"
+                  onClick={handleSaveSchedule}
+                  disabled={isSaving}
+                >
+                  {isSaving ? "Salvando..." : "Salvar Alterações"}
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                className="text-xs py-1 px-3"
+                onClick={() => {
+                  setShowEditSchedule(!showEditSchedule);
+                  // Reseta edições não salvas
+                  if (showEditSchedule) setLocalSchedule(activePse.schedule);
+                }}
+              >
+                {showEditSchedule ? "Cancelar" : "Editar Datas Limites"}
+              </Button>
+            </div>
           </div>
 
           {!showEditSchedule ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {schedule.map((stage, idx) => {
+              {activePse.schedule.map((stage, idx) => {
                 const deadline = new Date(`${stage.deadlineDate}T${stage.deadlineTime}:00`);
                 const isPassed = new Date() > deadline;
 
@@ -218,7 +318,7 @@ export function PseScheduleCard() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-background/70 p-4 rounded-2xl border border-primary/20">
-              {schedule.map((stage) => (
+              {localSchedule.map((stage) => (
                 <div key={stage.id} className="p-3 bg-white rounded-xl border border-border/70 flex flex-col gap-2">
                   <span className="font-bold text-sm text-primary">{stage.title}</span>
                   <div className="grid grid-cols-2 gap-2">
@@ -227,7 +327,7 @@ export function PseScheduleCard() {
                       <Input
                         type="date"
                         value={stage.deadlineDate}
-                        onChange={(e) => handleUpdateDeadline(stage.id, "deadlineDate", e.target.value)}
+                        onChange={(e) => handleUpdateLocalDeadline(stage.id, "deadlineDate", e.target.value)}
                       />
                     </div>
                     <div>
@@ -235,7 +335,7 @@ export function PseScheduleCard() {
                       <Input
                         type="time"
                         value={stage.deadlineTime}
-                        onChange={(e) => handleUpdateDeadline(stage.id, "deadlineTime", e.target.value)}
+                        onChange={(e) => handleUpdateLocalDeadline(stage.id, "deadlineTime", e.target.value)}
                       />
                     </div>
                   </div>
@@ -243,7 +343,6 @@ export function PseScheduleCard() {
               ))}
             </div>
           )}
-
         </div>
       )}
 
@@ -251,31 +350,21 @@ export function PseScheduleCard() {
       {isConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
           <div className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl flex flex-col gap-4 text-center">
-
             <span className="text-4xl">⚠️</span>
             <h3 className="text-xl font-bold text-text-primary">Confirmar Alteração de Fase?</h3>
-
             <p className="text-sm text-text-secondary">
               Você tem certeza de que deseja alterar a fase ativa oficial do PSE para <strong className="text-primary">"{pendingStage?.title}"</strong>?
             </p>
-
             <div className="rounded-xl border border-warning/40 bg-warning-light/30 p-3 text-xs text-warning-dark text-left">
               <strong>Atenção:</strong> Esta ação alterará instantaneamente a visualização da timeline e o acesso de todos os candidatos no sistema.
             </div>
-
             <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
-              <Button type="button" variant="ghost" onClick={() => setIsConfirmOpen(false)}>
-                Cancelar
-              </Button>
-              <Button type="button" variant="primary" onClick={handleConfirmStageChange}>
-                ✅ Sim, Alterar Fase
-              </Button>
+              <Button type="button" variant="ghost" onClick={() => setIsConfirmOpen(false)}>Cancelar</Button>
+              <Button type="button" variant="primary" onClick={handleConfirmStageChange}>✅ Sim, Alterar Fase</Button>
             </div>
-
           </div>
         </div>
       )}
-
     </Card>
   );
 }

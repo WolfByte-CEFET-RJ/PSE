@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
+import { getSessionsByEdition } from "../../../app/services/dynamicService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -37,164 +40,88 @@ function PlusIcon() {
   );
 }
 
-const initialSessions = [
-  {
-    id: "1208",
-    title: "Sessão 12/08 • Presencial",
-    date: "Quinta, 12/08",
-    time: "14:00 - 17:00",
-    location: "Sala 02 (Bloco A)",
-    totalCandidates: 6,
-    evaluatedCandidates: 6,
-    status: "em_andamento",
-    evaluators: ["Profa. Helena", "Prof. Ricardo"],
-  },
-  {
-    id: "1308",
-    title: "Sessão 13/08 • Presencial",
-    date: "Sexta, 13/08",
-    time: "09:00 - 12:00",
-    location: "Auditório Principal",
-    totalCandidates: 8,
-    evaluatedCandidates: 0,
-    status: "agendada",
-    evaluators: ["Profa. Helena"],
-  },
-  {
-    id: "1408",
-    title: "Sessão 14/08 • Online",
-    date: "Sábado, 14/08",
-    time: "15:00 - 18:00",
-    location: "Google Meet",
-    totalCandidates: 5,
-    evaluatedCandidates: 5,
-    status: "concluida",
-    evaluators: ["Prof. Ricardo"],
-  },
-];
-
-const initialRescheduleRequests = [
-  {
-    id: "req-1",
-    candidateName: "Maria Santos",
-    candidateTeam: "WolfBotz",
-    currentSessionDate: "Quinta, 12/08 • 14:00",
-    requestedSessionDate: "Sexta, 13/08 • 09:00",
-    reason: "Conflito de horário com prova da faculdade na quinta à tarde.",
-    status: "pendente",
-  },
-];
-
-const initialDynamicApplicants = [
-  {
-    id: "d-1",
-    name: "João Silva",
-    email: "joao.silva@email.com",
-    matricula: "20261001ABC",
-    team: "WolfByte (IA & Web)",
-    initials: "JS",
-    status: "aprovado",
-    managerNote: "Forte candidato para a WolfByte. Manter prioridade no Case.",
-    evaluations: [
-      { evaluator: "Profa. Helena", comunicacao: 5, lideranca: 5, trabalhoEquipe: 4, resolucaoProblemas: 4, parecer: "Articulou bem as ideias do grupo e tomou a iniciativa no desafio lógico." },
-      { evaluator: "Eng. Ricardo", comunicacao: 4, lideranca: 4, trabalhoEquipe: 5, resolucaoProblemas: 5, parecer: "Demonstrou foco técnico excelente e postura colaborativa." }
-    ]
-  },
-  {
-    id: "d-2",
-    name: "Maria Santos",
-    email: "maria.santos@email.com",
-    matricula: "20261002DEF",
-    team: "WolfBotz (Robótica)",
-    initials: "MS",
-    status: "pendente",
-    managerNote: "",
-    evaluations: [
-      { evaluator: "Profa. Helena", comunicacao: 4, lideranca: 3, trabalhoEquipe: 4, resolucaoProblemas: 4, parecer: "Participou ativamente, ouvindo os colegas com atenção." }
-    ]
-  },
-  {
-    id: "d-3",
-    name: "Carlos Eduardo",
-    email: "carlos.edu@email.com",
-    matricula: "20261003GHI",
-    team: "RocketWolf (Aeroespacial)",
-    initials: "CE",
-    status: "pendente",
-    managerNote: "",
-    evaluations: [
-      { evaluator: "Eng. Ricardo", comunicacao: 3, lideranca: 3, trabalhoEquipe: 3, resolucaoProblemas: 4, parecer: "Perfil mais reservado durante as discussões do grupo." }
-    ]
-  },
-  {
-    id: "d-4",
-    name: "Ana Clara Oliveira",
-    email: "ana.clara@email.com",
-    matricula: "20261004JKL",
-    team: "WolfByte (IA & Web)",
-    initials: "AO",
-    status: "aprovado",
-    managerNote: "Ótima mediação de conflitos, recomendada para liderança.",
-    evaluations: [
-      { evaluator: "Profa. Helena", comunicacao: 5, lideranca: 4, trabalhoEquipe: 5, resolucaoProblemas: 4, parecer: "Excelente inteligência emocional e resolução de divergências." }
-    ]
-  },
-  {
-    id: "d-5",
-    name: "Pedro Henrique",
-    email: "pedro.h@email.com",
-    matricula: "20261005MNO",
-    team: "FótonWolf (Optoeletrônica)",
-    initials: "PH",
-    status: "reprovado",
-    managerNote: "Reprovado por dispersão nas tarefas em grupo.",
-    evaluations: [
-      { evaluator: "Eng. Ricardo", comunicacao: 2, lideranca: 2, trabalhoEquipe: 2, resolucaoProblemas: 3, parecer: "Pouca interação com a equipe e dispersão durante as tarefas propostas." }
-    ]
-  },
-  {
-    id: "d-6",
-    name: "Lucas Ferreira",
-    email: "lucas.ferreira@email.com",
-    matricula: "20261006PQR",
-    team: "Gestão Operacional",
-    initials: "LF",
-    status: "desistiu",
-    managerNote: "Informou choque de horários com estágio presencial.",
-    evaluations: []
-  }
-];
-
-const teamFilterOptions = [
-  "Todos",
-  "WolfByte (IA & Web)",
-  "WolfBotz (Robótica)",
-  "RocketWolf (Aeroespacial)",
-  "FótonWolf (Optoeletrônica)",
-  "Gestão Operacional",
-];
-
 export function ManagerDynamicPage() {
   const navigate = useNavigate();
-  const { hasPermission } = useAuth();
+  const { hasPermission, activePse } = useAuth();
 
-  // DIDÁTICO: Estado de navegação por abas ('sessoes' | 'remarcacoes' | 'aprovacao')
   const [activeTab, setActiveTab] = useState("sessoes");
-  const [sessions, setSessions] = useState(initialSessions);
-  const [reschedules, setReschedules] = useState(initialPendingReschedules);
+  const [sessions, setSessions] = useState([]);
+  const [reschedules, setReschedules] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  // DIDÁTICO: Estado do gerenciamento de aprovação dos candidatos na Etapa de Dinâmica
-  const [dynamicApplicants, setDynamicApplicants] = useState(initialDynamicApplicants);
+  // Estado do gerenciamento de aprovação dos candidatos na Etapa de Dinâmica
+  const [dynamicApplicants, setDynamicApplicants] = useState([]);
   const [applicantSearch, setApplicantSearch] = useState("");
   const [applicantStatusFilter, setApplicantStatusFilter] = useState("Todos");
   const [applicantTeamFilter, setApplicantTeamFilter] = useState("Todos");
 
-  // DIDÁTICO: Estado do modal de visualização de avaliações da banca
   const [selectedApplicantForDetails, setSelectedApplicantForDetails] = useState(null);
-
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
+
+  // Buscar dados reais do Firestore
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        if (!activePse) return;
+        // Buscar sessões de dinâmica
+        const sessionsData = await getSessionsByEdition(activePse.edition);
+        setSessions(sessionsData);
+
+        // Buscar remarcações pendentes
+        const reschedQ = query(
+          collection(db, 'reschedule_requests'),
+          where('edition', '==', activePse.edition)
+        );
+        const reschedSnap = await getDocs(reschedQ);
+        setReschedules(reschedSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+
+        // Buscar candidatos na etapa de dinâmica
+        const appsQ = query(
+          collection(db, 'applications'),
+          where('edition', '==', activePse.edition),
+          where('etapaAtual', '==', 'dinamica')
+        );
+        const appsSnap = await getDocs(appsQ);
+        const enriched = await Promise.all(
+          appsSnap.docs.map(async (appDoc) => {
+            const app = appDoc.data();
+            let perfil = {};
+            try {
+              const userSnap = await getDoc(doc(db, 'users', app.userId));
+              if (userSnap.exists()) perfil = userSnap.data();
+            } catch (e) { /* ignore */ }
+
+            const nome = perfil.nome ?? 'Sem nome';
+            const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+            return {
+              id: appDoc.id,
+              userId: app.userId,
+              name: nome,
+              email: perfil.email ?? '---',
+              matricula: perfil.matricula ?? '---',
+              team: app.equipeDesejada ?? '---',
+              initials,
+              status: app.status ?? 'pendente',
+              managerNote: app.observacaoGestor ?? '',
+              evaluations: [],
+            };
+          })
+        );
+        setDynamicApplicants(enriched);
+      } catch (err) {
+        console.error('[ManagerDynamic] Erro ao carregar dados:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+  }, []);
+
+  // Extrair equipes únicas dos dados reais
+  const teamFilterOptions = ["Todos", ...new Set(dynamicApplicants.map(a => a.team).filter(Boolean))];
 
   const pendingCount = reschedules.filter((r) => r.status === "pendente").length;
 
@@ -296,7 +223,7 @@ export function ManagerDynamicPage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              {isManager ? "PSE 2026 • Painel do Gestor" : "PSE 2026 • Painel do Avaliador"}
+              {isManager ? `PSE 20${activePse?.edition} • Painel do Gestor` : `PSE 20${activePse?.edition} • Painel do Avaliador`}
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
               {isManager ? "Dinâmicas em Grupo Organizadas" : "Sua Agenda de Avaliações"}

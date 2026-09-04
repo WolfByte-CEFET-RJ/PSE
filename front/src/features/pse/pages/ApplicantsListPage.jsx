@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
+import { useAuth } from "../../../app/auth/AuthContext";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -12,13 +15,7 @@ import { navigationItems } from "../../platform/home/mocks/home.data";
 
 function BackArrowIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M19 12H5M12 19l-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -26,104 +23,82 @@ function BackArrowIcon() {
 
 function SearchIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4 text-text-secondary"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-4 w-4 text-text-secondary" fill="none" stroke="currentColor" strokeWidth="2">
       <circle cx="11" cy="11" r="8" />
       <path d="m21 21-4.3-4.3" strokeLinecap="round" />
     </svg>
   );
 }
 
-// Lista simulada de candidatos inscritos no PSE
-const initialApplicants = [
-  {
-    id: "1",
-    name: "João Silva",
-    email: "joao.silva@email.com",
-    matricula: "20261001ABC",
-    team: "WolfByte (IA & Web)",
-    date: "01/06/2026",
-    initials: "JS",
-    status: "aprovado",
-  },
-  {
-    id: "2",
-    name: "Maria Santos",
-    email: "maria.santos@email.com",
-    matricula: "20261002DEF",
-    team: "WolfBotz (Robótica)",
-    date: "01/06/2026",
-    initials: "MS",
-    status: "pendente",
-  },
-  {
-    id: "3",
-    name: "Carlos Eduardo",
-    email: "carlos.edu@email.com",
-    matricula: "20261003GHI",
-    team: "RocketWolf (Aeroespacial)",
-    date: "02/06/2026",
-    initials: "CE",
-    status: "pendente",
-  },
-  {
-    id: "4",
-    name: "Ana Clara Oliveira",
-    email: "ana.clara@email.com",
-    matricula: "20261004JKL",
-    team: "WolfByte (IA & Web)",
-    date: "02/06/2026",
-    initials: "AO",
-    status: "aprovado",
-  },
-  {
-    id: "5",
-    name: "Pedro Henrique",
-    email: "pedro.h@email.com",
-    matricula: "20261005MNO",
-    team: "FótonWolf (Optoeletrônica)",
-    date: "03/06/2026",
-    initials: "PH",
-    status: "reprovado",
-  },
-  {
-    id: "6",
-    name: "Lucas Ferreira",
-    email: "lucas.ferreira@email.com",
-    matricula: "20261006PQR",
-    team: "Gestão Operacional",
-    date: "03/06/2026",
-    initials: "LF",
-    status: "pendente",
-  },
-];
-
-const teamFilterOptions = [
-  "Todos",
-  "WolfByte (IA & Web)",
-  "WolfBotz (Robótica)",
-  "RocketWolf (Aeroespacial)",
-  "FótonWolf (Optoeletrônica)",
-  "Gestão Operacional",
-];
-
 export function ApplicantsListPage() {
   const navigate = useNavigate();
-  const [applicants, setApplicants] = useState(initialApplicants);
+  const { activePse } = useAuth();
+  const [applicants, setApplicants] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("Todos");
   const [selectedStatus, setSelectedStatus] = useState("Todos");
 
-  // Altera o status de um candidato (aprovado, reprovado, pendente)
-  const handleStatusChange = (id, newStatus) => {
-    setApplicants((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
-    );
+  // Buscar inscrições reais e enriquecer com dados do perfil
+  useEffect(() => {
+    const fetchApplicants = async () => {
+      if (!activePse) return;
+      const q = query(
+        collection(db, 'applications'),
+        where('edition', '==', activePse.edition)
+      );
+      const appsSnap = await getDocs(q);
+
+      const enriched = await Promise.all(
+        appsSnap.docs.map(async (appDoc) => {
+          const app = appDoc.data();
+          // Buscar perfil do usuário para compor nome/email/matrícula
+          let perfil = {};
+          try {
+            const userSnap = await getDoc(doc(db, 'users', app.userId));
+            if (userSnap.exists()) perfil = userSnap.data();
+          } catch (e) {
+            console.warn('[ApplicantsList] Erro ao buscar perfil:', e);
+          }
+
+          const nome = perfil.nome ?? 'Sem nome';
+          const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+          return {
+            id: appDoc.id,
+            userId: app.userId,
+            name: nome,
+            email: perfil.email ?? app.email ?? '---',
+            matricula: perfil.matricula ?? '---',
+            team: app.equipeDesejada ?? '---',
+            status: app.status ?? 'pendente',
+            initials,
+            date: app.criadoEm?.toDate
+              ? app.criadoEm.toDate().toLocaleDateString('pt-BR')
+              : '---',
+          };
+        })
+      );
+
+      setApplicants(enriched);
+      setLoading(false);
+    };
+    fetchApplicants();
+  }, []);
+
+  // Extrair equipes únicas dos dados reais
+  const teamFilterOptions = ["Todos", ...new Set(applicants.map(a => a.team).filter(Boolean))];
+
+  // Altera o status de um candidato no Firestore e no state local
+  const handleStatusChange = async (appId, newStatus) => {
+    try {
+      await updateDoc(doc(db, 'applications', appId), { status: newStatus });
+      setApplicants((prev) =>
+        prev.map((a) => (a.id === appId ? { ...a, status: newStatus } : a))
+      );
+    } catch (err) {
+      console.error('[ApplicantsList] Erro ao atualizar status:', err);
+    }
   };
 
   const statusBadgeMap = {
@@ -148,6 +123,14 @@ export function ApplicantsListPage() {
     return matchesSearch && matchesTeam && matchesStatus;
   });
 
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando inscritos...</p>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
@@ -170,13 +153,13 @@ export function ApplicantsListPage() {
         {/* Banner de Métrica Limpo do Total de Inscritos */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 2026 • Etapa 1</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 20{activePse?.edition} • Etapa 1</span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">Total de Candidatos Inscritos</h2>
             <p className="text-xs text-text-secondary mt-0.5">Candidatos com formulário enviado e aguardando dinâmica.</p>
           </div>
           <div className="rounded-2xl bg-white px-5 py-3 shadow-sm border border-primary/20 text-center min-w-[120px]">
             <span className="text-xs font-bold uppercase tracking-widest text-text-secondary">Inscritos</span>
-            <p className="text-3xl font-headline font-bold text-primary">120</p>
+            <p className="text-3xl font-headline font-bold text-primary">{applicants.length}</p>
           </div>
         </Card>
 

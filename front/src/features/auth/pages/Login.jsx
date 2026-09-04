@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -8,15 +8,19 @@ import { PasswordInput } from '../../../components/ui/Input/PasswordInput'
 import { Button } from '../../../components/ui/Button/Button'
 // Importa a função de login real e o dicionário de erros do Firebase
 import { fazerLogin, ERROS_FIREBASE } from '../../../app/services/authService'
+import { useAuth } from '../../../app/auth/AuthContext'
 import { loginSchema } from '../schemas/loginSchema'
 
 export function Login() {
+  const { activePse, user } = useAuth();
   const [firebaseError, setFirebaseError] = useState('')
   const [loading, setLoading] = useState(false)
   const navigate = useNavigate()
 
-  // DIDÁTICO: Estado para simulação de Inscrições Abertas vs Encerradas no Portal
-  const [inscricoesAbertas, setInscricoesAbertas] = useState(false)
+  const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
+  const currentYear = new Date().getFullYear().toString().slice(-2);
+  const isSecondSemester = new Date().getMonth() >= 5;
+  const currentEdition = activePse?.edition || `${currentYear}.${isSecondSemester ? '2' : '1'}`;
 
   const {
     register,
@@ -26,6 +30,13 @@ export function Login() {
     resolver: zodResolver(loginSchema),
     mode: 'onChange',
   })
+
+  // Se já estiver logado, redireciona para a Home
+  useEffect(() => {
+    if (user) {
+      navigate('/home');
+    }
+  }, [user, navigate]);
 
   // Função assíncrona: espera a resposta do Firebase antes de continuar
   async function onSubmit(data) {
@@ -98,13 +109,13 @@ export function Login() {
         {/* ============================================================ */}
         {/* BANNER 1: SE AS INSCRIÇÕES ESTIVEREM ABERTAS                  */}
         {/* ============================================================ */}
-        {inscricoesAbertas ? (
+        {isPseOpen ? (
           <div className="rounded-2xl border border-primary/30 bg-linear-to-r from-primary-light/60 via-white to-slate-50 p-5 shadow-xs">
             <div className="flex items-center gap-2">
               <span className="rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-bold text-white uppercase">
                 Inscrições Abertas
               </span>
-              <span className="text-xs font-bold text-primary">PSE 2026.1</span>
+              <span className="text-xs font-bold text-primary">PSE 20{currentEdition}</span>
             </div>
             <h3 className="mt-2 text-lg font-bold text-text-primary">
               Quer fazer parte da nossa equipe?
@@ -129,39 +140,16 @@ export function Login() {
               <span className="rounded-full bg-surface-muted border border-border px-2.5 py-0.5 text-[10px] font-bold text-text-secondary uppercase">
                 Inscrições Encerradas
               </span>
-              <span className="text-xs font-bold text-text-secondary">PSE 2026.1</span>
+              <span className="text-xs font-bold text-text-secondary">PSE 20{currentEdition}</span>
             </div>
             <h3 className="mt-2 text-base font-bold text-text-primary">
               Período de Inscrições Finalizado
             </h3>
             <p className="mt-1 text-xs text-text-secondary leading-relaxed">
-              O período para novas candidaturas no PSE 2026.1 foi encerrado. Candidatos já inscritos e membros da equipe podem acessar normalmente pelo formulário acima.
+              O período para novas candidaturas no PSE 20{currentEdition} foi encerrado. Candidatos já inscritos e membros da equipe podem acessar normalmente pelo formulário acima.
             </p>
           </div>
         )}
-
-        {/* DEMO SWITCHER NO RODAPÉ (Para testar os 2 estados facilmente) */}
-        <div className="flex items-center justify-center gap-2 pt-2 text-[11px] text-text-secondary">
-          <span className="font-semibold">Simular Status:</span>
-          <button
-            type="button"
-            onClick={() => setInscricoesAbertas(true)}
-            className={`px-2 py-0.5 rounded-md font-bold transition-all ${
-              inscricoesAbertas ? 'bg-primary text-white' : 'bg-surface-muted text-text-secondary'
-            }`}
-          >
-            Abertas
-          </button>
-          <button
-            type="button"
-            onClick={() => setInscricoesAbertas(false)}
-            className={`px-2 py-0.5 rounded-md font-bold transition-all ${
-              !inscricoesAbertas ? 'bg-primary text-white' : 'bg-surface-muted text-text-secondary'
-            }`}
-          >
-            Encerradas
-          </button>
-        </div>
 
       </div>
     </main>

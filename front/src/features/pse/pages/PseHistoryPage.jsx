@@ -9,8 +9,10 @@
 //   4. O botão 'Ver Relatório & Trainees' leva à tela de detalhes daquela edição específica.
 // ============================================================
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, getDocs, query, orderBy } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -48,77 +50,53 @@ function HistoryIcon() {
   );
 }
 
-// Dados simulados das edições do PSE (corresponde à tabela PROCESSOS_SELETIVOS)
-const mockEditions = [
-  {
-    id: "2026.1",
-    edicao: "PSE 2026.1",
-    ano: 2026,
-    semestre: "1º Semestre",
-    status: "em_andamento",
-    dataInicio: "01/08/2026",
-    dataFim: "31/08/2026",
-    totalInscritos: 120,
-    totalAprovados: 45,
-    taxaConversao: "37.5%",
-    descricao: "Edição atual em andamento no Ramo Estudantil IEEE.",
-    equipesParticipantes: ["WolfByte", "WolfBotz", "RocketWolf", "FótonWolf", "Gestão"],
-  },
-  {
-    id: "2025.2",
-    edicao: "PSE 2025.2",
-    ano: 2025,
-    semestre: "2º Semestre",
-    status: "concluido",
-    dataInicio: "15/07/2025",
-    dataFim: "15/12/2025",
-    totalInscritos: 142,
-    totalAprovados: 42,
-    taxaConversao: "29.5%",
-    descricao: "Edição do segundo semestre de 2025. Foco em expansão das equipes técnicas.",
-    equipesParticipantes: ["WolfByte", "WolfBotz", "RocketWolf", "SocialWolf", "Gestão"],
-  },
-  {
-    id: "2025.1",
-    edicao: "PSE 2025.1",
-    ano: 2025,
-    semestre: "1º Semestre",
-    status: "concluido",
-    dataInicio: "01/02/2025",
-    dataFim: "08/07/2025",
-    totalInscritos: 118,
-    totalAprovados: 36,
-    taxaConversao: "30.5%",
-    descricao: "Edição com recorde de inscritos na área de Robótica e Computação.",
-    equipesParticipantes: ["WolfByte", "WolfBotz", "RocketWolf", "WIE", "Gestão"],
-  },
-  {
-    id: "2024.2",
-    edicao: "PSE 2024.2",
-    ano: 2024,
-    semestre: "2º Semestre",
-    status: "concluido",
-    dataInicio: "01/08/2024",
-    dataFim: "10/12/2024",
-    totalInscritos: 95,
-    totalAprovados: 28,
-    taxaConversao: "29.4%",
-    descricao: "Primeira edição com o novo modelo unificado de capacitações técnicas.",
-    equipesParticipantes: ["WolfByte", "WolfBotz", "RocketWolf", "Gestão"],
-  },
-];
-
 export function PseHistoryPage() {
   const navigate = useNavigate();
+  const [editions, setEditions] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("Todos");
 
+  // Carregar edições do Firestore
+  useEffect(() => {
+    const fetchEditions = async () => {
+      try {
+        const snap = await getDocs(collection(db, 'pse_editions'));
+        const data = snap.docs.map(d => {
+          const e = d.data();
+          return {
+            id: d.id,
+            edicao: e.edicao ?? `PSE ${d.id}`,
+            ano: e.ano ?? parseInt(d.id),
+            semestre: e.semestre ?? '---',
+            status: e.status ?? 'concluido',
+            dataInicio: e.dataInicio ?? '---',
+            dataFim: e.dataFim ?? '---',
+            totalInscritos: e.totalInscritos ?? 0,
+            totalAprovados: e.totalAprovados ?? 0,
+            taxaConversao: e.totalInscritos > 0
+              ? `${((e.totalAprovados / e.totalInscritos) * 100).toFixed(1)}%`
+              : '0%',
+            descricao: e.descricao ?? '',
+            equipesParticipantes: e.equipesParticipantes ?? [],
+          };
+        });
+        setEditions(data);
+      } catch (err) {
+        console.error('[PseHistory] Erro ao carregar edições:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchEditions();
+  }, []);
+
   // Filtro de busca e status das edições
-  const filteredEditions = mockEditions.filter((edition) => {
+  const filteredEditions = editions.filter((edition) => {
     const matchesSearch =
       edition.edicao.toLowerCase().includes(searchTerm.toLowerCase()) ||
       edition.ano.toString().includes(searchTerm) ||
-      edition.descricao.toLowerCase().includes(searchTerm.toLowerCase());
+      (edition.descricao ?? '').toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesStatus =
       statusFilter === "Todos" ||
@@ -167,7 +145,7 @@ export function PseHistoryPage() {
           <div className="flex items-center gap-3">
             <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center min-w-[110px]">
               <span className="text-xs font-bold uppercase text-text-secondary">Edições</span>
-              <p className="text-2xl font-headline font-bold text-primary">{mockEditions.length}</p>
+              <p className="text-2xl font-headline font-bold text-primary">{editions.length}</p>
             </div>
           </div>
         </Card>

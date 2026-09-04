@@ -22,6 +22,7 @@ import {
 import {
   doc,          // Referência para um documento específico no Firestore
   setDoc,       // Salvar/criar um documento no Firestore
+  getDoc,       // Buscar um documento específico
   getDocs,      // Buscar vários documentos de uma query
   query,        // Criar uma consulta filtrada
   collection,   // Referência para uma coleção inteira
@@ -46,13 +47,12 @@ import { auth, db, storage } from './firebase';
 //   4. Retorna o usuário criado (ou lança um erro se falhar)
 // ─────────────────────────────────────────────────────────────
 export async function cadastrarUsuario(dados) {
-  // Passo 0: Verifica se a matrícula já está em uso por outro usuário.
-  // Faz uma query na coleção 'users' filtrando por matricula.
-  // Se encontrar algum documento, significa que já existe cadastro com essa matrícula.
-  const q = query(collection(db, 'users'), where('matricula', '==', dados.matricula));
-  const snapshot = await getDocs(q);
+  // Passo 0: Verifica se a matrícula já está em uso na Tabela Espelho.
+  // Faz a leitura direta do documento da matrícula. Muito mais rápido e seguro!
+  const matriculaRef = doc(db, 'public_matriculas', dados.matricula);
+  const matriculaSnap = await getDoc(matriculaRef);
 
-  if (!snapshot.empty) {
+  if (matriculaSnap.exists()) {
     // Lança erro com código customizado (tratado no ERROS_FIREBASE abaixo)
     const erro = new Error('Matrícula já cadastrada.');
     erro.code = 'auth/matricula-duplicada';
@@ -78,13 +78,26 @@ export async function cadastrarUsuario(dados) {
     email:            dados.email,
     matricula:        dados.matricula,
     telefone:         dados.telefone,
-    equipes:          [dados.team],              // Começa com 1 equipe (array)
+    equipes:          [],
     genero:           dados.genero,
-    pcd:              dados.pcd === 'sim',        // Converte "sim"/"nao" para true/false
+    dataNascimento:   dados.dataNascimento,
+    pcd:              dados.pcd === 'sim',
     neurodivergente:  dados.neurodivergente,
-    cargo:            'trainee',                 // Todo novo cadastro começa como Trainee
-    status:           'pendente',                // Pendente no PSE até aprovação
-    criadoEm:         new Date().toISOString(),  // Data/hora do cadastro
+    cargo:            'trainee',
+    pseHistory:       [],
+    criadoEm:         serverTimestamp(),
+  });
+
+  const appRef = doc(collection(db, 'applications'));
+  await setDoc(appRef, {
+    userId: uid,
+    edition: dados.edition || "26.1",
+    curso: dados.curso,
+    periodo: dados.periodo,
+    equipeDesejada: dados.team,
+    status: "pendente",
+    etapaAtual: "inscricao",
+    inscritoEm: serverTimestamp()
   });
 
   // A foto é opcional, mas esta notificação orienta o novo participante.
@@ -96,6 +109,12 @@ export async function cadastrarUsuario(dados) {
     avatarInitials: '📷',
     isRead: false,
     createdAt: serverTimestamp(),
+  });
+
+  // Salva a matrícula na tabela espelho para "trancar" essa matrícula
+  await setDoc(doc(db, 'public_matriculas', dados.matricula), {
+    userId: uid,
+    criadoEm: serverTimestamp()
   });
 
   // Passo 4: Retorna os dados do usuário recém-criado

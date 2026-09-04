@@ -6,6 +6,19 @@ export const signupSchema = z.object({
     .min(1, 'O nome é obrigatório.')
     .min(3, 'O nome deve ter ao menos 3 caracteres.'),
 
+  dataNascimento: z
+    .string()
+    .min(1, 'A data de nascimento é obrigatória.')
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato inválido. Use YYYY-MM-DD.'),
+
+  curso: z
+    .string()
+    .min(1, 'O curso é obrigatório.'),
+
+  periodo: z
+    .string()
+    .min(1, 'O período é obrigatório.'),
+
   matricula: z
     .string()
     .min(1, 'A matrícula é obrigatória.')
@@ -43,7 +56,7 @@ export const signupSchema = z.object({
     .min(1, 'O e-mail é obrigatório.')
     .regex(
       /^[a-zA-Z]+(\.[a-zA-Z]+)+(\.\d+)?@aluno\.cefet-rj\.br$/,
-      'Use seu e-mail institucional (ex: nome.sobrenome@aluno.cefet-rj.br).'
+      'Use seu e-mail institucional (ex: nome.sobrenome.1@aluno.cefet-rj.br).'
     ),
 
   password: z

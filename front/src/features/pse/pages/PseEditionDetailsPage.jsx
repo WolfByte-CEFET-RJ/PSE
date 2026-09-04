@@ -11,8 +11,10 @@
 //   3. O Modal de Prontuário permite ver as notas de Dinâmica, Entrevista e Case do trainee.
 // ============================================================
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -38,99 +40,99 @@ function BackArrowIcon() {
   );
 }
 
-// Dados simulados da edição 2025.2 (adaptável dinamicamente)
-const mockEditionData = {
-  "2025.2": {
-    edicao: "PSE 2025.2",
-    status: "concluido",
-    dataInicio: "15/07/2025",
-    dataFim: "15/12/2025",
-    totalInscritos: 142,
-    totalAprovados: 42,
-    taxaConversao: "29.5%",
-    funnel: [
-      { etapa: "1. Inscrições", total: 142, retidos: 125, reprovados: 17, desistentes: 0, pct: "100%" },
-      { etapa: "2. Dinâmicas de Grupo", total: 125, retidos: 80, reprovados: 40, desistentes: 5, pct: "88.0%" },
-      { etapa: "3. Entrevistas Individuais", total: 80, retidos: 55, reprovados: 23, desistentes: 2, pct: "56.3%" },
-      { etapa: "4. Case Prático & Capacitações", total: 55, retidos: 42, reprovados: 13, desistentes: 0, pct: "38.7%" },
-      { etapa: "🏆 Trainees Aprovados Finais", total: 42, retidos: 42, reprovados: 0, desistentes: 0, pct: "29.5%" },
-    ],
-    aprovados: [
-      { id: "ap-1", name: "Lucas Mendes", email: "lucas.m@email.com", matricula: "20252001LM", team: "WolfByte (IA & Web)", initials: "LM", cargoAtual: "Desenvolvedor Frontend" },
-      { id: "ap-2", name: "Beatriz Costa", email: "beatriz.c@email.com", matricula: "20252002BC", team: "WolfBotz (Robótica)", initials: "BC", cargoAtual: "Projetista Mecânica" },
-      { id: "ap-3", name: "Gabriel Almeida", email: "gabriel.a@email.com", matricula: "20252003GA", team: "RocketWolf (Aeroespacial)", initials: "GA", cargoAtual: "Membro de Aerodinâmica" },
-      { id: "ap-4", name: "Juliana Paiva", email: "juliana.p@email.com", matricula: "20252004JP", team: "WolfByte (IA & Web)", initials: "JP", cargoAtual: "Desenvolvedora Backend" },
-      { id: "ap-5", name: "Felipe Rocha", email: "felipe.r@email.com", matricula: "20252005FR", team: "SocialWolf (SSIT)", initials: "FR", cargoAtual: "Coordenador de Projetos" },
-      { id: "ap-6", name: "Camila Torres", email: "camila.t@email.com", matricula: "20252006CT", team: "Gestão Geral", initials: "CT", cargoAtual: "Gestora de Pessoas" },
-    ],
-    participantes: [
-      {
-        id: "part-1",
-        name: "Lucas Mendes",
-        email: "lucas.m@email.com",
-        matricula: "20252001LM",
-        team: "WolfByte (IA & Web)",
-        initials: "LM",
-        statusFinal: "aprovado",
-        etapaParou: "Aprovado Final 🏆",
-        dinamicaNota: 4.8,
-        dinamicaParecer: "Excelente capacidade de liderança técnica e cooperação.",
-        entrevistaParecer: "Conhecimento sólido em React e forte alinhamento com a cultura.",
-        caseFrequencia: "100% (4 de 4)",
-        caseNota: "9.5 / 10.0",
-        obsGestao: "Promovido a desenvolvedor titular da WolfByte após o PSE.",
-      },
-      {
-        id: "part-2",
-        name: "Rodrigo Santoro",
-        email: "rodrigo.s@email.com",
-        matricula: "20252007RS",
-        team: "WolfBotz (Robótica)",
-        initials: "RS",
-        statusFinal: "reprovado",
-        etapaParou: "Entrevista Individual",
-        dinamicaNota: 4.2,
-        dinamicaParecer: "Boa comunicação em grupo.",
-        entrevistaParecer: "Não possuía disponibilidade de horário mínima semanal.",
-        caseFrequencia: "-",
-        caseNota: "-",
-        obsGestao: "Recomendado tentar novamente no próximo semestre.",
-      },
-      {
-        id: "part-3",
-        name: "Mariana Lima",
-        email: "mariana.l@email.com",
-        matricula: "20252008ML",
-        team: "RocketWolf (Aeroespacial)",
-        initials: "ML",
-        statusFinal: "desistiu",
-        etapaParou: "Dinâmica em Grupo",
-        dinamicaNota: "-",
-        dinamicaParecer: "-",
-        entrevistaParecer: "-",
-        caseFrequencia: "-",
-        caseNota: "-",
-        obsGestao: "Desistência voluntária por choque de estágio.",
-      },
-    ],
-  },
-};
-
 export function PseEditionDetailsPage() {
   const { edicao } = useParams();
   const navigate = useNavigate();
 
-  // 'funil' | 'aprovados' | 'prontuario'
   const [activeTab, setActiveTab] = useState("funil");
   const [teamFilter, setTeamFilter] = useState("Todos");
   const [participantSearch, setParticipantSearch] = useState("");
   const [selectedParticipantForRecord, setSelectedParticipantForRecord] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  // Busca dados da edição ou usa fallback 2025.2 como padrão
-  const data = mockEditionData[edicao] || {
-    ...mockEditionData["2025.2"],
+  const [data, setData] = useState({
     edicao: `PSE ${edicao}`,
-  };
+    status: 'concluido',
+    dataInicio: '---',
+    dataFim: '---',
+    totalInscritos: 0,
+    totalAprovados: 0,
+    taxaConversao: '0%',
+    funnel: [],
+    aprovados: [],
+    participantes: [],
+  });
+
+  // Carregar dados reais da edição
+  useEffect(() => {
+    const fetchEditionDetails = async () => {
+      try {
+        // Buscar documento da edição
+        const edSnap = await getDoc(doc(db, 'pse_editions', edicao));
+        const edData = edSnap.exists() ? edSnap.data() : {};
+
+        // Buscar applications dessa edição
+        const appsQ = query(
+          collection(db, 'applications'),
+          where('edition', '==', edicao)
+        );
+        const appsSnap = await getDocs(appsQ);
+
+        const participantes = await Promise.all(
+          appsSnap.docs.map(async (appDoc) => {
+            const app = appDoc.data();
+            let perfil = {};
+            try {
+              const userSnap = await getDoc(doc(db, 'users', app.userId));
+              if (userSnap.exists()) perfil = userSnap.data();
+            } catch (e) { /* ignore */ }
+
+            const nome = perfil.nome ?? 'Sem nome';
+            const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+            return {
+              id: appDoc.id,
+              name: nome,
+              email: perfil.email ?? '---',
+              matricula: perfil.matricula ?? '---',
+              team: app.equipeDesejada ?? '---',
+              initials,
+              statusFinal: app.status ?? 'pendente',
+              etapaParou: app.etapaAtual ?? '---',
+              dinamicaNota: app.dinamicaNota ?? '-',
+              dinamicaParecer: app.dinamicaParecer ?? '-',
+              entrevistaParecer: app.entrevistaParecer ?? '-',
+              caseFrequencia: app.caseFrequencia ?? '-',
+              caseNota: app.caseNota ?? '-',
+              obsGestao: app.observacaoGestor ?? '',
+            };
+          })
+        );
+
+        const aprovados = participantes.filter(p => p.statusFinal === 'aprovado');
+        const totalInscritos = participantes.length;
+        const totalAprovados = aprovados.length;
+
+        setData({
+          edicao: edData.edicao ?? `PSE ${edicao}`,
+          status: edData.status ?? 'concluido',
+          dataInicio: edData.dataInicio ?? '---',
+          dataFim: edData.dataFim ?? '---',
+          totalInscritos,
+          totalAprovados,
+          taxaConversao: totalInscritos > 0 ? `${((totalAprovados / totalInscritos) * 100).toFixed(1)}%` : '0%',
+          funnel: edData.funnel ?? [],
+          aprovados,
+          participantes,
+        });
+      } catch (err) {
+        console.error('[PseEditionDetails] Erro:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchEditionDetails();
+  }, [edicao]);
 
   const filteredAprovados = data.aprovados.filter((ap) => {
     return teamFilter === "Todos" || ap.team.includes(teamFilter);

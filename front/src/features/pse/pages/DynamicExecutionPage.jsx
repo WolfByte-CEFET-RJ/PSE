@@ -1,5 +1,8 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
+import { getAttendance } from "../../../app/services/dynamicService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -25,43 +28,92 @@ function BackArrowIcon() {
   );
 }
 
-const initialCandidates = [
-  { id: "c1", name: "João Silva", email: "joao@email.com", team: "WolfByte", matricula: "1001", initials: "JS", isPresent: true },
-  { id: "c2", name: "Maria Santos", email: "maria@email.com", team: "WolfBotz", matricula: "1002", initials: "MS", isPresent: true },
-  { id: "c3", name: "Fernando Costa", email: "fernando@email.com", team: "RocketWolf", matricula: "1003", initials: "FC", isPresent: false },
-  { id: "c4", name: "Gabriel Oliveira", email: "gabriel@email.com", team: "WolfByte", matricula: "1004", initials: "GO", isPresent: true },
-  { id: "c5", name: "Thaís Souza", email: "thais@email.com", team: "FótonWolf", matricula: "1005", initials: "TS", isPresent: true },
-  { id: "c6", name: "Bianca Lima", email: "bianca@email.com", team: "Gestão", matricula: "1006", initials: "BL", isPresent: true },
-  { id: "c7", name: "Pedro Gomes", email: "pedro@email.com", team: "Gestão", matricula: "1007", initials: "PG", isPresent: true },
-  { id: "c8", name: "Lucas Martins", email: "lucas@email.com", team: "WolfBotz", matricula: "1008", initials: "LM", isPresent: true },
-  { id: "c9", name: "Julia Rocha", email: "julia@email.com", team: "RocketWolf", matricula: "1009", initials: "JR", isPresent: true },
-  { id: "c10", name: "Ana Alves", email: "ana@email.com", team: "WolfByte", matricula: "1010", initials: "AA", isPresent: true },
-  { id: "c11", name: "Rafael Barros", email: "rafael@email.com", team: "FótonWolf", matricula: "1011", initials: "RB", isPresent: true },
-  { id: "c12", name: "Bruno Silva", email: "bruno@email.com", team: "Gestão", matricula: "1012", initials: "BS", isPresent: true },
-  { id: "c13", name: "Carla Souza", email: "carla@email.com", team: "WolfBotz", matricula: "1013", initials: "CS", isPresent: true },
-  { id: "c14", name: "Diego Mendes", email: "diego@email.com", team: "RocketWolf", matricula: "1014", initials: "DM", isPresent: true },
-  { id: "c15", name: "Eduardo Pinto", email: "eduardo@email.com", team: "WolfByte", matricula: "1015", initials: "EP", isPresent: true },
-  { id: "c16", name: "Felipe Castro", email: "felipe@email.com", team: "FótonWolf", matricula: "1016", initials: "FC", isPresent: true },
-];
-
-const initialEvaluators = [
-  { id: "e1", name: "Avaliador Carlos", team: "WolfByte", initials: "AC", isPresent: true },
-  { id: "e2", name: "Avaliadora Patricia", team: "FótonWolf", initials: "AP", isPresent: true },
-  { id: "e3", name: "Avaliador Roberto", team: "Gestão", initials: "AR", isPresent: false },
-];
-
 export function DynamicExecutionPage() {
   const navigate = useNavigate();
   const { id } = useParams();
-  const { user } = useAuth();
+  const { user, activePse } = useAuth();
+
+  const [sessionInfo, setSessionInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   // Etapas da execução simplificada: 'chamada' | 'grupos' | 'concluido'
   const [currentStep, setCurrentStep] = useState("chamada");
-  const [attendanceSubTab, setAttendanceSubTab] = useState("trainees"); // 'trainees' | 'evaluators'
+  const [attendanceSubTab, setAttendanceSubTab] = useState("trainees");
 
   // Lista de Candidatos e Lista de Avaliadores da Banca
-  const [candidates, setCandidates] = useState(initialCandidates);
-  const [evaluators, setEvaluators] = useState(initialEvaluators);
+  const [candidates, setCandidates] = useState([]);
+  const [evaluators, setEvaluators] = useState([]);
+
+  // Carregar dados reais da sessão e candidatos da edição
+  useEffect(() => {
+    const fetchSessionData = async () => {
+      try {
+        if (!activePse) return;
+        // Buscar dados da sessão
+        const sessionSnap = await getDoc(doc(db, 'dynamic_sessions', id));
+        if (sessionSnap.exists()) {
+          setSessionInfo({ id: sessionSnap.id, ...sessionSnap.data() });
+        }
+
+        // Buscar candidatos na etapa de dinâmica
+        const appsQ = query(
+          collection(db, 'applications'),
+          where('edition', '==', activePse.edition),
+          where('etapaAtual', '==', 'dinamica')
+        );
+        const appsSnap = await getDocs(appsQ);
+        const candidatesData = await Promise.all(
+          appsSnap.docs.map(async (appDoc) => {
+            const app = appDoc.data();
+            let perfil = {};
+            try {
+              const userSnap = await getDoc(doc(db, 'users', app.userId));
+              if (userSnap.exists()) perfil = userSnap.data();
+            } catch (e) { /* ignore */ }
+
+            const nome = perfil.nome ?? 'Sem nome';
+            const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+            return {
+              id: appDoc.id,
+              name: nome,
+              email: perfil.email ?? '---',
+              team: app.equipeDesejada ?? '---',
+              matricula: perfil.matricula ?? '---',
+              initials,
+              isPresent: true,
+            };
+          })
+        );
+        setCandidates(candidatesData);
+
+        // Buscar avaliadores (usuários com cargo gestor/avaliador)
+        const evalQ = query(
+          collection(db, 'users'),
+          where('cargo', 'in', ['gestor', 'avaliador', 'admin'])
+        );
+        const evalSnap = await getDocs(evalQ);
+        const evaluatorsData = evalSnap.docs.map(d => {
+          const data = d.data();
+          const nome = data.nome ?? 'Avaliador';
+          const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+          return {
+            id: d.id,
+            name: nome,
+            team: (data.equipes ?? [])[0] ?? 'Ramo IEEE',
+            initials,
+            isPresent: true,
+          };
+        });
+        setEvaluators(evaluatorsData);
+      } catch (err) {
+        console.error('[DynamicExecution] Erro ao carregar dados:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchSessionData();
+  }, [id]);
 
   // Líder da Banca do Dia (definido por quem clica no botão "Assumir Líder")
   const [sessionLeader, setSessionLeader] = useState(null);
@@ -698,7 +750,7 @@ export function DynamicExecutionPage() {
           <Card className="flex flex-col items-center justify-center py-12 text-center border-success bg-success-light/20">
             <h2 className="text-2xl font-bold text-text-primary">Dinâmica do Dia Finalizada com Sucesso!</h2>
             <p className="text-sm text-text-secondary mt-1 max-w-md">
-              Todas as presenças, grupos e notas da banca avaliadora foram gravados no sistema do PSE 2026.
+              Todas as presenças, grupos e notas da banca avaliadora foram gravados no sistema do PSE 20{activePse?.edition}.
             </p>
             <Button variant="primary" className="mt-6" onClick={() => navigate("/admin/dinamicas")}>
               Voltar para o Painel de Dinâmicas

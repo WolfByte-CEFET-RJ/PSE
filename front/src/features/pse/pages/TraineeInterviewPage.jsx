@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, query, where, getDocs, doc, updateDoc, addDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -8,16 +10,11 @@ import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { navigationItems } from "../../platform/home/mocks/home.data";
 import { RescheduleModal } from "../components/RescheduleModal";
+import { useAuth } from "../../../app/auth/AuthContext";
 
 function BackArrowIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M19 12H5M12 19l-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -25,13 +22,7 @@ function BackArrowIcon() {
 
 function CalendarIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4 text-primary"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-4 w-4 text-primary" fill="none" stroke="currentColor" strokeWidth="2">
       <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
       <line x1="16" y1="2" x2="16" y2="6" />
       <line x1="8" y1="2" x2="8" y2="6" />
@@ -42,48 +33,19 @@ function CalendarIcon() {
 
 function LocationIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4 text-primary"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-4 w-4 text-primary" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
       <circle cx="12" cy="10" r="3" />
     </svg>
   );
 }
 
-const mockInterviewSlots = [
-  {
-    id: "int-1",
-    date: "Quinta-feira, 18/08",
-    time: "15:00 - 15:30",
-    location: "Sala 03 (Bloco A)",
-    availableSeats: 1,
-    instructor: "Entrevistador: Prof. Ricardo",
-  },
-  {
-    id: "int-2",
-    date: "Sexta-feira, 19/08",
-    time: "10:00 - 10:30",
-    location: "Link Google Meet (Online)",
-    availableSeats: 1,
-    instructor: "Entrevistadora: Profa. Helena",
-  },
-  {
-    id: "int-3",
-    date: "Sexta-feira, 19/08",
-    time: "14:00 - 14:30",
-    location: "Sala 01 (Bloco B)",
-    availableSeats: 1,
-    instructor: "Entrevistador: Prof. Gabriel",
-  },
-];
-
 export function TraineeInterviewPage() {
   const navigate = useNavigate();
+  const { user, activePse } = useAuth();
+
+  const [slots, setSlots] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor'
   const [bookingStatus, setBookingStatus] = useState("nao_agendado");
@@ -91,17 +53,86 @@ export function TraineeInterviewPage() {
   const [pendingReschedule, setPendingReschedule] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const handleConfirmBooking = (slotId) => {
-    setConfirmedSlotId(slotId);
-    setBookingStatus("confirmado");
+  // Buscar slots de entrevista reais do Firestore
+  useEffect(() => {
+    async function fetchSlots() {
+      if (!activePse || !user) return;
+      const q = query(
+        collection(db, 'interview_slots'),
+        where('edition', '==', activePse.edition)
+      );
+      const snap = await getDocs(q);
+      const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setSlots(data);
+      
+      const mySlot = data.find(s => s.candidateId === user.uid);
+      
+      const resqQ = query(
+        collection(db, 'reschedule_requests'),
+        where('edition', '==', activePse.edition),
+        where('candidateId', '==', user.uid),
+        where('stageType', '==', 'interview')
+      );
+      const resqSnap = await getDocs(resqQ);
+      const activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
+      
+      if (activeReschedules.length > 0) {
+         setBookingStatus("aguardando_gestor");
+         setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
+         if (mySlot) setConfirmedSlotId(mySlot.id);
+      } else if (mySlot) {
+         setBookingStatus("confirmado");
+         setConfirmedSlotId(mySlot.id);
+      } else {
+         setBookingStatus("nao_agendado");
+      }
+      
+      setLoading(false);
+    }
+    fetchSlots();
+  }, [activePse, user]);
+
+  const handleConfirmBooking = async (slotId) => {
+    try {
+      const slotRef = doc(db, 'interview_slots', slotId);
+      await updateDoc(slotRef, { candidateId: user.uid });
+      setConfirmedSlotId(slotId);
+      setBookingStatus("confirmado");
+    } catch(e) {
+      console.error(e);
+      alert("Erro ao agendar horário.");
+    }
   };
 
-  const handleRescheduleSubmit = ({ newSlot, justification }) => {
-    setPendingReschedule({ newSlot, justification });
-    setBookingStatus("aguardando_gestor");
+  const handleRescheduleSubmit = async ({ newSlot, justification }) => {
+    try {
+      await addDoc(collection(db, 'reschedule_requests'), {
+        edition: activePse.edition,
+        candidateId: user.uid,
+        stageType: "interview",
+        currentSlotId: confirmedSlotId,
+        requestedSlotId: newSlot.id,
+        justificativa: justification,
+        status: "pendente",
+        criadoEm: serverTimestamp()
+      });
+      setPendingReschedule({ newSlot, justification });
+      setBookingStatus("aguardando_gestor");
+    } catch(e) {
+      console.error(e);
+      alert("Erro ao solicitar remarcação.");
+    }
   };
 
-  const activeSlot = mockInterviewSlots.find((s) => s.id === confirmedSlotId);
+  const activeSlot = slots.find((s) => s.id === confirmedSlotId);
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando entrevistas...</p>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -143,7 +174,7 @@ export function TraineeInterviewPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Entrevista Agendada 🎉</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Sua entrevista será em <strong className="text-text-primary">{activeSlot?.date} às {activeSlot?.time}</strong> no <strong className="text-text-primary">{activeSlot?.location}</strong>.
+                  Sua entrevista será em <strong className="text-text-primary">{activeSlot?.data} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong> no <strong className="text-text-primary">{activeSlot?.local}</strong>.
                 </p>
               </div>
               <Badge variant="success">Confirmado</Badge>
@@ -157,7 +188,7 @@ export function TraineeInterviewPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Solicitação de Remarcação Enviada ⏳</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Pedido para <strong className="text-text-primary">{pendingReschedule?.newSlot?.date} às {pendingReschedule?.newSlot?.time}</strong> enviado ao Gestor.
+                  Pedido para <strong className="text-text-primary">{pendingReschedule?.newSlot?.data}</strong> enviado ao Gestor.
                 </p>
                 <div className="mt-2 rounded-lg bg-white/70 p-2.5 text-xs text-text-primary border border-warning/30">
                   <span className="font-bold text-warning-dark">Justificativa enviada:</span> "{pendingReschedule?.justification}"
@@ -172,8 +203,14 @@ export function TraineeInterviewPage() {
         <div className="flex flex-col gap-3 mt-2">
           <h2 className="text-xl font-bold text-text-primary">Horários Individuais Disponíveis</h2>
 
+          {slots.length === 0 && (
+            <Card className="p-6">
+              <p className="text-sm text-text-secondary text-center">Nenhum horário de entrevista agendado para esta edição.</p>
+            </Card>
+          )}
+
           <div className="grid gap-4 md:grid-cols-3">
-            {mockInterviewSlots.map((slot) => {
+            {slots.map((slot) => {
               const isCurrentConfirmed = confirmedSlotId === slot.id && bookingStatus === "confirmado";
               const isRequestedReschedule = pendingReschedule?.newSlot?.id === slot.id && bookingStatus === "aguardando_gestor";
 
@@ -190,22 +227,22 @@ export function TraineeInterviewPage() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <CalendarIcon />
-                        <span className="font-bold text-text-primary text-sm">{slot.date}</span>
+                        <span className="font-bold text-text-primary text-sm">{slot.data ?? 'Data TBD'}</span>
                       </div>
                       {isCurrentConfirmed && <Badge variant="success">Seu Horário</Badge>}
                       {isRequestedReschedule && <Badge variant="warning">Solicitado</Badge>}
                     </div>
 
                     <div className="rounded-xl border border-border/60 bg-background/60 p-3">
-                      <p className="text-lg font-bold font-headline text-primary">{slot.time}</p>
+                      <p className="text-lg font-bold font-headline text-primary">{slot.horaInicio ?? '??:??'} - {slot.horaFim ?? '??:??'}</p>
                       <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-1">
                         <LocationIcon />
-                        <span>{slot.location}</span>
+                        <span>{slot.local ?? 'Local TBD'}</span>
                       </div>
                     </div>
 
                     <div className="text-xs text-text-secondary">
-                      <span>{slot.instructor}</span>
+                      <span>Status: {slot.status ?? 'agendada'}</span>
                     </div>
                   </div>
 
@@ -254,7 +291,7 @@ export function TraineeInterviewPage() {
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSubmit={handleRescheduleSubmit}
-          availableSlots={mockInterviewSlots}
+          availableSlots={slots}
           currentSlotId={confirmedSlotId}
         />
 
