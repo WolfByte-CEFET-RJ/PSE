@@ -8,12 +8,19 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin'];
     }
 
+    // ─── 0. Tabela Espelho de Matrículas (Pública e Inofensiva) ───
+    match /public_matriculas/{matricula} {
+      // Bloqueia listagem em massa (list) e permite apenas a checagem individual (get)
+      allow get: if true;
+      allow list: if false;
+      allow write: if request.auth != null;
+    }
+
     // ─── 1. Coleção de Usuários (/users) ───
     match /users/{userId} {
-      // ATENÇÃO: Para a checagem de "matrícula duplicada" funcionar no momento do 
-      // cadastro (antes do usuário estar logado), a leitura da coleção precisa ser pública.
-      // O Firestore exige permissão de leitura na coleção para realizar queries (where).
-      allow read: if true;
+      // ATENÇÃO: Proteção LGPD ativada. Ninguém pode ler sem estar logado.
+      // A checagem de matrícula agora é feita na coleção /public_matriculas.
+      allow read: if request.auth != null;
 
       // Qualquer um logado pode criar seu perfil no momento do Cadastro (Signup)
       allow create: if request.auth != null && request.auth.uid == userId;
