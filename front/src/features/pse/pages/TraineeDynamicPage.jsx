@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, query, where, getDocs, doc, setDoc, updateDoc, addDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -9,16 +11,11 @@ import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../platform/home/mocks/home.data";
 import { RescheduleModal } from "../components/RescheduleModal";
+import { useAuth } from "../../../app/auth/AuthContext";
 
 function BackArrowIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M19 12H5M12 19l-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -26,13 +23,7 @@ function BackArrowIcon() {
 
 function CalendarIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4 text-primary"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-4 w-4 text-primary" fill="none" stroke="currentColor" strokeWidth="2">
       <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
       <line x1="16" y1="2" x2="16" y2="6" />
       <line x1="8" y1="2" x2="8" y2="6" />
@@ -43,48 +34,19 @@ function CalendarIcon() {
 
 function LocationIcon() {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4 text-primary"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
+    <svg viewBox="0 0 24 24" className="h-4 w-4 text-primary" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
       <circle cx="12" cy="10" r="3" />
     </svg>
   );
 }
 
-const mockDynamicSlots = [
-  {
-    id: "slot-1",
-    date: "Quinta-feira, 12/08",
-    time: "14:00 - 17:00",
-    location: "Sala 02 (Bloco A)",
-    availableSeats: 4,
-    instructor: "Profa. Helena & Equipe WolfByte",
-  },
-  {
-    id: "slot-2",
-    date: "Sexta-feira, 13/08",
-    time: "09:00 - 12:00",
-    location: "Sala 04 (Bloco B)",
-    availableSeats: 2,
-    instructor: "Prof. Ricardo & Equipe WolfBotz",
-  },
-  {
-    id: "slot-3",
-    date: "Sexta-feira, 13/08",
-    time: "14:00 - 17:00",
-    location: "Auditório Principal",
-    availableSeats: 6,
-    instructor: "Banca Geral do PSE",
-  },
-];
-
 export function TraineeDynamicPage() {
   const navigate = useNavigate();
+  const { user, activePse } = useAuth();
+
+  const [sessions, setSessions] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor'
   const [bookingStatus, setBookingStatus] = useState("nao_agendado");
@@ -94,28 +56,114 @@ export function TraineeDynamicPage() {
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [slotToConfirm, setSlotToConfirm] = useState(null);
 
+  // Buscar sessões de dinâmica reais do Firestore
+  useEffect(() => {
+    async function fetchSessions() {
+      if (!activePse || !user) return;
+      const q = query(
+        collection(db, 'dynamic_sessions'),
+        where('edition', '==', activePse.edition)
+      );
+      const snap = await getDocs(q);
+      const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setSessions(data);
+
+      let mySession = null;
+      for (const session of data) {
+        const attQ = query(collection(db, `dynamic_sessions/${session.id}/attendance`), where('userId', '==', user.uid));
+        const attSnap = await getDocs(attQ);
+        if (!attSnap.empty) {
+          mySession = session;
+          break;
+        }
+      }
+      
+      const resqQ = query(
+        collection(db, 'reschedule_requests'),
+        where('edition', '==', activePse.edition),
+        where('candidateId', '==', user.uid),
+        where('stageType', '==', 'dynamic')
+      );
+      const resqSnap = await getDocs(resqQ);
+      const activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
+      
+      if (activeReschedules.length > 0) {
+         setBookingStatus("aguardando_gestor");
+         setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
+         if (mySession) setConfirmedSlotId(mySession.id);
+      } else if (mySession) {
+         setBookingStatus("confirmado");
+         setConfirmedSlotId(mySession.id);
+      } else {
+         setBookingStatus("nao_agendado");
+      }
+      
+      setLoading(false);
+    }
+    fetchSessions();
+  }, [activePse, user]);
+
   const openConfirmModal = (slot) => {
     setSlotToConfirm(slot);
     setConfirmModalOpen(true);
   };
 
-  // Confirmação final após o popup
-  const handleConfirmBooking = () => {
+  const handleConfirmBooking = async () => {
     if (slotToConfirm) {
-      setConfirmedSlotId(slotToConfirm.id);
-      setBookingStatus("confirmado");
+      try {
+        const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.uid);
+        await setDoc(attRef, {
+          userId: user.uid,
+          tipo: "trainee",
+          presente: false,
+          registradoEm: serverTimestamp()
+        });
+        
+        // Também incrementa inscritosCount, idealmente seria uma transaction mas isso basta por enquanto.
+        const sessionRef = doc(db, 'dynamic_sessions', slotToConfirm.id);
+        const newCount = (slotToConfirm.inscritosCount || 0) + 1;
+        await updateDoc(sessionRef, { inscritosCount: newCount });
+
+        setConfirmedSlotId(slotToConfirm.id);
+        setBookingStatus("confirmado");
+      } catch (e) {
+        console.error(e);
+        alert("Erro ao confirmar presença.");
+      }
     }
     setConfirmModalOpen(false);
     setSlotToConfirm(null);
   };
 
-  // Submissão do modal de remarcação
-  const handleRescheduleSubmit = ({ newSlot, justification }) => {
-    setPendingReschedule({ newSlot, justification });
-    setBookingStatus("aguardando_gestor");
+  const handleRescheduleSubmit = async ({ newSlot, justification }) => {
+    try {
+      await addDoc(collection(db, 'reschedule_requests'), {
+        edition: activePse.edition,
+        candidateId: user.uid,
+        stageType: "dynamic",
+        currentSlotId: confirmedSlotId,
+        requestedSlotId: newSlot.id,
+        justificativa: justification,
+        status: "pendente",
+        criadoEm: serverTimestamp()
+      });
+      setPendingReschedule({ newSlot, justification });
+      setBookingStatus("aguardando_gestor");
+    } catch(e) {
+      console.error(e);
+      alert("Erro ao solicitar remarcação.");
+    }
   };
 
-  const activeSlot = mockDynamicSlots.find((s) => s.id === confirmedSlotId);
+  const activeSlot = sessions.find((s) => s.id === confirmedSlotId);
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando sessões...</p>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -157,7 +205,7 @@ export function TraineeDynamicPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Presença Confirmada 🎉</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Seu agendamento foi garantido para <strong className="text-text-primary">{activeSlot?.date} às {activeSlot?.time}</strong> na <strong className="text-text-primary">{activeSlot?.location}</strong>.
+                  Seu agendamento foi garantido para <strong className="text-text-primary">{activeSlot?.data} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong> na <strong className="text-text-primary">{activeSlot?.local}</strong>.
                 </p>
               </div>
               <Badge variant="success">Confirmado</Badge>
@@ -171,7 +219,7 @@ export function TraineeDynamicPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Aguardando Confirmação do Gestor ⏳</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Você solicitou a mudança para <strong className="text-text-primary">{pendingReschedule?.newSlot?.date} às {pendingReschedule?.newSlot?.time}</strong>. O gestor analisará sua justificativa.
+                  Você solicitou a mudança para <strong className="text-text-primary">{pendingReschedule?.newSlot?.data}</strong>. O gestor analisará sua justificativa.
                 </p>
                 <div className="mt-2 rounded-lg bg-white/70 p-2.5 text-xs text-text-primary border border-warning/30">
                   <span className="font-bold text-warning-dark">Justificativa enviada:</span> "{pendingReschedule?.justification}"
@@ -186,8 +234,14 @@ export function TraineeDynamicPage() {
         <div className="flex flex-col gap-3 mt-2">
           <h2 className="text-xl font-bold text-text-primary">Horários da Dinâmica em Grupo</h2>
 
+          {sessions.length === 0 && (
+            <Card className="p-6">
+              <p className="text-sm text-text-secondary text-center">Nenhuma sessão de dinâmica agendada para esta edição.</p>
+            </Card>
+          )}
+
           <div className="grid gap-4 md:grid-cols-3">
-            {mockDynamicSlots.map((slot) => {
+            {sessions.map((slot) => {
               const isCurrentConfirmed = confirmedSlotId === slot.id && bookingStatus === "confirmado";
               const isRequestedReschedule = pendingReschedule?.newSlot?.id === slot.id && bookingStatus === "aguardando_gestor";
 
@@ -204,23 +258,23 @@ export function TraineeDynamicPage() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <CalendarIcon />
-                        <span className="font-bold text-text-primary text-sm">{slot.date}</span>
+                        <span className="font-bold text-text-primary text-sm">{slot.data ?? 'Data TBD'}</span>
                       </div>
                       {isCurrentConfirmed && <Badge variant="success">Seu Horário</Badge>}
                       {isRequestedReschedule && <Badge variant="warning">Solicitado</Badge>}
                     </div>
 
                     <div className="rounded-xl border border-border/60 bg-background/60 p-3">
-                      <p className="text-lg font-bold font-headline text-primary">{slot.time}</p>
+                      <p className="text-lg font-bold font-headline text-primary">{slot.horaInicio ?? '??:??'} - {slot.horaFim ?? '??:??'}</p>
                       <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-1">
                         <LocationIcon />
-                        <span>{slot.location}</span>
+                        <span>{slot.local ?? 'Local TBD'}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between text-xs text-text-secondary">
-                      <span>Vagas restantes: <strong className="text-text-primary">{slot.availableSeats}</strong></span>
-                      <span className="text-[11px] italic">{slot.instructor}</span>
+                      <span>Vagas: <strong className="text-text-primary">{slot.maxVagas ?? '?'}</strong></span>
+                      <span className="text-[11px] italic">{slot.status ?? 'agendada'}</span>
                     </div>
                   </div>
 
@@ -270,7 +324,7 @@ export function TraineeDynamicPage() {
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSubmit={handleRescheduleSubmit}
-          availableSlots={mockDynamicSlots}
+          availableSlots={sessions}
           currentSlotId={confirmedSlotId}
         />
 
@@ -301,7 +355,7 @@ export function TraineeDynamicPage() {
         >
           <div className="flex flex-col gap-4 text-text-primary">
             <p>
-              Você está confirmando presença para <strong className="text-primary">{slotToConfirm?.date} às {slotToConfirm?.time}</strong>.
+              Você está confirmando presença para <strong className="text-primary">{slotToConfirm?.data} às {slotToConfirm?.horaInicio}</strong>.
             </p>
             <div className="rounded-xl border border-warning/30 bg-warning-light/30 p-4">
               <p className="text-sm font-medium text-warning-dark">

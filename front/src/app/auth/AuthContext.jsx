@@ -26,6 +26,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 // auth e db: os dois serviços do Firebase configurados em firebase.js
 
+import { getActivePse } from '../services/pseService';
 import { ROLES, ROLE_PERMISSIONS, ROLE_LABELS } from './roles';
 
 const AuthContext = createContext(null);
@@ -39,14 +40,21 @@ export function AuthProvider({ children }) {
   // Cargo/perfil ativo (trainee, gestor, admin etc.)
   const [currentRole, setCurrentRole] = useState(ROLES.TRAINEE);
 
-  // Etapa ativa no PSE (usada para navegação de processo seletivo)
-  const [activeStageId, setActiveStageId] = useState('group-dynamic');
+  // PSE Oficial atualmente em andamento (vem do Firestore)
+  const [activePse, setActivePse] = useState(null);
 
-  // Controla se o Firebase ainda está verificando a sessão.
-  // Enquanto 'carregando' for true, exibimos uma tela de espera
-  // para evitar que o usuário veja um "piscar" de tela ou seja
-  // redirecionado errado antes de sabermos quem está logado.
+  // Controla se o Firebase ainda está verificando a sessão e carregando o PSE.
   const [carregando, setCarregando] = useState(true);
+
+  // Função para recarregar manualmente o estado do PSE (útil após criar ou editar)
+  const reloadPse = async () => {
+    try {
+      const pse = await getActivePse();
+      setActivePse(pse);
+    } catch (err) {
+      console.error("[AuthContext] Erro ao carregar PSE:", err);
+    }
+  };
 
   // ─── Vigia de Sessão do Firebase ────────────────────────────
   // useEffect com [] = executa UMA VEZ quando o app abre.
@@ -108,7 +116,9 @@ export function AuthProvider({ children }) {
         setCurrentRole(ROLES.TRAINEE);
       }
 
-      // Firebase terminou de verificar → podemos mostrar o app!
+      // Firebase terminou de verificar o usuário
+      // Agora carrega o processo seletivo global
+      await reloadPse();
       setCarregando(false);
     });
 
@@ -157,13 +167,13 @@ export function AuthProvider({ children }) {
       : null,
     setUser,
     currentRole,
-    activeStageId,
-    setActiveStageId,
+    activePse,
+    reloadPse,
     permissions,
     hasPermission,
     hasAnyPermission,
     switchRole,
-  }), [user, currentRole, activeStageId, permissions]);
+  }), [user, currentRole, activePse, permissions]);
 
   // ─── Tela de Carregamento ────────────────────────────────────
   // Só AGORA (depois de todos os hooks) podemos fazer o return antecipado.

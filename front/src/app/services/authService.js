@@ -78,13 +78,26 @@ export async function cadastrarUsuario(dados) {
     email:            dados.email,
     matricula:        dados.matricula,
     telefone:         dados.telefone,
-    equipes:          [dados.team],              // Começa com 1 equipe (array)
+    equipes:          [],
     genero:           dados.genero,
-    pcd:              dados.pcd === 'sim',        // Converte "sim"/"nao" para true/false
+    dataNascimento:   dados.dataNascimento,
+    pcd:              dados.pcd === 'sim',
     neurodivergente:  dados.neurodivergente,
-    cargo:            'trainee',                 // Todo novo cadastro começa como Trainee
-    status:           'pendente',                // Pendente no PSE até aprovação
-    criadoEm:         new Date().toISOString(),  // Data/hora do cadastro
+    cargo:            'trainee',
+    pseHistory:       [],
+    criadoEm:         serverTimestamp(),
+  });
+
+  const appRef = doc(collection(db, 'applications'));
+  await setDoc(appRef, {
+    userId: uid,
+    edition: dados.edition || "26.1",
+    curso: dados.curso,
+    periodo: dados.periodo,
+    equipeDesejada: dados.team,
+    status: "pendente",
+    etapaAtual: "inscricao",
+    inscritoEm: serverTimestamp()
   });
 
   // A foto é opcional, mas esta notificação orienta o novo participante.

@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { doc, updateDoc, getDocs, query, collection, where } from "firebase/firestore";
+import { doc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
 import { verifyBeforeUpdateEmail } from "firebase/auth";
 import { auth, db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -82,20 +82,29 @@ export function ApplicationSummaryPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
+  const [appId, setAppId] = useState(null);
+
   // Puxa dados reais do usuário logado; template só se o campo não existir
   const [savedData, setSavedData] = useState({
-    name: user?.name || "",
+    name: user?.nome || user?.name || "",
     email: user?.email || "",
     matricula: user?.matricula || "",
-    team: user?.teams?.[0] || "",
+    team: "", // Virá da coleção applications
     phone: user?.telefone || "",
   });
 
   // Formata a data de inscrição a partir do campo criadoEm salvo no Firestore
   const dataInscricao = (() => {
     if (!user?.criadoEm) return 'Data não disponível';
-    const d = new Date(user.criadoEm);
-    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    // Se for string ISO (cadastros antigos)
+    if (typeof user.criadoEm === 'string') {
+      return new Date(user.criadoEm).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    }
+    // Se for Timestamp do Firebase (cadastros novos)
+    if (user.criadoEm.toDate) {
+      return user.criadoEm.toDate().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    }
+    return 'Data inválida';
   })();
 
   // Máscara de telefone: formata automaticamente enquanto digita
@@ -119,6 +128,29 @@ export function ApplicationSummaryPage() {
     defaultValues: savedData,
     mode: 'onChange',
   });
+
+  // Busca a inscrição na coleção applications
+  useEffect(() => {
+    if (user?.id) {
+      const fetchApp = async () => {
+        const q = query(collection(db, 'applications'), where('userId', '==', user.id), limit(1));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const appDoc = snap.docs[0];
+          setAppId(appDoc.id);
+          const appData = appDoc.data();
+          
+          const newSavedData = {
+            ...savedData,
+            team: appData.equipeDesejada || "",
+          };
+          setSavedData(newSavedData);
+          reset(newSavedData);
+        }
+      };
+      fetchApp();
+    }
+  }, [user]);
 
   // Register do telefone com máscara
   const phoneField = register('phone');
@@ -165,7 +197,6 @@ export function ApplicationSummaryPage() {
       const firestoreData = {
         nome:       data.name,
         matricula:  data.matricula,
-        equipes:    [data.team],
         telefone:   data.phone,
       };
 
@@ -173,7 +204,15 @@ export function ApplicationSummaryPage() {
         firestoreData.email = data.email;
       }
 
+      // Atualiza coleção users
       await updateDoc(doc(db, 'users', user.id), firestoreData);
+
+      // Atualiza coleção applications com a nova equipe
+      if (appId) {
+        await updateDoc(doc(db, 'applications', appId), {
+          equipeDesejada: data.team
+        });
+      }
 
       // Atualiza o estado global do usuário (AuthContext)
       setUser((prev) => ({

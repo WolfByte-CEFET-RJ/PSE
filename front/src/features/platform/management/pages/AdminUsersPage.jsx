@@ -11,8 +11,10 @@
 //   - Permite ativar / desativar um usuário
 // ============================================================
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, getDocs, doc, updateDoc } from "firebase/firestore";
+import { db } from "../../../../app/services/firebase";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../../components/ui/Card/Card";
@@ -82,102 +84,53 @@ const EQUIPES = [
   "Gestão Operacional",
 ];
 
-// ─── Mock de usuários ───────────────────────────────────────
-// Simula a lista de usuários que viria do banco de dados no futuro
-const initialUsers = [
-  {
-    id: "u1",
-    name: "João Silva",
-    email: "joao.silva@email.com",
-    matricula: "20261001ABC",
-    phone: "(81) 99999-1111",
-    initials: "JS",
-    cargo: "trainee",
-    // Array de equipes — um membro pode ter mais de uma!
-    teams: ["WolfByte (IA & Web)"],
-    status: "ativo",
-    pcd: false,
-    neurodivergente: "Não",
-  },
-  {
-    id: "u2",
-    name: "Maria Santos",
-    email: "maria.santos@email.com",
-    matricula: "20261002DEF",
-    phone: "(81) 99999-2222",
-    initials: "MS",
-    cargo: "avaliador",
-    teams: ["WolfBotz (Robótica)", "WolfByte (IA & Web)"],
-    status: "ativo",
-    pcd: false,
-    neurodivergente: "TDAH",
-  },
-  {
-    id: "u3",
-    name: "Carlos Eduardo",
-    email: "carlos.edu@email.com",
-    matricula: "20261003GHI",
-    phone: "(81) 99999-3333",
-    initials: "CE",
-    cargo: "membro",
-    teams: ["RocketWolf (Aeroespacial)", "SocialWolf (Impacto Social)", "WIE"],
-    status: "ativo",
-    pcd: true,
-    neurodivergente: "Não",
-  },
-  {
-    id: "u4",
-    name: "Ana Clara Oliveira",
-    email: "ana.clara@email.com",
-    matricula: "20261004JKL",
-    phone: "(81) 99999-4444",
-    initials: "AO",
-    cargo: "gestor",
-    teams: ["Gestão Operacional"],
-    status: "ativo",
-    pcd: false,
-    neurodivergente: "Não",
-  },
-  {
-    id: "u5",
-    name: "Pedro Henrique",
-    email: "pedro.h@email.com",
-    matricula: "20261005MNO",
-    phone: "(81) 99999-5555",
-    initials: "PH",
-    cargo: "trainee",
-    teams: ["FótonWolf (Optoeletrônica)"],
-    status: "pendente",
-    pcd: false,
-    neurodivergente: "TEA",
-  },
-  {
-    id: "u6",
-    name: "Lucas Ferreira",
-    email: "lucas.ferreira@email.com",
-    matricula: "20261006PQR",
-    phone: "(81) 99999-6666",
-    initials: "LF",
-    cargo: "admin",
-    teams: ["Gestão Operacional", "WolfByte (IA & Web)"],
-    status: "ativo",
-    pcd: false,
-    neurodivergente: "Não",
-  },
-];
-
 // ─── Componente Principal ────────────────────────────────────
 
 export function AdminUsersPage() {
   const navigate = useNavigate();
 
-  // Lista de usuários — começa com os dados mockados
-  const [users, setUsers] = useState(initialUsers);
+  // Lista de usuários — carregada do Firestore
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  // Carregar usuários reais do Firestore
+  useEffect(() => {
+    const fetchUsers = async () => {
+      try {
+        const snap = await getDocs(collection(db, 'users'));
+        const data = snap.docs.map(d => {
+          const u = d.data();
+          const nome = u.nome ?? 'Sem nome';
+          const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+          return {
+            id: d.id,
+            name: nome,
+            email: u.email ?? '---',
+            matricula: u.matricula ?? '---',
+            phone: u.telefone ?? '---',
+            initials,
+            cargo: u.cargo ?? 'trainee',
+            teams: u.equipes ?? [],
+            status: u.status ?? 'ativo',
+            pcd: u.pcd ?? false,
+            neurodivergente: u.neurodivergente ?? 'Não',
+          };
+        });
+        setUsers(data);
+      } catch (err) {
+        console.error('[AdminUsers] Erro ao carregar usuários:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchUsers();
+  }, []);
 
   // Estado de busca e filtros da listagem
   const [searchTerm, setSearchTerm] = useState("");
   const [cargoFilter, setCargoFilter] = useState("todos");
   const [statusFilter, setStatusFilter] = useState("todos");
+
 
   // Controle do Modal de Edição (aberto/fechado)
   const [isModalOpen, setIsModalOpen] = useState(false);

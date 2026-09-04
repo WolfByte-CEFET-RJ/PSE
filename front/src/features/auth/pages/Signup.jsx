@@ -8,15 +8,19 @@ import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
+import { useAuth } from "../../../app/auth/AuthContext";
 import { signupSchema } from "../schemas/signupSchema";
 
 export function Signup() {
   const navigate = useNavigate();
+  const { activePse, user } = useAuth();
   const [firebaseError, setFirebaseError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // DIDÁTICO: Estado para simulação de Inscrições Abertas vs Encerradas no Portal
-  const [inscricoesAbertas, setInscricoesAbertas] = useState(false);
+  const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
+  const currentYear = new Date().getFullYear().toString().slice(-2);
+  const isSecondSemester = new Date().getMonth() >= 5;
+  const currentEdition = activePse?.edition || `${currentYear}.${isSecondSemester ? '2' : '1'}`;
 
   const {
     register,
@@ -34,6 +38,13 @@ export function Signup() {
   useEffect(() => {
     trigger('confirmPassword');
   }, [passwordValue, trigger]);
+
+  // Se já estiver logado, redireciona para a Home
+  useEffect(() => {
+    if (user) {
+      navigate('/home');
+    }
+  }, [user, navigate]);
 
   const PCDOptions = [
     { value: "sim", label: "Sim" },
@@ -101,6 +112,10 @@ export function Signup() {
         genero: data.genero,
         pcd: data.pcd,
         neurodivergente: data.neurodivergente,
+        dataNascimento: data.dataNascimento,
+        curso: data.curso,
+        periodo: data.periodo,
+        edition: activePse.edition,
       });
 
       // Deu tudo certo! Redireciona para a tela de login
@@ -108,6 +123,7 @@ export function Signup() {
 
     } catch (erro) {
       // Traduz o erro técnico do Firebase para uma mensagem amigável em PT-BR
+      console.log(erro);
       const mensagem = ERROS_FIREBASE[erro.code] || 'Erro ao criar conta. Tente novamente.';
       setFirebaseError(mensagem);
     } finally {
@@ -119,25 +135,25 @@ export function Signup() {
   return (
     <main className="min-h-screen bg-background flex flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-md flex flex-col gap-4">
-        
+
         {/* ============================================================ */}
         {/* SE AS INSCRIÇÕES ESTIVEREM ENCERRADAS                        */}
         {/* ============================================================ */}
-        {!inscricoesAbertas ? (
+        {!isPseOpen ? (
           <Card className="w-full p-6 text-center flex flex-col items-center gap-4 border-border shadow-xs">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-muted text-text-secondary border border-border text-2xl">
               🔒
             </div>
-            
+
             <div>
               <span className="rounded-full bg-surface-muted border border-border px-3 py-1 text-[11px] font-bold text-text-secondary uppercase">
-                PSE 2026.1 • Inscrições Encerradas
+                PSE 20{currentEdition} • Inscrições Encerradas
               </span>
               <h2 className="mt-3 text-2xl font-bold text-text-primary">
                 Período de Inscrições Finalizado
               </h2>
               <p className="mt-2 text-xs text-text-secondary leading-relaxed">
-                O período de novas candidaturas para o <strong>Processo Seletivo Estudantil (PSE 2026.1)</strong> está encerrado.
+                O período de novas candidaturas para o <strong>Processo Seletivo Estudantil (PSE 20{currentEdition})</strong> está encerrado.
               </p>
               <p className="mt-2 text-xs text-text-secondary leading-relaxed">
                 Se você já realizou sua inscrição a tempo, acesse sua conta para acompanhar o andamento das etapas.
@@ -175,6 +191,41 @@ export function Signup() {
                   {...register("name")}
                 />
                 {errors.name && <p className="mt-1 text-xs text-error">{errors.name.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Data de Nascimento
+                </span>
+                <Input
+                  type="date"
+                  {...register("dataNascimento")}
+                />
+                {errors.dataNascimento && <p className="mt-1 text-xs text-error">{errors.dataNascimento.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Curso
+                </span>
+                <Input
+                  type="text"
+                  placeholder="Ex: Engenharia de Computação"
+                  {...register("curso")}
+                />
+                {errors.curso && <p className="mt-1 text-xs text-error">{errors.curso.message}</p>}
+              </label>
+
+              <label>
+                <span className="mb-2 text-xs font-semibold text-text-secondary">
+                  Período
+                </span>
+                <Input
+                  type="text"
+                  placeholder="Ex: 3"
+                  {...register("periodo")}
+                />
+                {errors.periodo && <p className="mt-1 text-xs text-error">{errors.periodo.message}</p>}
               </label>
 
               <label>
@@ -305,29 +356,6 @@ export function Signup() {
             </form>
           </Card>
         )}
-
-        {/* DEMO SWITCHER NO RODAPÉ (Para testar os 2 estados facilmente) */}
-        <div className="flex items-center justify-center gap-2 pt-2 text-[11px] text-text-secondary">
-          <span className="font-semibold">Simular Status:</span>
-          <button
-            type="button"
-            onClick={() => setInscricoesAbertas(true)}
-            className={`px-2 py-0.5 rounded-md font-bold transition-all ${
-              inscricoesAbertas ? 'bg-primary text-white' : 'bg-surface-muted text-text-secondary'
-            }`}
-          >
-            Abertas
-          </button>
-          <button
-            type="button"
-            onClick={() => setInscricoesAbertas(false)}
-            className={`px-2 py-0.5 rounded-md font-bold transition-all ${
-              !inscricoesAbertas ? 'bg-primary text-white' : 'bg-surface-muted text-text-secondary'
-            }`}
-          >
-            Encerradas
-          </button>
-        </div>
 
       </div>
     </main>

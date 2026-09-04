@@ -4,11 +4,11 @@ import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Badge } from "../../../components/ui/Badge/Badge";
 
 export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
-  const [communication, setCommunication] = useState(candidate?.evaluation?.communication || 8);
-  const [leadership, setLeadership] = useState(candidate?.evaluation?.leadership || 7);
-  const [teamwork, setTeamwork] = useState(candidate?.evaluation?.teamwork || 9);
-  const [problemSolving, setProblemSolving] = useState(candidate?.evaluation?.problemSolving || 8);
-  const [comments, setComments] = useState(candidate?.evaluation?.comments || "");
+  const [comunicacao, setComunicacao] = useState(candidate?.evaluation?.comunicacao || 4);
+  const [lideranca, setLideranca] = useState(candidate?.evaluation?.lideranca || 3);
+  const [trabalhoEquipe, setTrabalhoEquipe] = useState(candidate?.evaluation?.trabalhoEquipe || 5);
+  const [resolucaoProblemas, setResolucaoProblemas] = useState(candidate?.evaluation?.resolucaoProblemas || 4);
+  const [parecer, setParecer] = useState(candidate?.evaluation?.parecer || "");
 
   if (!isOpen || !candidate) return null;
 
@@ -16,20 +16,19 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
     e.preventDefault();
 
     // Média simples das notas dos critérios
-    const finalScore = (
-      (Number(communication) + Number(leadership) + Number(teamwork) + Number(problemSolving)) / 4
+    const notaFinal = (
+      (Number(comunicacao) + Number(lideranca) + Number(trabalhoEquipe) + Number(resolucaoProblemas)) / 4
     ).toFixed(1);
 
     onSave({
       candidateId: candidate.id,
       evaluation: {
-        communication: Number(communication),
-        leadership: Number(leadership),
-        teamwork: Number(teamwork),
-        problemSolving: Number(problemSolving),
-        finalScore,
-        comments,
-        evaluatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        comunicacao: Number(comunicacao),
+        lideranca: Number(lideranca),
+        trabalhoEquipe: Number(trabalhoEquipe),
+        resolucaoProblemas: Number(resolucaoProblemas),
+        notaFinal: Number(notaFinal),
+        parecer,
       },
     });
 
@@ -74,9 +73,9 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
             <input
               type="number"
               min="0"
-              max="10"
-              value={communication}
-              onChange={(e) => setCommunication(e.target.value)}
+              max="5"
+              value={comunicacao}
+              onChange={(e) => setComunicacao(e.target.value)}
               className="w-16 rounded-lg border border-border bg-background p-2 text-center font-bold text-primary focus:outline-none"
             />
           </div>
@@ -90,9 +89,9 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
             <input
               type="number"
               min="0"
-              max="10"
-              value={leadership}
-              onChange={(e) => setLeadership(e.target.value)}
+              max="5"
+              value={lideranca}
+              onChange={(e) => setLideranca(e.target.value)}
               className="w-16 rounded-lg border border-border bg-background p-2 text-center font-bold text-primary focus:outline-none"
             />
           </div>
@@ -106,9 +105,9 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
             <input
               type="number"
               min="0"
-              max="10"
-              value={teamwork}
-              onChange={(e) => setTeamwork(e.target.value)}
+              max="5"
+              value={trabalhoEquipe}
+              onChange={(e) => setTrabalhoEquipe(e.target.value)}
               className="w-16 rounded-lg border border-border bg-background p-2 text-center font-bold text-primary focus:outline-none"
             />
           </div>
@@ -122,9 +121,9 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
             <input
               type="number"
               min="0"
-              max="10"
-              value={problemSolving}
-              onChange={(e) => setProblemSolving(e.target.value)}
+              max="5"
+              value={resolucaoProblemas}
+              onChange={(e) => setResolucaoProblemas(e.target.value)}
               className="w-16 rounded-lg border border-border bg-background p-2 text-center font-bold text-primary focus:outline-none"
             />
           </div>
@@ -136,8 +135,8 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
             </label>
             <textarea
               rows={2}
-              value={comments}
-              onChange={(e) => setComments(e.target.value)}
+              value={parecer}
+              onChange={(e) => setParecer(e.target.value)}
               placeholder="Digite comentários relevantes sobre o desempenho do candidato..."
               className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none"
             />

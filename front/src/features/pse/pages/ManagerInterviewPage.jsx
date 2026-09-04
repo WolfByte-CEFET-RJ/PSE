@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
+import { getInterviewSlotsByEdition, getTemplates } from "../../../app/services/interviewService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -39,245 +42,83 @@ function PlusIcon() {
   );
 }
 
-const initialSlots = [
-  {
-    id: "slot-1",
-    candidateName: "João Silva",
-    team: "WolfByte (Programação)",
-    date: "Quinta-feira, 12/08",
-    time: "14:00 - 14:30",
-    location: "Sala 01 (Presencial)",
-    interviewer: "Prof. Ricardo",
-    status: "agendado",
-  },
-  {
-    id: "slot-2",
-    candidateName: "Maria Santos",
-    team: "WolfBotz (Robótica)",
-    date: "Sexta-feira, 19/08",
-    time: "10:00 - 10:30",
-    location: "Link Google Meet (Online)",
-    interviewer: "Profa. Helena",
-    status: "agendado",
-  },
-];
-
-const initialQuestions = [
-  {
-    id: "q1",
-    text: "Por que você quer fazer parte do Ramo Estudantil IEEE?",
-    category: "Alinhamento",
-    responseType: "Escala 1 a 5 + Comentário",
-  },
-  {
-    id: "q2",
-    text: "Como você organiza seu tempo entre a faculdade e projetos extracurriculares?",
-    category: "Comportamental",
-    responseType: "Texto Livre",
-  },
-  {
-    id: "q3",
-    text: "Descreva uma experiência em que você teve que resolver um problema em equipe.",
-    category: "Trabalho em Equipe",
-    responseType: "Escala 1 a 5 + Comentário",
-  },
-];
-
-const responseTypeOptions = [
-  { value: "Escala 1 a 5 + Comentário", label: "Escala 1 a 5 + Comentário" },
-  { value: "Texto Livre", label: "Texto Livre" },
-  { value: "Nota de 0 a 10", label: "Nota de 0 a 10" },
-  { value: "Sim / Não", label: "Sim / Não" },
-];
-
-const initialInterviewApplicants = [
-  {
-    id: "i-1",
-    name: "João Silva",
-    email: "joao.silva@email.com",
-    matricula: "20261001ABC",
-    team: "WolfByte (IA & Web)",
-    initials: "JS",
-    status: "aprovado",
-    managerNote: "Excelente clareza de objetivos. Alocar no Case da WolfByte.",
-    evaluations: [
-      {
-        evaluator: "Prof. Ricardo",
-        date: "18/08/2026 às 15:00",
-        parecerGeral: "Respostas muito objetivas, alta maturidade e grande interesse demonstrado no ecossistema de IA & Desenvolvimento Web.",
-        questionAnswers: [
-          {
-            question: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
-            category: "Alinhamento",
-            answer: "Quero aplicar conhecimentos de Python e React em projetos reais do Ramo e atuar com desenvolvimento de soluções em IA."
-          },
-          {
-            question: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
-            category: "Disponibilidade",
-            answer: "Tenho cerca de 12 a 15 horas semanais livres, sem choque com matérias pesadas neste semestre."
-          },
-          {
-            question: "Qual seu nível de conhecimento prévio nas tecnologias da equipe?",
-            category: "Técnico",
-            answer: "Intermediário em JavaScript e Python. Já desenvolvi pequenos projetos acadêmicos com FastAPI e React."
-          },
-          {
-            question: "O candidato demonstrou boa comunicação e valores de trabalho em equipe?",
-            category: "Comportamental",
-            answer: "Sim, comunicou-se de forma clara, ouviu ativamente e demonstrou entusiasmo pelo trabalho em grupo."
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: "i-2",
-    name: "Maria Santos",
-    email: "maria.santos@email.com",
-    matricula: "20261002DEF",
-    team: "WolfBotz (Robótica)",
-    initials: "MS",
-    status: "pendente",
-    managerNote: "",
-    evaluations: [
-      {
-        evaluator: "Profa. Helena",
-        date: "19/08/2026 às 10:00",
-        parecerGeral: "Boa postura nas respostas sobre disponibilidade e forte interesse na área de Robótica e Hardware.",
-        questionAnswers: [
-          {
-            question: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
-            category: "Alinhamento",
-            answer: "Sempre tive fascínio por automação e circuitos. Quero aprender C++ e integrar a equipe de robôs de combate."
-          },
-          {
-            question: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
-            category: "Disponibilidade",
-            answer: "Consigo dedicar 10 horas semanais concentradas nas terças e quintas-feiras."
-          },
-          {
-            question: "Qual seu nível de conhecimento prévio nas tecnologias da equipe?",
-            category: "Técnico",
-            answer: "Básico em Arduino e C++. Muito disposta a aprender a parte de sistemas embarcados."
-          },
-          {
-            question: "O candidato demonstrou boa comunicação e valores de trabalho em equipe?",
-            category: "Comportamental",
-            answer: "Sim, proativa e pontual durante a condução da entrevista."
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: "i-3",
-    name: "Ana Clara Oliveira",
-    email: "ana.clara@email.com",
-    matricula: "20261004JKL",
-    team: "WolfByte (IA & Web)",
-    initials: "AO",
-    status: "aprovado",
-    managerNote: "Recomendada para mentoria de ingressantes.",
-    evaluations: [
-      {
-        evaluator: "Prof. Ricardo",
-        date: "18/08/2026 às 16:00",
-        parecerGeral: "Destaque absoluto em desenvoltura, proatividade e histórico prévio de liderança acadêmica.",
-        questionAnswers: [
-          {
-            question: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
-            category: "Alinhamento",
-            answer: "Desejo desenvolver produtos digitais impactantes e contribuir ativamente para a gestão de código da equipe."
-          },
-          {
-            question: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
-            category: "Disponibilidade",
-            answer: "Disponibilidade ampla (15h+ por semana)."
-          },
-          {
-            question: "Qual seu nível de conhecimento prévio nas tecnologias da equipe?",
-            category: "Técnico",
-            answer: "Avançado em HTML/CSS/JS e Git. Já utilizou TailwindCSS e Node.js em projetos pessoais."
-          },
-          {
-            question: "O candidato demonstrou boa comunicação e valores de trabalho em equipe?",
-            category: "Comportamental",
-            answer: "Excelente capacidade de liderança, empatia e facilidade de expressão."
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: "i-4",
-    name: "Pedro Henrique",
-    email: "pedro.h@email.com",
-    matricula: "20261005MNO",
-    team: "FótonWolf (Optoeletrônica)",
-    initials: "PH",
-    status: "reprovado",
-    managerNote: "Sem disponibilidade técnica para a carga horária mínima do Ramo.",
-    evaluations: [
-      {
-        evaluator: "Profa. Helena",
-        date: "19/08/2026 às 11:30",
-        parecerGeral: "Demonstrou interesse técnico, porém a carga horária atual de matérias e estágio não permite acompanhar o Case.",
-        questionAnswers: [
-          {
-            question: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
-            category: "Alinhamento",
-            answer: "Gosto da área de óptica e sensores de luz."
-          },
-          {
-            question: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
-            category: "Disponibilidade",
-            answer: "Apenas 4 horas por semana aos sábados devido ao estágio presencial."
-          },
-          {
-            question: "Qual seu nível de conhecimento prévio nas tecnologias da equipe?",
-            category: "Técnico",
-            answer: "Iniciante em eletrônica física."
-          },
-          {
-            question: "O candidato demonstrou boa comunicação e valores de trabalho em equipe?",
-            category: "Comportamental",
-            answer: "Comunicação satisfatória, mas com restrição severa de tempo."
-          }
-        ]
-      }
-    ]
-  }
-];
-
-const teamFilterOptions = [
-  "Todos",
-  "WolfByte (IA & Web)",
-  "WolfBotz (Robótica)",
-  "RocketWolf (Aeroespacial)",
-  "FótonWolf (Optoeletrônica)",
-  "Gestão Operacional",
-];
-
 export function ManagerInterviewPage() {
   const navigate = useNavigate();
-  const { hasPermission } = useAuth();
+  const { hasPermission, activePse } = useAuth();
   const isManager = hasPermission(PERMISSIONS.MANAGE_INTERVIEW);
 
-  // 'sessoes' | 'perguntas' | 'aprovacao'
   const [activeTab, setActiveTab] = useState("sessoes");
-  const [slots, setSlots] = useState(initialInterviewSlots);
-  const [questions, setQuestions] = useState(initialQuestions);
+  const [slots, setSlots] = useState([]);
+  const [questions, setQuestions] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  // DIDÁTICO: Estado de aprovação dos candidatos na Etapa de Entrevista
-  const [interviewApplicants, setInterviewApplicants] = useState(initialInterviewApplicants);
+  // Estado de aprovação dos candidatos na Etapa de Entrevista
+  const [interviewApplicants, setInterviewApplicants] = useState([]);
   const [applicantSearch, setApplicantSearch] = useState("");
   const [applicantStatusFilter, setApplicantStatusFilter] = useState("Todos");
   const [applicantTeamFilter, setApplicantTeamFilter] = useState("Todos");
 
-  // DIDÁTICO: Modal de detalhes dos pareceres da entrevista
   const [selectedApplicantForDetails, setSelectedApplicantForDetails] = useState(null);
 
-  // DIDÁTICO: Regra do Gate — calcula trainees pendentes nesta etapa
+  // Buscar dados reais do Firestore
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        if (!activePse) return;
+        // Buscar slots de entrevista
+        const slotsData = await getInterviewSlotsByEdition(activePse.edition);
+        setSlots(slotsData);
+
+        // Buscar templates de perguntas
+        const templatesData = await getTemplates();
+        setQuestions(templatesData);
+
+        // Buscar candidatos na etapa de entrevista
+        const appsQ = query(
+          collection(db, 'applications'),
+          where('edition', '==', activePse.edition),
+          where('etapaAtual', '==', 'entrevista')
+        );
+        const appsSnap = await getDocs(appsQ);
+        const enriched = await Promise.all(
+          appsSnap.docs.map(async (appDoc) => {
+            const app = appDoc.data();
+            let perfil = {};
+            try {
+              const userSnap = await getDoc(doc(db, 'users', app.userId));
+              if (userSnap.exists()) perfil = userSnap.data();
+            } catch (e) { /* ignore */ }
+
+            const nome = perfil.nome ?? 'Sem nome';
+            const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+            return {
+              id: appDoc.id,
+              userId: app.userId,
+              name: nome,
+              email: perfil.email ?? '---',
+              matricula: perfil.matricula ?? '---',
+              team: app.equipeDesejada ?? '---',
+              initials,
+              status: app.status ?? 'pendente',
+              managerNote: app.observacaoGestor ?? '',
+              evaluations: [],
+            };
+          })
+        );
+        setInterviewApplicants(enriched);
+      } catch (err) {
+        console.error('[ManagerInterview] Erro ao carregar dados:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+  }, []);
+
+  // Extrair equipes únicas dos dados reais
+  const teamFilterOptions = ["Todos", ...new Set(interviewApplicants.map(a => a.team).filter(Boolean))];
+
   const pendingApprovalCount = interviewApplicants.filter((a) => a.status === "pendente").length;
   const isGateUnlocked = pendingApprovalCount === 0;
 
@@ -427,7 +268,7 @@ export function ManagerInterviewPage() {
         {/* Banner de Métrica com Botão de Adicionar Integrado */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 2026 • Etapa 3</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 20{activePse?.edition} • Etapa 3</span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">Entrevistas Individuais</h2>
             <p className="text-xs text-text-secondary mt-0.5">Conduza entrevistas, gerencie perguntas oficiais e defina aprovações da etapa.</p>
 
