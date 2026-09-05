@@ -1,16 +1,25 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#ffffff">
-    <link rel="apple-touch-icon" href="/pwa-192x192.svg">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <title>PSE IEEE</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0D5FAA">
+  <link rel="apple-touch-icon" href="/pwa-192x192.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>PSE IEEE</title>
+</head>
+
+<body>
+  <div id="root">
+    <!-- Falsa Splash Screen: Mantém a ilusão de tela nativa enquanto o React carrega -->
+    <div
+      style="display: flex; justify-content: center; align-items: center; height: 100vh; width: 100vw; background-color: #0D5FAA; margin: 0; position: fixed; top: 0; left: 0; z-index: 9999;">
+      <img src="/favicon.svg" alt="Dream EJ" style="height: 112px;" />
+    </div>
+  </div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
 </html>
