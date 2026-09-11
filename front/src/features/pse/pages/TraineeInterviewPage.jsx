@@ -8,7 +8,7 @@ import { Card } from "../../../components/ui/Card/Card";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
-import { navigationItems } from "../../platform/home/mocks/home.data";
+import { navigationItems } from "../../../app/config/navigation";
 import { RescheduleModal } from "../components/RescheduleModal";
 import { useAuth } from "../../../app/auth/AuthContext";
 

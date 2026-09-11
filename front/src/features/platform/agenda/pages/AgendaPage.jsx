@@ -9,7 +9,7 @@ import { SegmentedFilter } from "../../../../components/ui/SegmentedFilter/Segme
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
 import { AgendaTrainingModal } from "../components/AgendaTrainingModal";
 import { EventDetailsModal } from "../components/EventDetailsModal";
-import { navigationItems } from "../../home/mocks/home.data";
+import { navigationItems } from "../../../../app/config/navigation";
 import { Can } from "../../../../app/auth/Can";
 import { PERMISSIONS } from "../../../../app/auth/permissions";
 import { getTrainings } from "../../../../app/services/trainingService";

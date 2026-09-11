@@ -15,7 +15,7 @@ import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
-import { navigationItems } from "../../platform/home/mocks/home.data";
+import { navigationItems } from "../../../app/config/navigation";
 import { useAuth } from "../../../app/auth/AuthContext";
 
 function BackArrowIcon() {

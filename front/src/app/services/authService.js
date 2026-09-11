@@ -91,7 +91,7 @@ export async function cadastrarUsuario(dados) {
   const appRef = doc(collection(db, 'applications'));
   await setDoc(appRef, {
     userId: uid,
-    edition: dados.edition || "26.1",
+    edition: dados.edition,
     curso: dados.curso,
     periodo: dados.periodo,
     equipeDesejada: dados.team,

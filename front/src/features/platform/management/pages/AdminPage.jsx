@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
-import { navigationItems } from "../../home/mocks/home.data";
+import { navigationItems } from "../../../../app/config/navigation";
 import { AdminShortcutCard } from "../components/AdminShortcutCard";
 import { PseScheduleCard } from "../components/PseScheduleCard";
 
