@@ -11,7 +11,7 @@ import { Input } from "../../../components/ui/Input/Input";
 import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
-import { navigationItems } from "../../platform/home/mocks/home.data";
+import { navigationItems } from "../../../app/config/navigation";
 
 function BackArrowIcon() {
   return (

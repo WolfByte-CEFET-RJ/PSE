@@ -4,7 +4,7 @@ import { DashboardHeader } from "../../../../components/composed/DashboardHeader
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
 import { Card } from "../../../../components/ui/Card/Card"
 import { Button } from "../../../../components/ui/Button/Button"
-import { navigationItems } from "../../home/mocks/home.data"
+import { navigationItems } from "../../../../app/config/navigation"
 import { useAuth } from "../../../../app/auth/AuthContext"
 import { ProfileIcon } from "../../../../components/icons/icons"
 import { MetricsCard } from "../../../../components/composed/MetricsCard/MetricsCard"

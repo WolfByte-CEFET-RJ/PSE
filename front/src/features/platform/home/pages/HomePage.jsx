@@ -9,7 +9,7 @@ import { SegmentedFilter } from "../../../../components/ui/SegmentedFilter/Segme
 import {
   filterItems,
   navigationItems,
-} from "../mocks/home.data";
+} from "../../../../app/config/navigation";
 
 // Mapeamento de etapas do PSE para steps do card
 const ETAPAS_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];

@@ -14,7 +14,7 @@ import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
 import { Select } from "../../../components/ui/Select/Select";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
-import { navigationItems } from "../../platform/home/mocks/home.data";
+import { navigationItems } from "../../../app/config/navigation";
 import { useAuth } from "../../../app/auth/AuthContext";
 
 const applicationSchema = z.object({

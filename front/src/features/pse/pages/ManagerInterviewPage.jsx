@@ -14,7 +14,7 @@ import { Select } from "../../../components/ui/Select/Select";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Modal } from "../../../components/ui/Modal/Modal";
 
-import { navigationItems } from "../../platform/home/mocks/home.data";
+import { navigationItems } from "../../../app/config/navigation";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";

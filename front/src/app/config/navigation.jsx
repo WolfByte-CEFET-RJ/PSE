@@ -4,8 +4,8 @@ import {
   ProfileIcon,
   AdminIcon,
   NotificationIcon,
-} from "../../../../components/icons/icons";
-import { PERMISSIONS } from "../../../../app/auth/permissions";
+} from "../../components/icons/icons";
+import { PERMISSIONS } from "../auth/permissions";
 
 export const filterItems = [
   { label: "Todos", value: "all" },
@@ -14,7 +14,7 @@ export const filterItems = [
 ];
 
 export const navigationItems = [
-  { label: "Home", value: "home", route: "/", icon: <HomeIcon /> },
+  { label: "Home", value: "home", route: "/home", icon: <HomeIcon /> },
   {
     label: "Agenda",
     value: "agenda",

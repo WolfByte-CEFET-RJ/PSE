@@ -1,7 +1,7 @@
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { Card } from "../../../../components/ui/Card/Card";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
-import { navigationItems } from "../../home/mocks/home.data";
+import { navigationItems } from "../../../../app/config/navigation";
 import { useNavigate } from "react-router-dom";
 import { IconButton } from "../../../../components/ui/IconButton/IconButton";
 
