@@ -4,7 +4,7 @@ import { Badge } from "../../../../components/ui/Badge/Badge";
 import { Button } from "../../../../components/ui/Button/Button";
 import { Input } from "../../../../components/ui/Input/Input";
 import { useAuth } from "../../../../app/auth/AuthContext";
-import { startPse, updatePseConfig } from "../../../../app/services/pseService";
+import { startPse, updatePseConfig, closePse } from "../../../../app/services/pseService";
 
 export function PseScheduleCard() {
   const { activePse, reloadPse } = useAuth();
@@ -23,6 +23,10 @@ export function PseScheduleCard() {
   // Estados do Modal de Confirmação de Mudança de Fase Manual
   const [pendingStageId, setPendingStageId] = useState(null);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+
+  // Estados para o Encerramento do PSE
+  const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
 
   // Sincroniza o state local com os dados da nuvem quando habilitar edição
   useEffect(() => {
@@ -129,6 +133,21 @@ export function PseScheduleCard() {
     }
     setIsConfirmOpen(false);
     setPendingStageId(null);
+  };
+
+  const handleClosePse = async () => {
+    setIsClosing(true);
+    try {
+      await closePse(activePse.id);
+      await reloadPse();
+      showFeedback(`PSE ${activePse.edition} encerrado com sucesso!`);
+      setIsCloseModalOpen(false);
+    } catch (err) {
+      console.error(err);
+      alert("Erro ao encerrar PSE");
+    } finally {
+      setIsClosing(false);
+    }
   };
 
   // ----------------------------------------------------
@@ -346,6 +365,20 @@ export function PseScheduleCard() {
         </div>
       )}
 
+      {/* RODAPÉ DO CARD: AÇÕES DE ENCERRAMENTO */}
+      <div className="mt-4 border-t border-border/60 pt-4 flex items-center justify-between">
+        <div>
+          <h4 className="text-sm font-bold text-text-primary">Ações Perigosas</h4>
+          <p className="text-[10px] text-text-secondary">O encerramento do processo é definitivo e fecha o acesso dos trainees atuais.</p>
+        </div>
+        <Button 
+          variant="danger" 
+          onClick={() => setIsCloseModalOpen(true)}
+        >
+          Encerrar PSE
+        </Button>
+      </div>
+
       {/* MODAL DE CONFIRMAÇÃO DE VIRADA DE FASE */}
       {isConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
@@ -360,7 +393,33 @@ export function PseScheduleCard() {
             </div>
             <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
               <Button type="button" variant="ghost" onClick={() => setIsConfirmOpen(false)}>Cancelar</Button>
-              <Button type="button" variant="primary" onClick={handleConfirmStageChange}>✅ Sim, Alterar Fase</Button>
+              <Button type="button" variant="primary" onClick={handleConfirmStageChange}>Sim, Alterar Fase</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO DE ENCERRAMENTO DO PSE */}
+      {isCloseModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
+          <div className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl flex flex-col gap-4 text-center">
+            <h3 className="text-xl font-bold text-text-primary">Encerrar Definitivamente?</h3>
+            <p className="text-sm text-text-secondary">
+              Você tem certeza de que deseja encerrar o <strong className="text-red-500">PSE {activePse.edition}</strong>?
+            </p>
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 text-left">
+              <strong>Atenção:</strong> Isso removerá a visualização do processo da tela de todos os candidatos e moverá os dados para o Histórico. Esta ação não pode ser desfeita.
+            </div>
+            <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
+              <Button type="button" variant="ghost" onClick={() => setIsCloseModalOpen(false)}>Cancelar</Button>
+              <Button 
+                type="button" 
+                className="bg-red-600 hover:bg-red-700 text-white font-bold border-none" 
+                onClick={handleClosePse}
+                disabled={isClosing}
+              >
+                {isClosing ? "Encerrando..." : "Sim, Encerrar PSE"}
+              </Button>
             </div>
           </div>
         </div>
