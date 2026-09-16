@@ -59,46 +59,60 @@ export function TraineeDynamicPage() {
   // Buscar sessões de dinâmica reais do Firestore
   useEffect(() => {
     async function fetchSessions() {
-      if (!activePse || !user) return;
-      const q = query(
-        collection(db, 'dynamic_sessions'),
-        where('edition', '==', activePse.edition)
-      );
-      const snap = await getDocs(q);
-      const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setSessions(data);
+      if (!activePse || !user) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const q = query(
+          collection(db, 'dynamic_sessions'),
+          where('edition', '==', activePse.edition)
+        );
+        const snap = await getDocs(q);
+        const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setSessions(data);
 
-      let mySession = null;
-      for (const session of data) {
-        const attQ = query(collection(db, `dynamic_sessions/${session.id}/attendance`), where('userId', '==', user.uid));
-        const attSnap = await getDocs(attQ);
-        if (!attSnap.empty) {
-          mySession = session;
-          break;
+        let mySession = null;
+        for (const session of data) {
+          const attQ = query(collection(db, `dynamic_sessions/${session.id}/attendance`), where('userId', '==', user.id));
+          const attSnap = await getDocs(attQ);
+          if (!attSnap.empty) {
+            mySession = session;
+            break;
+          }
         }
+        
+        // Query com múltiplos campos -- pode exigir índice composto no Firestore
+        // Se falhar, cai no catch e o loading é liberado
+        let activeReschedules = [];
+        try {
+          const resqQ = query(
+            collection(db, 'reschedule_requests'),
+            where('edition', '==', activePse.edition),
+            where('candidateId', '==', user.id),
+            where('stageType', '==', 'dynamic')
+          );
+          const resqSnap = await getDocs(resqQ);
+          activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
+        } catch (indexErr) {
+          console.warn('[TraineeDynamic] Query de remarcações falhou (pode precisar de índice no Firestore):', indexErr.message);
+        }
+        
+        if (activeReschedules.length > 0) {
+           setBookingStatus("aguardando_gestor");
+           setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
+           if (mySession) setConfirmedSlotId(mySession.id);
+        } else if (mySession) {
+           setBookingStatus("confirmado");
+           setConfirmedSlotId(mySession.id);
+        } else {
+           setBookingStatus("nao_agendado");
+        }
+      } catch (err) {
+        console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
+      } finally {
+        setLoading(false);
       }
-      
-      const resqQ = query(
-        collection(db, 'reschedule_requests'),
-        where('edition', '==', activePse.edition),
-        where('candidateId', '==', user.uid),
-        where('stageType', '==', 'dynamic')
-      );
-      const resqSnap = await getDocs(resqQ);
-      const activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
-      
-      if (activeReschedules.length > 0) {
-         setBookingStatus("aguardando_gestor");
-         setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
-         if (mySession) setConfirmedSlotId(mySession.id);
-      } else if (mySession) {
-         setBookingStatus("confirmado");
-         setConfirmedSlotId(mySession.id);
-      } else {
-         setBookingStatus("nao_agendado");
-      }
-      
-      setLoading(false);
     }
     fetchSessions();
   }, [activePse, user]);
@@ -111,9 +125,9 @@ export function TraineeDynamicPage() {
   const handleConfirmBooking = async () => {
     if (slotToConfirm) {
       try {
-        const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.uid);
+        const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.id);
         await setDoc(attRef, {
-          userId: user.uid,
+          userId: user.id,
           tipo: "trainee",
           presente: false,
           registradoEm: serverTimestamp()
@@ -139,7 +153,7 @@ export function TraineeDynamicPage() {
     try {
       await addDoc(collection(db, 'reschedule_requests'), {
         edition: activePse.edition,
-        candidateId: user.uid,
+        candidateId: user.id,
         stageType: "dynamic",
         currentSlotId: confirmedSlotId,
         requestedSlotId: newSlot.id,

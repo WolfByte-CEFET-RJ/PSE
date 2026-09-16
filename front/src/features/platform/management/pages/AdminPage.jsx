@@ -110,6 +110,17 @@ export function AdminPage() {
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 md:px-8">
         <DashboardHeader title="Admin" initials="RF" />
+        
+        {/* Banner do PSE Ativo */}
+        <div className="bg-primary/5 border border-primary/20 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between shadow-xs mb-1">
+          <div className="flex items-center gap-2">
+            <span className="text-xl">⚙️</span>
+            <div>
+              <h2 className="text-sm font-bold text-text-primary">Admin do Processo Seletivo</h2>
+            </div>
+          </div>
+        </div>
+
         <PseScheduleCard />
         <section className="grid gap-4 md:grid-cols-2">
           {adminSections.map((section) => (

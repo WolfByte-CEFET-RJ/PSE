@@ -166,32 +166,57 @@ export function AdminUsersPage() {
   };
 
   // ─ Salva as alterações feitas no usuário ─────────────────
-  const handleSaveUser = (e) => {
+  const handleSaveUser = async (e) => {
     e.preventDefault();
 
-    // Atualiza o usuário na lista com os novos valores
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === editingUser.id
-          ? { ...u, cargo: formCargo, teams: formTeams, status: formStatus, email: formEmail, phone: formPhone }
-          : u
-      )
-    );
+    try {
+      const userRef = doc(db, 'users', editingUser.id);
+      await updateDoc(userRef, {
+        cargo: formCargo,
+        teams: formTeams,
+        status: formStatus,
+        email: formEmail,
+        telefone: formPhone // No Firestore o campo se chama telefone
+      });
 
-    showToast(`✅ Usuário "${editingUser.name}" atualizado com sucesso!`);
-    setIsModalOpen(false);
+      // Atualiza o usuário na lista com os novos valores
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === editingUser.id
+            ? { ...u, cargo: formCargo, teams: formTeams, status: formStatus, email: formEmail, phone: formPhone }
+            : u
+        )
+      );
+
+      showToast(`✅ Usuário "${editingUser.name}" atualizado com sucesso!`);
+      setIsModalOpen(false);
+    } catch (err) {
+      console.error('[AdminUsersPage] Erro ao salvar usuário:', err);
+      showToast('❌ Erro ao salvar alterações.');
+    }
   };
 
   // ─ Ativa / Desativa o usuário com 1 clique ───────────────
-  const handleToggleStatus = (userId) => {
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id !== userId) return u;
-        const novoStatus = u.status === "ativo" ? "inativo" : "ativo";
-        showToast(`${novoStatus === "ativo" ? "✅" : "🚫"} Usuário ${novoStatus === "ativo" ? "ativado" : "desativado"}.`);
-        return { ...u, status: novoStatus };
-      })
-    );
+  const handleToggleStatus = async (userId) => {
+    try {
+      const userToToggle = users.find(u => u.id === userId);
+      if (!userToToggle) return;
+      const novoStatus = userToToggle.status === "ativo" ? "inativo" : "ativo";
+
+      const userRef = doc(db, 'users', userId);
+      await updateDoc(userRef, { status: novoStatus });
+
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== userId) return u;
+          return { ...u, status: novoStatus };
+        })
+      );
+      showToast(`${novoStatus === "ativo" ? "✅" : "🚫"} Usuário ${novoStatus === "ativo" ? "ativado" : "desativado"}.`);
+    } catch (err) {
+      console.error('[AdminUsersPage] Erro ao alterar status do usuário:', err);
+      showToast('❌ Erro ao alterar status.');
+    }
   };
 
   // ─ Marca / Desmarca uma equipe no formulário ──────────────

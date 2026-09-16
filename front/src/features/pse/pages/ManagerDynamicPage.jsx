@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
+import { useNavigate, useLocation } from "react-router-dom";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { getSessionsByEdition } from "../../../app/services/dynamicService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -42,9 +42,14 @@ function PlusIcon() {
 
 export function ManagerDynamicPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { hasPermission, activePse } = useAuth();
+  // isManager: Admin/Gestor pode criar sessões e aprovar candidatos
+  const isManager = hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
+  // canManage: alias para uso no JSX (botão Nova Dinâmica)
+  const canManage = isManager;
 
-  const [activeTab, setActiveTab] = useState("sessoes");
+  const [activeTab, setActiveTab] = useState(location.state?.tab || "sessoes");
   const [sessions, setSessions] = useState([]);
   const [reschedules, setReschedules] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -60,24 +65,36 @@ export function ManagerDynamicPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
 
-  // Buscar dados reais do Firestore
+  // Buscar dados reais do Firestore com isolamento de falhas por bloco (didático)
   useEffect(() => {
     const fetchData = async () => {
+      if (!activePse) {
+        setLoading(false);
+        return;
+      }
+
+      // 1. Buscar sessões de dinâmica (isolado)
       try {
-        if (!activePse) return;
-        // Buscar sessões de dinâmica
         const sessionsData = await getSessionsByEdition(activePse.edition);
         setSessions(sessionsData);
+      } catch (err) {
+        console.warn('[ManagerDynamic] Erro ao carregar sessões de dinâmica:', err);
+      }
 
-        // Buscar remarcações pendentes
+      // 2. Buscar solicitações de remarcação (isolado - falhas de permissão não travam a tela)
+      try {
         const reschedQ = query(
           collection(db, 'reschedule_requests'),
           where('edition', '==', activePse.edition)
         );
         const reschedSnap = await getDocs(reschedQ);
         setReschedules(reschedSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+      } catch (err) {
+        console.warn('[ManagerDynamic] Aviso ao buscar remarcações (verifique firestore.rules):', err);
+      }
 
-        // Buscar candidatos na etapa de dinâmica
+      // 3. Buscar candidatos na etapa de dinâmica (isolado - prioridade máxima da aba de aprovação)
+      try {
         const appsQ = query(
           collection(db, 'applications'),
           where('edition', '==', activePse.edition),
@@ -112,13 +129,13 @@ export function ManagerDynamicPage() {
         );
         setDynamicApplicants(enriched);
       } catch (err) {
-        console.error('[ManagerDynamic] Erro ao carregar dados:', err);
+        console.error('[ManagerDynamic] Erro ao carregar candidatos da dinâmica:', err);
       } finally {
         setLoading(false);
       }
     };
     fetchData();
-  }, []);
+  }, [activePse]);
 
   // Extrair equipes únicas dos dados reais
   const teamFilterOptions = ["Todos", ...new Set(dynamicApplicants.map(a => a.team).filter(Boolean))];
@@ -126,8 +143,9 @@ export function ManagerDynamicPage() {
   const pendingCount = reschedules.filter((r) => r.status === "pendente").length;
 
   // DIDÁTICO: Regra do Gate — calcula quantos trainees ainda estão sem decisão nesta etapa
+  // Só desbloqueia se houver pelo menos 1 candidato e todos tiverem sido decididos (0 pendentes)
   const pendingApprovalCount = dynamicApplicants.filter((a) => a.status === "pendente").length;
-  const isGateUnlocked = pendingApprovalCount === 0;
+  const isGateUnlocked = pendingApprovalCount === 0 && dynamicApplicants.length > 0;
 
   const handleCreateSession = (newSession) => {
     setSessions((prev) => [newSession, ...prev]);
@@ -150,24 +168,36 @@ export function ManagerDynamicPage() {
 
 
   // DIDÁTICO: Altera a decisão de aprovação de um candidato (aprovado, reprovado, desistiu, pendente)
-  const handleApplicantStatusChange = (id, newStatus) => {
-    setDynamicApplicants((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
-    );
-    const labels = {
-      aprovado: "🟢 Candidato APROVADO para a próxima etapa!",
-      reprovado: "🔴 Candidato marcado como REPROVADO.",
-      desistiu: "⚪ Desistência registrada.",
-      pendente: "↺ Status retornado para Pendente.",
-    };
-    showToast(labels[newStatus] || "Status atualizado!");
+  // e persiste a alteração diretamente no Firestore
+  const handleApplicantStatusChange = async (id, newStatus) => {
+    try {
+      await updateDoc(doc(db, 'applications', id), { status: newStatus });
+      setDynamicApplicants((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
+      );
+      const labels = {
+        aprovado: "🟢 Candidato APROVADO para a próxima etapa!",
+        reprovado: "🔴 Candidato marcado como REPROVADO.",
+        desistiu: "⚪ Desistência registrada.",
+        pendente: "↺ Status retornado para Pendente.",
+      };
+      showToast(labels[newStatus] || "Status atualizado!");
+    } catch (err) {
+      console.error('[ManagerDynamic] Erro ao atualizar status:', err);
+      showToast("❌ Erro ao salvar decisão no banco de dados.");
+    }
   };
 
-  // DIDÁTICO: Atualiza a observação interna exclusiva do Gestor/Admin
-  const handleManagerNoteChange = (id, noteText) => {
+  // DIDÁTICO: Atualiza a observação interna exclusiva do Gestor/Admin no Firestore
+  const handleManagerNoteChange = async (id, noteText) => {
     setDynamicApplicants((prev) =>
       prev.map((a) => (a.id === id ? { ...a, managerNote: noteText } : a))
     );
+    try {
+      await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
+    } catch (err) {
+      console.warn('[ManagerDynamic] Erro ao salvar observação:', err);
+    }
   };
 
   const showToast = (msg) => {
@@ -199,6 +229,15 @@ export function ManagerDynamicPage() {
     pendente: { label: "Pendente ⏳", variant: "warning" },
   };
 
+
+  // DIDÁTICO: Guarda de carregamento — evita renderizar o JSX antes dos dados do Firebase estarem prontos
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando dinâmicas...</p>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-background pb-24">
@@ -249,9 +288,9 @@ export function ManagerDynamicPage() {
         </Card>
 
         {/* Feedback Temporário (Toast) */}
-        {feedback ? (
+        {toastMessage ? (
           <div className="rounded-xl border border-primary bg-primary-light p-4 text-sm font-bold text-primary animate-fade-in">
-            {feedback}
+            {toastMessage}
           </div>
         ) : null}
 
@@ -473,12 +512,16 @@ export function ManagerDynamicPage() {
                     </Badge>
                   </div>
                   <h3 className="text-lg font-bold text-text-primary mt-1">
-                    {isGateUnlocked
+                    {dynamicApplicants.length === 0
+                      ? "Nenhum trainee está na etapa de Dinâmica no momento."
+                      : isGateUnlocked
                       ? "✨ Todos os trainees desta etapa foram avaliados e processados!"
                       : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
                   </h3>
                   <p className="text-xs text-text-secondary mt-0.5">
-                    {isGateUnlocked
+                    {dynamicApplicants.length === 0
+                      ? "Avance os candidatos aprovados da Etapa de Inscrição através do Painel Admin para que apareçam aqui."
+                      : isGateUnlocked
                       ? "O Admin pode agora avançar com segurança para a Etapa 3 (Entrevistas Individuais)."
                       : "Para liberar a transição de etapa, defina o status (Aprovado, Reprovado ou Desistiu) de cada candidato."}
                   </p>

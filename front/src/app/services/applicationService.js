@@ -86,9 +86,22 @@ export async function fecharPSE(edition) {
         team: appData.equipeDesejada
       };
       
-      batch.update(userRef, {
+      const updateData = {
         pseHistory: [...currentHistory, newHistoryItem]
-      });
+      };
+
+      // Se passou da última etapa com sucesso, vira membro automaticamente
+      if (appData.status === 'aprovado' && appData.etapaAtual === 'case') {
+        updateData.cargo = 'membro';
+        
+        // (Opcional) Poderia também adicionar à equipe desejada
+        // const currentTeams = userData.teams || [];
+        // if (appData.equipeDesejada && !currentTeams.includes(appData.equipeDesejada)) {
+        //   updateData.teams = [...currentTeams, appData.equipeDesejada];
+        // }
+      }
+      
+      batch.update(userRef, updateData);
     }
 
     // Marca a inscrição para deletar

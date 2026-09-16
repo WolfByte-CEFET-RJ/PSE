@@ -1,4 +1,4 @@
-import { collection, query, where, getDocs, addDoc, updateDoc, doc, serverTimestamp, getDoc } from "firebase/firestore";
+import { collection, query, where, getDocs, addDoc, updateDoc, doc, serverTimestamp, getDoc, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
 
 // Busca o processo seletivo atualmente ativo (se houver)
@@ -10,13 +10,9 @@ export async function getActivePse() {
   return { id: docRef.id, ...docRef.data() };
 }
 
-// Inicia um novo processo seletivo calculando a edição com base na data (mês 6+ = .2, senão .1)
-export async function startPse() {
+// Inicia um novo processo seletivo
+export async function startPse(nome, edition) {
   const today = new Date();
-  const year = String(today.getFullYear()).slice(2);
-  const month = today.getMonth() + 1; // 1 a 12
-  const semester = month >= 6 ? "2" : "1";
-  const edition = `${year}.${semester}`;
 
   // Datas padrão começam hoje com intervalos de 1 semana
   const nextWeek = (weeks) => {
@@ -33,9 +29,10 @@ export async function startPse() {
   ];
 
   const payload = {
+    nome: nome,
     edition: edition,
     status: "active",
-    controlMode: "automatico",
+    controlMode: "manual", // O sistema opera exclusivamente no modo manual
     activeStageId: "inscricao",
     schedule: defaultSchedule,
     startedAt: serverTimestamp(),
@@ -62,4 +59,30 @@ export async function closePse(id) {
     closedAt: serverTimestamp(),
   });
   // Futuramente, a lógica de limpeza de coleções e gravação em usuários será acionada aqui ou via Cloud Functions
+}
+
+// Atualiza o nome e edição do PSE, e faz batch update em todas as inscrições caso a edição mude
+export async function updatePseTitleAndEdition(id, newNome, newEdition, oldEdition) {
+  const batch = writeBatch(db);
+
+  // 1. Atualizar o documento do PSE
+  const pseRef = doc(db, "pse_editions", id);
+  batch.update(pseRef, {
+    nome: newNome,
+    edition: newEdition,
+    updatedAt: serverTimestamp()
+  });
+
+  // 2. Se a edição mudou, atualizar todas as inscrições (applications) amarradas a ele
+  if (newEdition !== oldEdition) {
+    const q = query(collection(db, "applications"), where("edition", "==", oldEdition));
+    const snap = await getDocs(q);
+    
+    snap.docs.forEach((appDoc) => {
+      batch.update(appDoc.ref, { edition: newEdition });
+    });
+  }
+
+  // Comita as mudanças atomicas
+  await batch.commit();
 }
