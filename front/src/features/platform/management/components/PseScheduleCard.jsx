@@ -192,7 +192,7 @@ export function PseScheduleCard() {
       setCloseBlockReason({
         type: 'not_case',
         title: 'Encerramento Bloqueado: Etapa Incorreta!',
-        message: `O PSE ainda está na etapa "${currentStageTitle}". O encerramento oficial só pode ser executado na etapa final (Case Prático & Capacitações), após a conclusão de todas as etapas anteriores.`,
+        message: `O PSE ainda está na etapa "${currentStageTitle}". O encerramento oficial só pode ser executado na etapa final (Case Prático & Capacitações), após a conclusão de todas as etapas anteriores e decisão sobre todos os membros.`,
       });
       return;
     }
@@ -539,9 +539,6 @@ export function PseScheduleCard() {
             <p className="text-sm text-text-secondary">
               {closeBlockReason.message}
             </p>
-            <div className="rounded-xl border border-warning/40 bg-warning-light/30 p-3 text-xs text-warning-dark text-left">
-              <strong>Regra de Negócio:</strong> O PSE só pode ser finalizado quando atingir a etapa final (Case) e todos os candidatos tiverem sua decisão final registrada (Aprovado ou Reprovado).
-            </div>
             <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
               <Button type="button" variant="ghost" onClick={() => setCloseBlockReason(null)}>Fechar</Button>
               {closeBlockReason.type === 'pending_candidates' && (

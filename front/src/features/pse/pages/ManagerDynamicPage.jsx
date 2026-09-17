@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getSessionsByEdition } from "../../../app/services/dynamicService";
+import { getSessionsByEdition, createSession } from "../../../app/services/dynamicService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -43,7 +43,7 @@ function PlusIcon() {
 export function ManagerDynamicPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { hasPermission, activePse } = useAuth();
+  const { hasPermission, activePse, user } = useAuth();
   // isManager: Admin/Gestor pode criar sessões e aprovar candidatos
   const isManager = hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
   // canManage: alias para uso no JSX (botão Nova Dinâmica)
@@ -147,23 +147,72 @@ export function ManagerDynamicPage() {
   const pendingApprovalCount = dynamicApplicants.filter((a) => a.status === "pendente").length;
   const isGateUnlocked = pendingApprovalCount === 0 && dynamicApplicants.length > 0;
 
-  const handleCreateSession = (newSession) => {
-    setSessions((prev) => [newSession, ...prev]);
-    showToast(`✨ Dinâmica "${newSession.date}" criada com sucesso!`);
+  const handleCreateSession = async (newSession) => {
+    try {
+      const sessionData = {
+        ...newSession,
+        edition: activePse.edition
+      };
+      const docRef = await createSession(sessionData, user?.id);
+
+      setSessions((prev) => [{ id: docRef.id, ...sessionData }, ...prev]);
+      showToast(`✨ Dinâmica "${newSession.date}" criada com sucesso!`);
+    } catch (err) {
+      console.error("Erro ao criar dinâmica", err);
+      showToast("❌ Erro ao salvar dinâmica no banco de dados.");
+    }
   };
 
-  const handleAcceptReschedule = (id) => {
-    setReschedules((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: "aprovado" } : r))
-    );
-    showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
+  const handleAcceptReschedule = async (req) => {
+    if (!req?.id || !req?.currentSlotId || !req?.requestedSlotId || !req?.candidateId) {
+      console.error("Dados incompletos no objeto req:", req);
+      alert("Erro: Dados do pedido incompletos.");
+      return;
+    }
+    try {
+      // 1. Atualiza a solicitação no Firestore
+      await updateDoc(doc(db, 'reschedule_requests', req.id), {
+        status: "aprovado"
+      });
+
+      // 2. Remove da sessão antiga e insere na nova
+      await deleteDoc(doc(db, 'dynamic_sessions', req.currentSlotId, 'attendance', req.candidateId));
+      await setDoc(doc(db, 'dynamic_sessions', req.requestedSlotId, 'attendance', req.candidateId), {
+        userId: req.candidateId,
+        tipo: "trainee",
+        presente: false,
+        registradoEm: serverTimestamp()
+      });
+
+      // 3. Atualiza a tela
+      setReschedules((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: "aprovado" } : r))
+      );
+
+      showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
+    } catch (error) {
+      console.error("Erro ao aprovar:", error);
+      showToast("❌ Erro ao atualizar o banco de dados.");
+    }
   };
 
-  const handleRejectReschedule = (id) => {
-    setReschedules((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: "recusado" } : r))
-    );
-    showToast("❌ Solicitação de remarcação recusada.");
+  const handleRejectReschedule = async (req) => {
+    try {
+      // 1. Atualiza a solicitação no Firestore
+      await updateDoc(doc(db, 'reschedule_requests', req.id), {
+        status: "recusado"
+      });
+
+      // 2. Atualiza a tela
+      setReschedules((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: "recusado" } : r))
+      );
+
+      showToast("❌ Solicitação de remarcação recusada.");
+    } catch (error) {
+      console.error("Erro ao recusar:", error);
+      showToast("❌ Erro ao atualizar o banco de dados.");
+    }
   };
 
 
@@ -242,7 +291,7 @@ export function ManagerDynamicPage() {
   return (
     <main className="min-h-screen bg-background pb-24">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho com Botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -302,15 +351,24 @@ export function ManagerDynamicPage() {
               type="button"
               onClick={() => setActiveTab("sessoes")}
               className={`
-                rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0
-
+                relative rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0 flex items-center gap-2
                 ${activeTab === "sessoes"
                   ? "bg-primary text-white shadow-sm"
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
               `}
             >
-              Sessões Criadas ({sessions.length})
+              <span>Sessões Criadas</span>
 
+              <span
+                className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 transition-colors
+                  ${activeTab === "sessoes"
+                    ? "bg-white text-primary" // Quando ativa: Fundo branco, texto azul
+                    : "bg-primary text-white" // Quando inativa: Fundo preenchido azul, texto branco
+                  }
+                `}
+              >
+                {sessions.length}
+              </span>
             </button>
 
             {/* Botão da Aba 2: Solicitações de Remarcação */}
@@ -320,7 +378,6 @@ export function ManagerDynamicPage() {
                 onClick={() => setActiveTab("remarcacoes")}
                 className={`
                   relative rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0 flex items-center gap-2
-
                   ${activeTab === "remarcacoes"
                     ? "bg-warning text-white shadow-sm"
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
@@ -329,7 +386,14 @@ export function ManagerDynamicPage() {
                 <span>Remarcações</span>
 
                 {pendingCount > 0 && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger text-[11px] font-bold text-white shrink-0 ml-1">
+                  <span
+                    className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 ml-1 transition-colors
+                      ${activeTab === "remarcacoes"
+                        ? "bg-white text-warning" // Quando ativo: Fundo branco, texto da cor da aba
+                        : "bg-warning text-white" // Quando inativo: Fundo colorido, texto branco
+                      }
+                    `}
+                  >
                     {pendingCount}
                   </span>
                 )}
@@ -348,7 +412,7 @@ export function ManagerDynamicPage() {
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                 `}
               >
-                <span>Aprovação de Trainees ({dynamicApplicants.length})</span>
+                <span>Aprovação de Trainees </span>
                 {pendingApprovalCount > 0 && (
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[11px] font-bold text-white">
                     {pendingApprovalCount}
@@ -375,15 +439,15 @@ export function ManagerDynamicPage() {
                         session.status === "em_andamento"
                           ? "primary"
                           : session.status === "concluida"
-                          ? "success"
-                          : "secondary"
+                            ? "success"
+                            : "secondary"
                       }
                     >
                       {session.status === "em_andamento"
                         ? "Ao Vivo"
                         : session.status === "concluida"
-                        ? "Concluída"
-                        : "Agendada"}
+                          ? "Concluída"
+                          : "Agendada"}
                     </Badge>
                     <span className="text-xs font-bold text-text-secondary">#Sessão {session.id}</span>
                   </div>
@@ -400,8 +464,10 @@ export function ManagerDynamicPage() {
                       <span className="font-bold text-text-primary">{session.totalCandidates} inscritos</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-text-secondary">Banca:</span>
-                      <span className="font-bold text-text-primary">{session.evaluators.join(", ")}</span>
+                      <span className="text-text-secondary">Líder da Banca:</span>
+                      <span className="font-bold text-text-primary">
+                        {session.liderBancaName || (session.evaluators ? session.evaluators.join(", ") : session.instructor || "Não definido")}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -430,9 +496,9 @@ export function ManagerDynamicPage() {
               </p>
             </div>
 
-            {rescheduleRequests.length > 0 ? (
+            {pendingCount > 0 ? (
               <div className="space-y-4">
-                {rescheduleRequests.map((req) => (
+                {reschedules.filter((req) => req.status === "pendente").map((req) => (
                   <div
                     key={req.id}
                     className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-4 rounded-2xl border border-border/70 bg-background/50"
@@ -440,31 +506,30 @@ export function ManagerDynamicPage() {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-text-primary text-base">{req.candidateName}</span>
-                        <Badge variant="primary">{req.candidateTeam}</Badge>
                         <Badge
                           variant={
                             req.status === "aprovado"
                               ? "success"
                               : req.status === "recusado"
-                              ? "danger"
-                              : "warning"
+                                ? "danger"
+                                : "warning"
                           }
                         >
                           {req.status === "aprovado"
                             ? "Aprovado"
                             : req.status === "recusado"
-                            ? "Recusado"
-                            : "Pendente"}
+                              ? "Recusado"
+                              : "Pendente"}
                         </Badge>
                       </div>
 
                       <p className="text-xs text-text-secondary">
-                        <span className="font-bold text-danger">Data Atual:</span> {req.currentSessionDate} ➔{" "}
-                        <span className="font-bold text-success">Nova Data Solicitada:</span> {req.requestedSessionDate}
+                        <span className="font-bold text-danger">Data Atual:</span> {req.currentSlot} ➔{" "}
+                        <span className="font-bold text-success">Nova Data Solicitada:</span> {req.requestedSlot}
                       </p>
 
-                      <p className="text-xs text-text-primary italic mt-1 bg-white p-2.5 rounded-xl border border-border/60">
-                        "{req.reason}"
+                      <p className="text-xs text-text-primary font-medium mt-1 bg-white p-2.5 rounded-xl border border-border/60">
+                        <span className="font-bold">Justificativa:</span> {req.justificativa}
                       </p>
                     </div>
 
@@ -472,14 +537,14 @@ export function ManagerDynamicPage() {
                       <div className="flex items-center gap-2 shrink-0">
                         <Button
                           variant="secondary"
-                          onClick={() => handleRejectReschedule(req.id)}
+                          onClick={() => handleRejectReschedule(req)}
                           className="text-xs px-3"
                         >
                           Recusar
                         </Button>
                         <Button
                           variant="success"
-                          onClick={() => handleApproveReschedule(req.id)}
+                          onClick={() => handleAcceptReschedule(req)}
                           className="text-xs px-3"
                         >
                           Aceitar Remarcação
@@ -500,7 +565,7 @@ export function ManagerDynamicPage() {
         {/* CONTEÚDO DA ABA 3: APROVAÇÃO DE TRAINEES (REGRA DO GATE E RESULTADO DA ETAPA) */}
         {activeTab === "aprovacao" && (
           <div className="flex flex-col gap-5">
-            
+
             {/* DIDÁTICO: Banner do Gate de Transição de Etapa */}
             <Card className={`p-5 transition-all duration-200 border-2 ${isGateUnlocked ? "border-success bg-success-light/20" : "border-warning/60 bg-warning-light/20"}`}>
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -515,15 +580,15 @@ export function ManagerDynamicPage() {
                     {dynamicApplicants.length === 0
                       ? "Nenhum trainee está na etapa de Dinâmica no momento."
                       : isGateUnlocked
-                      ? "✨ Todos os trainees desta etapa foram avaliados e processados!"
-                      : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
+                        ? "✨ Todos os trainees desta etapa foram avaliados e processados!"
+                        : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
                   </h3>
                   <p className="text-xs text-text-secondary mt-0.5">
                     {dynamicApplicants.length === 0
                       ? "Avance os candidatos aprovados da Etapa de Inscrição através do Painel Admin para que apareçam aqui."
                       : isGateUnlocked
-                      ? "O Admin pode agora avançar com segurança para a Etapa 3 (Entrevistas Individuais)."
-                      : "Para liberar a transição de etapa, defina o status (Aprovado, Reprovado ou Desistiu) de cada candidato."}
+                        ? "O Admin pode agora avançar com segurança para a Etapa 3 (Entrevistas Individuais)."
+                        : "Para liberar a transição de etapa, defina o status (Aprovado, Reprovado ou Desistiu) de cada candidato."}
                   </p>
                 </div>
 

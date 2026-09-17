@@ -104,15 +104,16 @@ export function HomePage() {
 
     const fetchProgress = async () => {
       try {
-        if (user.cargo === 'admin') {
-          // Admin "Passe Vip": simula uma inscrição que está sempre na etapa ativa do PSE
+        if (user.cargo === 'admin' || user.cargo === 'gestor') {
+          // Admin/Gestor "Passe Vip": simula uma inscrição que está sempre na etapa ativa do PSE
+          // Gestores gerenciam o PSE, não participam dele como candidatos
           const steps = buildStepsFromApplication({
             etapaAtual: activePse.activeStageId,
             status: 'aprovado' // garante que a etapa atual esteja liberada para clique
           });
           
           setProgressData({
-            title: 'Visão Admin: PSE Ativo',
+            title: user.cargo === 'admin' ? 'Visão Admin: PSE Ativo' : 'Visão Gestão: PSE Ativo',
             actionLabel: 'Visualizar etapa',
             steps,
             nextActivity: null,
@@ -208,7 +209,7 @@ export function HomePage() {
                 <span className="text-[10px] text-text-secondary uppercase font-bold tracking-wider">Edição {activePse.edition}</span>
               </div>
             </div>
-            {needsEnrollment && user?.cargo !== 'membro' && (
+            {needsEnrollment && user?.cargo !== 'membro' && user?.cargo !== 'gestor' && (
                <button 
                 onClick={handleReEnroll} 
                 disabled={isEnrolling}

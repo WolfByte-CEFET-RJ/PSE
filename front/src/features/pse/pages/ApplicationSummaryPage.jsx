@@ -83,6 +83,7 @@ export function ApplicationSummaryPage() {
   const [saveError, setSaveError] = useState('');
 
   const [appId, setAppId] = useState(null);
+  const [applicationDate, setApplicationDate] = useState(null);
 
   // Puxa dados reais do usuário logado; template só se o campo não existir
   const [savedData, setSavedData] = useState({
@@ -93,16 +94,17 @@ export function ApplicationSummaryPage() {
     phone: user?.telefone || "",
   });
 
-  // Formata a data de inscrição a partir do campo criadoEm salvo no Firestore
+  // Formata a data de inscrição a partir do campo inscritoEm da application ou criadoEm salvo no Firestore
   const dataInscricao = (() => {
-    if (!user?.criadoEm) return 'Data não disponível';
+    const dataRef = applicationDate || user?.criadoEm;
+    if (!dataRef) return 'Data não disponível';
     // Se for string ISO (cadastros antigos)
-    if (typeof user.criadoEm === 'string') {
-      return new Date(user.criadoEm).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    if (typeof dataRef === 'string') {
+      return new Date(dataRef).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
     }
     // Se for Timestamp do Firebase (cadastros novos)
-    if (user.criadoEm.toDate) {
-      return user.criadoEm.toDate().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    if (dataRef.toDate) {
+      return dataRef.toDate().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
     }
     return 'Data inválida';
   })();
@@ -140,6 +142,10 @@ export function ApplicationSummaryPage() {
           setAppId(appDoc.id);
           const appData = appDoc.data();
           
+          if (appData.inscritoEm) {
+            setApplicationDate(appData.inscritoEm);
+          }
+
           const newSavedData = {
             ...savedData,
             team: appData.equipeDesejada || "",
@@ -207,10 +213,11 @@ export function ApplicationSummaryPage() {
       // Atualiza coleção users
       await updateDoc(doc(db, 'users', user.id), firestoreData);
 
-      // Atualiza coleção applications com a nova equipe
+      // Atualiza coleção applications com a nova equipe e retorna o status para pendente
       if (appId) {
         await updateDoc(doc(db, 'applications', appId), {
-          equipeDesejada: data.team
+          equipeDesejada: data.team,
+          status: 'pendente'
         });
       }
 

@@ -55,30 +55,36 @@ export function DynamicExecutionPage() {
           setSessionInfo({ id: sessionSnap.id, ...sessionSnap.data() });
         }
 
-        // Buscar candidatos na etapa de dinâmica
-        const appsQ = query(
-          collection(db, 'applications'),
-          where('edition', '==', activePse.edition),
-          where('etapaAtual', '==', 'dinamica')
-        );
-        const appsSnap = await getDocs(appsQ);
+        // Buscar candidatos que agendaram para esta sessão
+        const attendanceQ = query(collection(db, `dynamic_sessions/${id}/attendance`), where('tipo', '==', 'trainee'));
+        const attSnap = await getDocs(attendanceQ);
+        
         const candidatesData = await Promise.all(
-          appsSnap.docs.map(async (appDoc) => {
-            const app = appDoc.data();
+          attSnap.docs.map(async (attDoc) => {
+            const att = attDoc.data();
             let perfil = {};
+            let application = {};
+
             try {
-              const userSnap = await getDoc(doc(db, 'users', app.userId));
+              const userSnap = await getDoc(doc(db, 'users', att.userId));
               if (userSnap.exists()) perfil = userSnap.data();
+
+              // Buscar a aplicação para pegar a equipeDesejada
+              const appsQ = query(collection(db, 'applications'), where('userId', '==', att.userId), where('edition', '==', activePse.edition));
+              const appsSnap = await getDocs(appsQ);
+              if (!appsSnap.empty) {
+                application = appsSnap.docs[0].data();
+              }
             } catch (e) { /* ignore */ }
 
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
             return {
-              id: appDoc.id,
+              id: att.userId, // Usando userId como id do candidato para avaliações
               name: nome,
               email: perfil.email ?? '---',
-              team: app.equipeDesejada ?? '---',
+              team: application.equipeDesejada ?? '---',
               matricula: perfil.matricula ?? '---',
               initials,
               isPresent: true,
