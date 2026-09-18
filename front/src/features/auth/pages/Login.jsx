@@ -10,6 +10,7 @@ import { Button } from '../../../components/ui/Button/Button'
 import { fazerLogin, ERROS_FIREBASE } from '../../../app/services/authService'
 import { useAuth } from '../../../app/auth/AuthContext'
 import { loginSchema } from '../schemas/loginSchema'
+import logo from '../../../assets/logo.svg'
 
 export function Login() {
   const { activePse, user } = useAuth();
@@ -60,9 +61,14 @@ export function Login() {
   }
 
   return (
-    <main className="min-h-screen bg-background flex flex-col items-center justify-center px-4 py-8">
+    <main className="min-h-screen bg-primary flex flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-md flex flex-col gap-4">
-        
+
+        {/* LOGO DA EJ */}
+        <div className="flex justify-center mb-2">
+          <img src={logo} alt="Logo Dream" className="h-28" />
+        </div>
+
         {/* Card do Formulário de Login */}
         <Card className="w-full">
           <h2 className="text-2xl font-bold text-text-primary">Entrar</h2>
@@ -123,9 +129,9 @@ export function Login() {
             <p className="mt-1 text-xs text-text-secondary">
               Inscreva-se no Processo Seletivo e venha transformar ideias em projetos reais.
             </p>
-            <Button 
-              type="button" 
-              className="mt-3 text-xs font-bold" 
+            <Button
+              type="button"
+              className="mt-3 text-xs font-bold"
               onClick={() => navigate('/signup')}
             >
               Quero me Inscrever 🚀

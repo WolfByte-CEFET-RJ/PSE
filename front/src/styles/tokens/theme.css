@@ -1,5 +1,5 @@
 @theme {
-  --color-primary: #00629B;
+  --color-primary: #0D5FAA;
   --color-primary-hover: #00517F;
   --color-primary-light: #D1E4FF;
   --color-accent: #FF7D7D;
@@ -47,7 +47,7 @@
 }
 
 :root {
-  --color-primary: #00629B;
+  --color-primary: #0D5FAA;
   --color-primary-hover: #00517F;
   --color-primary-light: #D1E4FF;
   --color-accent: #FF7D7D;
