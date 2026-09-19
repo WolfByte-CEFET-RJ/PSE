@@ -19,9 +19,9 @@ export function Login() {
   const navigate = useNavigate()
 
   const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
-  const currentYear = new Date().getFullYear().toString().slice(-2);
-  const isSecondSemester = new Date().getMonth() >= 5;
-  const currentEdition = activePse?.edition || `${currentYear}.${isSecondSemester ? '2' : '1'}`;
+  // Puxa o nome direto do banco (ex: "PSE 2026.2"). Se não houver nenhum rodando, fica vazio.
+  const currentEditionName = activePse?.nome ? `${activePse?.nome} • Edição ${activePse?.edition}` : '';
+
 
   const {
     register,
@@ -121,7 +121,7 @@ export function Login() {
               <span className="rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-bold text-white uppercase">
                 Inscrições Abertas
               </span>
-              <span className="text-xs font-bold text-primary">PSE 20{currentEdition}</span>
+              <span className="text-xs font-bold text-primary">{currentEditionName}</span>
             </div>
             <h3 className="mt-2 text-lg font-bold text-text-primary">
               Quer fazer parte da nossa equipe?
@@ -146,13 +146,13 @@ export function Login() {
               <span className="rounded-full bg-surface-muted border border-border px-2.5 py-0.5 text-[10px] font-bold text-text-secondary uppercase">
                 Inscrições Encerradas
               </span>
-              <span className="text-xs font-bold text-text-secondary">PSE 20{currentEdition}</span>
+              {currentEditionName && (<span className="text-xs font-bold text-text-secondary">{currentEditionName}</span>)}
             </div>
             <h3 className="mt-2 text-base font-bold text-text-primary">
-              Período de Inscrições Finalizado
+              Período de Inscrições para o PSE Finalizado
             </h3>
             <p className="mt-1 text-xs text-text-secondary leading-relaxed">
-              O período para novas candidaturas no PSE 20{currentEdition} foi encerrado. Candidatos já inscritos e membros da equipe podem acessar normalmente pelo formulário acima.
+              O período para novas candidaturas {currentEditionName ? `no ${currentEditionName}` : ''} foi encerrado. Candidatos já inscritos e membros da equipe podem acessar normalmente pelo formulário acima.
             </p>
           </div>
         )}
