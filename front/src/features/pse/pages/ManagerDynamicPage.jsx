@@ -598,7 +598,7 @@ export function ManagerDynamicPage() {
                   className={!isGateUnlocked ? "opacity-60 cursor-not-allowed" : "shadow-md"}
                   onClick={() => {
                     if (isGateUnlocked) {
-                      showToast("🚀 Transição de etapa realizada! Trainees aprovados avançaram para a Etapa 3.");
+                      navigate('/admin');
                     }
                   }}
                 >

@@ -154,7 +154,7 @@ export function ApplicantsListPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho com botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -186,7 +186,7 @@ export function ApplicantsListPage() {
         {/* Filtros e Busca */}
         <Card className="flex flex-col gap-4 py-4">
           <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-            
+
             {/* Campo de Busca por Texto */}
             <div className="relative flex-1">
               <Input
@@ -288,37 +288,7 @@ export function ApplicantsListPage() {
 
                 <div className="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-text-secondary">
                   <span>Inscrito em: {applicant.date}</span>
-                  <div className="flex items-center gap-1.5">
-                    {/* Botões de Aprovar / Rejeitar por candidato */}
-                    {applicant.status !== 'aprovado' && (
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2.5 min-h-0 text-success font-bold"
-                        onClick={() => handleStatusChange(applicant.id, 'aprovado')}
-                      >
-                        Aprovar ✅
-                      </Button>
-                    )}
-                    {applicant.status !== 'reprovado' && (
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2.5 min-h-0 text-error font-bold"
-                        onClick={() => handleStatusChange(applicant.id, 'reprovado')}
-                      >
-                        Reprovar ❌
-                      </Button>
-                    )}
-                    
-                    {applicant.status !== 'pendente' && (
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2.5 min-h-0 text-text-secondary font-bold ml-1"
-                        onClick={() => handleStatusChange(applicant.id, 'pendente')}
-                      >
-                        ↺ Desfazer
-                      </Button>
-                    )}
-                  </div>
+
                 </div>
               </Card>
             ))

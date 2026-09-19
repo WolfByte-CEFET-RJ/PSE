@@ -585,7 +585,7 @@ export function ManagerInterviewPage() {
                   className={!isGateUnlocked ? "opacity-60 cursor-not-allowed" : "shadow-md"}
                   onClick={() => {
                     if (isGateUnlocked) {
-                      showToast("🚀 Transição realizada! Trainees aprovados avançaram para a Etapa do Case.");
+                      navigate('/admin');
                     }
                   }}
                 >

@@ -74,18 +74,18 @@ export async function cadastrarUsuario(dados) {
   // Passo 3: Salva o perfil completo na coleção "users" do Firestore.
   // doc(db, 'users', uid) → "na coleção 'users', documento com ID = uid"
   await setDoc(doc(db, 'users', uid), {
-    nome:             dados.name,
-    email:            dados.email,
-    matricula:        dados.matricula,
-    telefone:         dados.telefone,
-    equipes:          [],
-    genero:           dados.genero,
-    dataNascimento:   dados.dataNascimento,
-    pcd:              dados.pcd === 'sim',
-    neurodivergente:  dados.neurodivergente,
-    cargo:            'trainee',
-    pseHistory:       [],
-    criadoEm:         serverTimestamp(),
+    nome: dados.name,
+    email: dados.email,
+    matricula: dados.matricula,
+    telefone: dados.telefone,
+    equipes: [],
+    genero: dados.genero,
+    dataNascimento: dados.dataNascimento,
+    pcd: dados.pcd === 'sim',
+    neurodivergente: dados.neurodivergente,
+    cargo: 'trainee',
+    pseHistory: [],
+    criadoEm: serverTimestamp(),
   });
 
   const appRef = doc(collection(db, 'applications'));
@@ -95,7 +95,7 @@ export async function cadastrarUsuario(dados) {
     curso: dados.curso,
     periodo: dados.periodo,
     equipeDesejada: dados.team,
-    status: "pendente",
+    status: "aprovado",
     etapaAtual: "inscricao",
     inscritoEm: serverTimestamp()
   });
@@ -173,13 +173,13 @@ export async function atualizarFotoPerfil(userId, file) {
 //   }
 // ─────────────────────────────────────────────────────────────
 export const ERROS_FIREBASE = {
-  'auth/email-already-in-use':   'Este e-mail já está cadastrado.',
-  'auth/invalid-email':          'E-mail inválido. Verifique o formato.',
-  'auth/user-not-found':         'E-mail não encontrado. Verifique ou cadastre-se.',
-  'auth/wrong-password':         'Senha incorreta. Tente novamente.',
-  'auth/invalid-credential':     'E-mail ou senha incorretos.',
-  'auth/weak-password':          'A senha deve ter pelo menos 6 caracteres.',
-  'auth/too-many-requests':      'Muitas tentativas. Aguarde alguns minutos.',
+  'auth/email-already-in-use': 'Este e-mail já está cadastrado.',
+  'auth/invalid-email': 'E-mail inválido. Verifique o formato.',
+  'auth/user-not-found': 'E-mail não encontrado. Verifique ou cadastre-se.',
+  'auth/wrong-password': 'Senha incorreta. Tente novamente.',
+  'auth/invalid-credential': 'E-mail ou senha incorretos.',
+  'auth/weak-password': 'A senha deve ter pelo menos 6 caracteres.',
+  'auth/too-many-requests': 'Muitas tentativas. Aguarde alguns minutos.',
   'auth/network-request-failed': 'Sem conexão com a internet.',
-  'auth/matricula-duplicada':    'Esta matrícula já está cadastrada.',
+  'auth/matricula-duplicada': 'Esta matrícula já está cadastrada.',
 };
