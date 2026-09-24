@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Card } from "../../../components/ui/Card/Card";
 import { Input } from "../../../components/ui/Input/Input";
 import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
@@ -31,6 +32,15 @@ export function Signup() {
     resolver: zodResolver(signupSchema),
     mode: 'onChange',
   });
+
+  function BackArrowIcon() {
+    return (
+      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M19 12H5M12 19l-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
 
   // Revalida o campo confirmPassword sempre que a senha muda
   const passwordValue = watch('password');
@@ -132,8 +142,21 @@ export function Signup() {
   }
 
   return (
-    <main className="min-h-screen bg-background flex flex-col items-center justify-center px-4 py-8">
-      <div className="w-full max-w-md flex flex-col gap-4">
+    <main className="min-h-screen bg-primary flex flex-col items-center justify-center px-4 py-8 relative">
+      {/* Botão padrão de voltar no topo superior esquerdo */}
+      <div className="absolute top-4 left-4 md:top-6 md:left-6">
+        <IconButton
+          aria-label="Voltar para o Login"
+          variant="secondary"
+          onClick={() => navigate('/login')}
+          className="h-10 w-10 shadow-sm"
+        >
+          <BackArrowIcon />
+        </IconButton>
+      </div>
+
+
+      <div className="w-full max-w-md flex flex-col gap-4 mt-12 md:mt-16">
 
         {/* ============================================================ */}
         {/* SE AS INSCRIÇÕES ESTIVEREM ENCERRADAS                        */}
