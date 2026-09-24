@@ -30,6 +30,14 @@ function SearchIcon() {
   );
 }
 
+const ETAPAS_LABELS = {
+  inscricao: 'Inscrição',
+  dinamica: 'Dinâmica',
+  entrevista: 'Entrevista',
+  case: 'Case',
+};
+const ETAPAS_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
+
 export function ApplicantsListPage() {
   const navigate = useNavigate();
   const { activePse } = useAuth();
@@ -39,24 +47,33 @@ export function ApplicantsListPage() {
   const [selectedTeam, setSelectedTeam] = useState("Todos");
   const [selectedStatus, setSelectedStatus] = useState("Todos");
 
-  // Buscar inscrições reais e enriquecer com dados do perfil
+  // Buscar inscrições reais da etapa de inscrição e enriquecer com dados do perfil
   useEffect(() => {
     const fetchApplicants = async () => {
-      if (!activePse) return;
+      if (!activePse) {
+        setLoading(false);
+        return;
+      }
+      // DIDÁTICO: Filtra estritamente os candidatos que estão na 1ª Etapa (Inscrição).
+      // Candidatos que já avançaram para Dinâmica, Entrevista ou Case não são avaliados aqui!
       const q = query(
         collection(db, 'applications'),
-        where('edition', '==', activePse.edition)
+        where('edition', '==', activePse.edition),
+        where('etapaAtual', '==', 'inscricao')
       );
       const appsSnap = await getDocs(q);
 
-      const enriched = await Promise.all(
+      const enriched = (await Promise.all(
         appsSnap.docs.map(async (appDoc) => {
           const app = appDoc.data();
-          // Buscar perfil do usuário para compor nome/email/matrícula
           let perfil = {};
           try {
             const userSnap = await getDoc(doc(db, 'users', app.userId));
-            if (userSnap.exists()) perfil = userSnap.data();
+            if (userSnap.exists()) {
+              perfil = userSnap.data();
+              // Ignora o admin na lista de avaliação
+              if (perfil.cargo === 'admin') return null;
+            }
           } catch (e) {
             console.warn('[ApplicantsList] Erro ao buscar perfil:', e);
           }
@@ -72,19 +89,20 @@ export function ApplicantsListPage() {
             matricula: perfil.matricula ?? '---',
             team: app.equipeDesejada ?? '---',
             status: app.status ?? 'pendente',
+            etapaAtual: app.etapaAtual ?? 'inscricao',
             initials,
             date: app.criadoEm?.toDate
               ? app.criadoEm.toDate().toLocaleDateString('pt-BR')
               : '---',
           };
         })
-      );
+      )).filter(Boolean); // Remove os nulls da lista
 
       setApplicants(enriched);
       setLoading(false);
     };
     fetchApplicants();
-  }, []);
+  }, [activePse]);
 
   // Extrair equipes únicas dos dados reais
   const teamFilterOptions = ["Todos", ...new Set(applicants.map(a => a.team).filter(Boolean))];
@@ -100,6 +118,8 @@ export function ApplicantsListPage() {
       console.error('[ApplicantsList] Erro ao atualizar status:', err);
     }
   };
+
+
 
   const statusBadgeMap = {
     aprovado: { label: "Aprovado ✅", variant: "success" },
@@ -134,7 +154,7 @@ export function ApplicantsListPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho com botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -166,7 +186,7 @@ export function ApplicantsListPage() {
         {/* Filtros e Busca */}
         <Card className="flex flex-col gap-4 py-4">
           <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-            
+
             {/* Campo de Busca por Texto */}
             <div className="relative flex-1">
               <Input
@@ -255,44 +275,20 @@ export function ApplicantsListPage() {
                       {applicant.email} • Matrícula: {applicant.matricula}
                     </p>
 
-                    <div className="mt-2.5 inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
-                      {applicant.team}
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <span className="inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
+                        {applicant.team}
+                      </span>
+                      <span className="inline-block rounded-lg bg-surface-muted px-2.5 py-1 text-xs font-bold text-text-secondary">
+                        Fase: {ETAPAS_LABELS[applicant.etapaAtual] ?? applicant.etapaAtual}
+                      </span>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-text-secondary">
                   <span>Inscrito em: {applicant.date}</span>
-                  <div className="flex items-center gap-1.5">
-                    {/* Botões de Aprovar / Rejeitar por candidato */}
-                    {applicant.status !== 'aprovado' && (
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2.5 min-h-0 text-success font-bold"
-                        onClick={() => handleStatusChange(applicant.id, 'aprovado')}
-                      >
-                        Aprovar ✅
-                      </Button>
-                    )}
-                    {applicant.status !== 'reprovado' && (
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2.5 min-h-0 text-error font-bold"
-                        onClick={() => handleStatusChange(applicant.id, 'reprovado')}
-                      >
-                        Reprovar ❌
-                      </Button>
-                    )}
-                    {applicant.status !== 'pendente' && (
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2.5 min-h-0 text-text-secondary font-bold"
-                        onClick={() => handleStatusChange(applicant.id, 'pendente')}
-                      >
-                        ↺ Desfazer
-                      </Button>
-                    )}
-                  </div>
+
                 </div>
               </Card>
             ))

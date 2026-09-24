@@ -7,6 +7,7 @@
 //   - Linha divisória suave abaixo (border-b border-border/60).
 //   - Exibe a marca "Portal IEEE", a pílula de status e o botão de recarregar.
 // ============================================================
+import logo from '../../../assets/logo.svg'
 
 export function DashboardHeader() {
   function handleRefresh() {
@@ -17,9 +18,12 @@ export function DashboardHeader() {
     <header className="mb-3 flex w-full items-center justify-between gap-4 border-b border-border/60 pb-3">
       {/* LADO ESQUERDO: Marca Portal IEEE + Pílula de Status da Sala */}
       <div className="flex flex-col items-start">
-        <h1 className="font-headline text-[26px] font-extrabold tracking-tight text-primary">
-          Portal IEEE
-        </h1>
+        <div className="flex items-center gap-2">
+          <img src={logo} alt="Logo Dream" className="h-8 drop-shadow-sm" />
+          <h1 className="font-headline text-[26px] font-extrabold tracking-tight text-primary">
+            Portal IEEE
+          </h1>
+        </div>
 
         {/* Pílula de Status (Mini-sistema de Sala) */}
         <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-emerald-300/80 bg-emerald-50/90 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-700 shadow-2xs">

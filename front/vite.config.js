@@ -14,8 +14,10 @@ export default defineConfig({
         name: 'Processo Seletivo EJ',
         short_name: 'PSE',
         description: 'Plataforma do Processo Seletivo',
-        theme_color: '#ffffff',
-        background_color: '#ffffff',
+        theme_color: '#0D5FAA',       // Muda a cor da barra do topo do celular
+        background_color: '#0D5FAA',  // Muda a cor de fundo dessa Splash Screen!
+
+
         display: 'standalone',
         icons: [
           {

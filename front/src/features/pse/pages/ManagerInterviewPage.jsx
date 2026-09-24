@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
+import { useNavigate, useLocation } from "react-router-dom";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { getInterviewSlotsByEdition, getTemplates } from "../../../app/services/interviewService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -44,10 +44,11 @@ function PlusIcon() {
 
 export function ManagerInterviewPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { hasPermission, activePse } = useAuth();
   const isManager = hasPermission(PERMISSIONS.MANAGE_INTERVIEW);
 
-  const [activeTab, setActiveTab] = useState("sessoes");
+  const [activeTab, setActiveTab] = useState(location.state?.tab || "sessoes");
   const [slots, setSlots] = useState([]);
   const [questions, setQuestions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -60,20 +61,32 @@ export function ManagerInterviewPage() {
 
   const [selectedApplicantForDetails, setSelectedApplicantForDetails] = useState(null);
 
-  // Buscar dados reais do Firestore
+  // Buscar dados reais do Firestore com isolamento de falhas por bloco (didático)
   useEffect(() => {
     const fetchData = async () => {
+      if (!activePse) {
+        setLoading(false);
+        return;
+      }
+
+      // 1. Buscar slots de entrevista (isolado)
       try {
-        if (!activePse) return;
-        // Buscar slots de entrevista
         const slotsData = await getInterviewSlotsByEdition(activePse.edition);
         setSlots(slotsData);
+      } catch (err) {
+        console.warn('[ManagerInterview] Erro ao carregar slots de entrevista:', err);
+      }
 
-        // Buscar templates de perguntas
+      // 2. Buscar templates de perguntas (isolado)
+      try {
         const templatesData = await getTemplates();
         setQuestions(templatesData);
+      } catch (err) {
+        console.warn('[ManagerInterview] Erro ao carregar templates de perguntas:', err);
+      }
 
-        // Buscar candidatos na etapa de entrevista
+      // 3. Buscar candidatos na etapa de entrevista (isolado - prioridade da aprovação)
+      try {
         const appsQ = query(
           collection(db, 'applications'),
           where('edition', '==', activePse.edition),
@@ -108,19 +121,21 @@ export function ManagerInterviewPage() {
         );
         setInterviewApplicants(enriched);
       } catch (err) {
-        console.error('[ManagerInterview] Erro ao carregar dados:', err);
+        console.error('[ManagerInterview] Erro ao carregar candidatos da entrevista:', err);
       } finally {
         setLoading(false);
       }
     };
     fetchData();
-  }, []);
+  }, [activePse]);
 
   // Extrair equipes únicas dos dados reais
   const teamFilterOptions = ["Todos", ...new Set(interviewApplicants.map(a => a.team).filter(Boolean))];
 
+  // DIDÁTICO: Regra do Gate — calcula quantos trainees ainda estão sem decisão nesta etapa
+  // Só desbloqueia se houver pelo menos 1 candidato e todos tiverem sido decididos (0 pendentes)
   const pendingApprovalCount = interviewApplicants.filter((a) => a.status === "pendente").length;
-  const isGateUnlocked = pendingApprovalCount === 0;
+  const isGateUnlocked = pendingApprovalCount === 0 && interviewApplicants.length > 0;
 
   // Estados do CRUD de Perguntas
 
@@ -129,6 +144,13 @@ export function ManagerInterviewPage() {
   const [questionText, setQuestionText] = useState("");
   const [category, setCategory] = useState("Alinhamento");
   const [responseType, setResponseType] = useState("Escala 1 a 5 + Comentário");
+
+  // DIDÁTICO: Opções de formato de resposta para o formulário de perguntas da entrevista
+  const responseTypeOptions = [
+    { value: "Escala 1 a 5 + Comentário", label: "Escala 1 a 5 + Comentário" },
+    { value: "Texto Livre", label: "Texto Livre" },
+    { value: "Sim / Não", label: "Sim / Não" },
+  ];
 
   // Modal de Criação de Nova Entrevista
   const [isInterviewModalOpen, setIsInterviewModalOpen] = useState(false);
@@ -202,24 +224,36 @@ export function ManagerInterviewPage() {
   };
 
   // DIDÁTICO: Altera o status da decisão do candidato na Etapa de Entrevista (aprovado, reprovado, desistiu, pendente)
-  const handleApplicantStatusChange = (id, newStatus) => {
-    setInterviewApplicants((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
-    );
-    const labels = {
-      aprovado: "🟢 Candidato APROVADO para o Case!",
-      reprovado: "🔴 Candidato marcado como REPROVADO.",
-      desistiu: "⚪ Desistência registrada.",
-      pendente: "↺ Status retornado para Pendente.",
-    };
-    showToast(labels[newStatus] || "Status atualizado!");
+  // e grava diretamente no Firestore
+  const handleApplicantStatusChange = async (id, newStatus) => {
+    try {
+      await updateDoc(doc(db, 'applications', id), { status: newStatus });
+      setInterviewApplicants((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
+      );
+      const labels = {
+        aprovado: "🟢 Candidato APROVADO para o Case!",
+        reprovado: "🔴 Candidato marcado como REPROVADO.",
+        desistiu: "⚪ Desistência registrada.",
+        pendente: "↺ Status retornado para Pendente.",
+      };
+      showToast(labels[newStatus] || "Status atualizado!");
+    } catch (err) {
+      console.error('[ManagerInterview] Erro ao salvar status:', err);
+      showToast("❌ Erro ao salvar decisão no banco de dados.");
+    }
   };
 
-  // DIDÁTICO: Atualiza a observação interna exclusiva do Gestor/Admin
-  const handleManagerNoteChange = (id, noteText) => {
+  // DIDÁTICO: Atualiza a observação interna exclusiva do Gestor/Admin no Firestore
+  const handleManagerNoteChange = async (id, noteText) => {
     setInterviewApplicants((prev) =>
       prev.map((a) => (a.id === id ? { ...a, managerNote: noteText } : a))
     );
+    try {
+      await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
+    } catch (err) {
+      console.warn('[ManagerInterview] Erro ao salvar observação:', err);
+    }
   };
 
   // DIDÁTICO: Filtro de busca, status e equipe na Etapa de Entrevistas
@@ -245,6 +279,15 @@ export function ManagerInterviewPage() {
     desistiu: { label: "Desistiu ⚪", variant: "secondary" },
     pendente: { label: "Pendente ⏳", variant: "warning" },
   };
+
+  // DIDÁTICO: Guarda de carregamento — evita renderizar o JSX antes dos dados do Firebase estarem prontos
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center">
+        <p className="text-sm text-text-secondary animate-pulse">Carregando entrevistas...</p>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -521,12 +564,16 @@ export function ManagerInterviewPage() {
                     </Badge>
                   </div>
                   <h3 className="text-lg font-bold text-text-primary mt-1">
-                    {isGateUnlocked
+                    {interviewApplicants.length === 0
+                      ? "Nenhum trainee está na etapa de Entrevistas no momento."
+                      : isGateUnlocked
                       ? "✨ Todos os candidatos entrevistados possuem uma decisão registrada!"
                       : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
                   </h3>
                   <p className="text-xs text-text-secondary mt-0.5">
-                    {isGateUnlocked
+                    {interviewApplicants.length === 0
+                      ? "Conclua e avance os candidatos da Etapa de Dinâmica através do Painel Admin para que apareçam aqui."
+                      : isGateUnlocked
                       ? "O Admin pode avançar para a Etapa 4 (Case Prático & Capacitações)."
                       : "Defina o status (Aprovado, Reprovado ou Desistiu) de cada candidato para liberar a próxima etapa."}
                   </p>
@@ -538,7 +585,7 @@ export function ManagerInterviewPage() {
                   className={!isGateUnlocked ? "opacity-60 cursor-not-allowed" : "shadow-md"}
                   onClick={() => {
                     if (isGateUnlocked) {
-                      showToast("🚀 Transição realizada! Trainees aprovados avançaram para a Etapa do Case.");
+                      navigate('/admin');
                     }
                   }}
                 >

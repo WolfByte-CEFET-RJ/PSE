@@ -18,9 +18,8 @@ export function Signup() {
   const [loading, setLoading] = useState(false);
 
   const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
-  const currentYear = new Date().getFullYear().toString().slice(-2);
-  const isSecondSemester = new Date().getMonth() >= 5;
-  const currentEdition = activePse?.edition || `${currentYear}.${isSecondSemester ? '2' : '1'}`;
+  const currentEdition = activePse?.edition || "0.0";
+  const pseName = activePse?.nome || `Processo Seletivo Estudantil (Edição ${currentEdition})`;
 
   const {
     register,
@@ -147,13 +146,13 @@ export function Signup() {
 
             <div>
               <span className="rounded-full bg-surface-muted border border-border px-3 py-1 text-[11px] font-bold text-text-secondary uppercase">
-                PSE 20{currentEdition} • Inscrições Encerradas
+                Edição {currentEdition} • Inscrições Encerradas
               </span>
               <h2 className="mt-3 text-2xl font-bold text-text-primary">
                 Período de Inscrições Finalizado
               </h2>
               <p className="mt-2 text-xs text-text-secondary leading-relaxed">
-                O período de novas candidaturas para o <strong>Processo Seletivo Estudantil (PSE 20{currentEdition})</strong> está encerrado.
+                O período de novas candidaturas para o <strong>{pseName}</strong> está encerrado.
               </p>
               <p className="mt-2 text-xs text-text-secondary leading-relaxed">
                 Se você já realizou sua inscrição a tempo, acesse sua conta para acompanhar o andamento das etapas.

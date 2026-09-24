@@ -13,6 +13,17 @@ import { navigationItems } from "../../../app/config/navigation";
 import { RescheduleModal } from "../components/RescheduleModal";
 import { useAuth } from "../../../app/auth/AuthContext";
 
+function formatDynamicDate(dateStr) {
+  if (!dateStr) return 'Data TBD';
+  const parts = dateStr.split('/');
+  if (parts.length !== 3) return dateStr;
+  const [day, month, year] = parts;
+  const dateObj = new Date(year, month - 1, day);
+  const weekday = dateObj.toLocaleDateString('pt-BR', { weekday: 'long' });
+  const capitalizedWeekday = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  return `${capitalizedWeekday} (${day}/${month})`;
+}
+
 function BackArrowIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
@@ -48,9 +59,10 @@ export function TraineeDynamicPage() {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor'
+  // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor' | 'rejeitado'
   const [bookingStatus, setBookingStatus] = useState("nao_agendado");
   const [confirmedSlotId, setConfirmedSlotId] = useState("");
+  const [rejectedReschedule, setRejectedReschedule] = useState(null);
   const [pendingReschedule, setPendingReschedule] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
@@ -59,46 +71,69 @@ export function TraineeDynamicPage() {
   // Buscar sessões de dinâmica reais do Firestore
   useEffect(() => {
     async function fetchSessions() {
-      if (!activePse || !user) return;
-      const q = query(
-        collection(db, 'dynamic_sessions'),
-        where('edition', '==', activePse.edition)
-      );
-      const snap = await getDocs(q);
-      const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setSessions(data);
+      if (!activePse || !user) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const q = query(
+          collection(db, 'dynamic_sessions'),
+          where('edition', '==', activePse.edition)
+        );
+        const snap = await getDocs(q);
+        const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setSessions(data);
 
-      let mySession = null;
-      for (const session of data) {
-        const attQ = query(collection(db, `dynamic_sessions/${session.id}/attendance`), where('userId', '==', user.uid));
-        const attSnap = await getDocs(attQ);
-        if (!attSnap.empty) {
-          mySession = session;
-          break;
+        let mySession = null;
+        for (const session of data) {
+          const attQ = query(collection(db, `dynamic_sessions/${session.id}/attendance`), where('userId', '==', user.id));
+          const attSnap = await getDocs(attQ);
+          if (!attSnap.empty) {
+            mySession = session;
+            break;
+          }
         }
+
+        // Query com múltiplos campos -- pode exigir índice composto no Firestore
+        // Se falhar, cai no catch e o loading é liberado
+        let allReschedules = [];
+        try {
+          const resqQ = query(
+            collection(db, 'reschedule_requests'),
+            where('edition', '==', activePse.edition),
+            where('candidateId', '==', user.id),
+            where('stageType', '==', 'dynamic')
+          );
+          const resqSnap = await getDocs(resqQ);
+          allReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        } catch (indexErr) {
+          console.warn('[TraineeDynamic] Query de remarcações falhou:', indexErr.message);
+        }
+
+        const pendingReq = allReschedules.find(r => r.status === 'pendente');
+        const rejectedReq = allReschedules.find(r => r.status === 'recusado' && !r.ciente);
+
+        if (rejectedReq) {
+          setRejectedReschedule(rejectedReq);
+        } else {
+          setRejectedReschedule(null);
+        }
+
+        if (pendingReq) {
+          setBookingStatus("aguardando_gestor");
+          setPendingReschedule({ newSlot: data.find(s => s.id === pendingReq.requestedSlotId), justification: pendingReq.justificativa });
+          if (mySession) setConfirmedSlotId(mySession.id);
+        } else if (mySession) {
+          setBookingStatus("confirmado");
+          setConfirmedSlotId(mySession.id);
+        } else {
+          setBookingStatus("nao_agendado");
+        }
+      } catch (err) {
+        console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
+      } finally {
+        setLoading(false);
       }
-      
-      const resqQ = query(
-        collection(db, 'reschedule_requests'),
-        where('edition', '==', activePse.edition),
-        where('candidateId', '==', user.uid),
-        where('stageType', '==', 'dynamic')
-      );
-      const resqSnap = await getDocs(resqQ);
-      const activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
-      
-      if (activeReschedules.length > 0) {
-         setBookingStatus("aguardando_gestor");
-         setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
-         if (mySession) setConfirmedSlotId(mySession.id);
-      } else if (mySession) {
-         setBookingStatus("confirmado");
-         setConfirmedSlotId(mySession.id);
-      } else {
-         setBookingStatus("nao_agendado");
-      }
-      
-      setLoading(false);
     }
     fetchSessions();
   }, [activePse, user]);
@@ -111,18 +146,22 @@ export function TraineeDynamicPage() {
   const handleConfirmBooking = async () => {
     if (slotToConfirm) {
       try {
-        const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.uid);
+        const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.id);
         await setDoc(attRef, {
-          userId: user.uid,
+          userId: user.id,
           tipo: "trainee",
           presente: false,
           registradoEm: serverTimestamp()
         });
-        
-        // Também incrementa inscritosCount, idealmente seria uma transaction mas isso basta por enquanto.
-        const sessionRef = doc(db, 'dynamic_sessions', slotToConfirm.id);
-        const newCount = (slotToConfirm.inscritosCount || 0) + 1;
-        await updateDoc(sessionRef, { inscritosCount: newCount });
+
+        // Também incrementa inscritosCount (wrapped em try/catch para evitar FirebaseError de permission, já que trainees podem não ter write)
+        try {
+          const sessionRef = doc(db, 'dynamic_sessions', slotToConfirm.id);
+          const newCount = (slotToConfirm.inscritosCount || 0) + 1;
+          await updateDoc(sessionRef, { inscritosCount: newCount });
+        } catch (updateErr) {
+          console.warn("Sem permissão para atualizar inscritosCount. O gestor poderá recalcular se necessário.", updateErr);
+        }
 
         setConfirmedSlotId(slotToConfirm.id);
         setBookingStatus("confirmado");
@@ -139,22 +178,37 @@ export function TraineeDynamicPage() {
     try {
       await addDoc(collection(db, 'reschedule_requests'), {
         edition: activePse.edition,
-        candidateId: user.uid,
+        candidateId: user.id,
+        candidateName: user.name,
         stageType: "dynamic",
         currentSlotId: confirmedSlotId,
+        currentSlot: activeSlot.date,
         requestedSlotId: newSlot.id,
+        requestedSlot: newSlot.date,
         justificativa: justification,
         status: "pendente",
         criadoEm: serverTimestamp()
       });
       setPendingReschedule({ newSlot, justification });
       setBookingStatus("aguardando_gestor");
-    } catch(e) {
+    } catch (e) {
       console.error(e);
       alert("Erro ao solicitar remarcação.");
     }
   };
 
+  const handleDismissRejection = async () => {
+    if (!rejectedReschedule) return;
+    try {
+      await updateDoc(doc(db, 'reschedule_requests', rejectedReschedule.id), {
+        ciente: true
+      });
+    } catch (e) {
+      console.warn("Erro ao atualizar recusa no banco.", e);
+    } finally {
+      setRejectedReschedule(null);
+    }
+  };
   const activeSlot = sessions.find((s) => s.id === confirmedSlotId);
 
   if (loading) {
@@ -168,7 +222,7 @@ export function TraineeDynamicPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho com botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -183,6 +237,29 @@ export function TraineeDynamicPage() {
             <DashboardHeader title="Dinâmica em Grupo" initials="RF" />
           </div>
         </div>
+
+        {/* Card de Remarcação Recusada */}
+        {rejectedReschedule && (
+          <Card className="border-danger/40 bg-danger-light/20 py-4 mb-2">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-danger text-base flex items-center gap-2">
+                  ❌ Remarcação Recusada
+                </h3>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  Sua solicitação de mudança para o dia <strong className="text-text-primary">{rejectedReschedule.requestedSlot}</strong> não foi aprovada pela gestão. Seu horário original foi mantido.
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                onClick={handleDismissRejection}
+                className="shrink-0 text-xs px-4"
+              >
+                Ok, entendi
+              </Button>
+            </div>
+          </Card>
+        )}
 
         {/* Card do Status Atual do Agendamento */}
         {bookingStatus === "nao_agendado" && (
@@ -205,7 +282,7 @@ export function TraineeDynamicPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Presença Confirmada 🎉</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Seu agendamento foi garantido para <strong className="text-text-primary">{activeSlot?.data} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong> na <strong className="text-text-primary">{activeSlot?.local}</strong>.
+                  Seu agendamento foi garantido para <strong className="text-text-primary">{formatDynamicDate(activeSlot?.date)} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong> na <strong className="text-text-primary">{activeSlot?.local}</strong>.
                 </p>
               </div>
               <Badge variant="success">Confirmado</Badge>
@@ -219,7 +296,7 @@ export function TraineeDynamicPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Aguardando Confirmação do Gestor ⏳</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Você solicitou a mudança para <strong className="text-text-primary">{pendingReschedule?.newSlot?.data}</strong>. O gestor analisará sua justificativa.
+                  Você solicitou a mudança para <strong className="text-text-primary">{formatDynamicDate(pendingReschedule?.newSlot?.date)}</strong>. O gestor analisará sua justificativa.
                 </p>
                 <div className="mt-2 rounded-lg bg-white/70 p-2.5 text-xs text-text-primary border border-warning/30">
                   <span className="font-bold text-warning-dark">Justificativa enviada:</span> "{pendingReschedule?.justification}"
@@ -258,7 +335,7 @@ export function TraineeDynamicPage() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <CalendarIcon />
-                        <span className="font-bold text-text-primary text-sm">{slot.data ?? 'Data TBD'}</span>
+                        <span className="font-bold text-text-primary text-sm">{formatDynamicDate(slot.date)}</span>
                       </div>
                       {isCurrentConfirmed && <Badge variant="success">Seu Horário</Badge>}
                       {isRequestedReschedule && <Badge variant="warning">Solicitado</Badge>}
@@ -355,12 +432,12 @@ export function TraineeDynamicPage() {
         >
           <div className="flex flex-col gap-4 text-text-primary">
             <p>
-              Você está confirmando presença para <strong className="text-primary">{slotToConfirm?.data} às {slotToConfirm?.horaInicio}</strong>.
+              Você está confirmando presença para <strong className="text-primary">{formatDynamicDate(slotToConfirm?.date)} às {slotToConfirm?.horaInicio}</strong>.
             </p>
             <div className="rounded-xl border border-warning/30 bg-warning-light/30 p-4">
               <p className="text-sm font-medium text-warning-dark">
-                <strong>Atenção:</strong> Após confirmar, você não poderá mudar o dia livremente. 
-                Caso seja necessário alterar a data depois de aceitar, você deverá escrever 
+                <strong>Atenção:</strong> Após confirmar, você não poderá mudar o dia livremente.
+                Caso seja necessário alterar a data depois de aceitar, você deverá escrever
                 uma justificativa solicitando a remarcação para a gestão analisar.
               </p>
             </div>

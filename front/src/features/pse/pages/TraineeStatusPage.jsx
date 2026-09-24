@@ -41,7 +41,10 @@ export function TraineeStatusPage() {
 
   // Buscar a inscrição real do candidato logado
   useEffect(() => {
-    if (!user?.id || !activePse) return;
+    if (!user?.id || !activePse) {
+      setLoading(false);
+      return;
+    }
     const fetchApplication = async () => {
       const q = query(
         collection(db, 'applications'),

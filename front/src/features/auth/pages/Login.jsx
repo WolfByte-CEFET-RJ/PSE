@@ -10,6 +10,7 @@ import { Button } from '../../../components/ui/Button/Button'
 import { fazerLogin, ERROS_FIREBASE } from '../../../app/services/authService'
 import { useAuth } from '../../../app/auth/AuthContext'
 import { loginSchema } from '../schemas/loginSchema'
+import logo from '../../../assets/logo.svg'
 
 export function Login() {
   const { activePse, user } = useAuth();
@@ -18,9 +19,9 @@ export function Login() {
   const navigate = useNavigate()
 
   const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
-  const currentYear = new Date().getFullYear().toString().slice(-2);
-  const isSecondSemester = new Date().getMonth() >= 5;
-  const currentEdition = activePse?.edition || `${currentYear}.${isSecondSemester ? '2' : '1'}`;
+  // Puxa o nome direto do banco (ex: "PSE 2026.2"). Se não houver nenhum rodando, fica vazio.
+  const currentEditionName = activePse?.nome ? `${activePse?.nome} • Edição ${activePse?.edition}` : '';
+
 
   const {
     register,
@@ -60,9 +61,14 @@ export function Login() {
   }
 
   return (
-    <main className="min-h-screen bg-background flex flex-col items-center justify-center px-4 py-8">
+    <main className="min-h-screen bg-primary flex flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-md flex flex-col gap-4">
-        
+
+        {/* LOGO DA EJ */}
+        <div className="flex justify-center mb-2">
+          <img src={logo} alt="Logo Dream" className="h-28" />
+        </div>
+
         {/* Card do Formulário de Login */}
         <Card className="w-full">
           <h2 className="text-2xl font-bold text-text-primary">Entrar</h2>
@@ -115,7 +121,7 @@ export function Login() {
               <span className="rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-bold text-white uppercase">
                 Inscrições Abertas
               </span>
-              <span className="text-xs font-bold text-primary">PSE 20{currentEdition}</span>
+              <span className="text-xs font-bold text-primary">{currentEditionName}</span>
             </div>
             <h3 className="mt-2 text-lg font-bold text-text-primary">
               Quer fazer parte da nossa equipe?
@@ -123,9 +129,9 @@ export function Login() {
             <p className="mt-1 text-xs text-text-secondary">
               Inscreva-se no Processo Seletivo e venha transformar ideias em projetos reais.
             </p>
-            <Button 
-              type="button" 
-              className="mt-3 text-xs font-bold" 
+            <Button
+              type="button"
+              className="mt-3 text-xs font-bold"
               onClick={() => navigate('/signup')}
             >
               Quero me Inscrever 🚀
@@ -140,13 +146,13 @@ export function Login() {
               <span className="rounded-full bg-surface-muted border border-border px-2.5 py-0.5 text-[10px] font-bold text-text-secondary uppercase">
                 Inscrições Encerradas
               </span>
-              <span className="text-xs font-bold text-text-secondary">PSE 20{currentEdition}</span>
+              {currentEditionName && (<span className="text-xs font-bold text-text-secondary">{currentEditionName}</span>)}
             </div>
             <h3 className="mt-2 text-base font-bold text-text-primary">
-              Período de Inscrições Finalizado
+              Período de Inscrições para o PSE Finalizado
             </h3>
             <p className="mt-1 text-xs text-text-secondary leading-relaxed">
-              O período para novas candidaturas no PSE 20{currentEdition} foi encerrado. Candidatos já inscritos e membros da equipe podem acessar normalmente pelo formulário acima.
+              O período para novas candidaturas {currentEditionName ? `no ${currentEditionName}` : ''} foi encerrado. Candidatos já inscritos e membros da equipe podem acessar normalmente pelo formulário acima.
             </p>
           </div>
         )}

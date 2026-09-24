@@ -141,12 +141,14 @@ function TimelineStep({ step, isLast }) {
 
   const handleClick = () => {
     if (!step.route) return;
-    if (step.id === "application" && hasPermission(PERMISSIONS.VIEW_ADMIN)) {
+    if (step.id === "inscricao" && hasPermission(PERMISSIONS.VIEW_ADMIN)) {
       navigate("/pse/inscritos");
-    } else if (step.id === "group-dynamic" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+    } else if (step.id === "dinamica" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
       navigate("/admin/dinamicas");
-    } else if (step.id === "interview" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+    } else if (step.id === "entrevista" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
       navigate("/admin/entrevistas");
+    } else if (step.id === "case" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+      navigate("/admin/case");
     } else {
       navigate(step.route);
     }
@@ -224,30 +226,38 @@ export function CandidateProgressCard({
   className = "",
 }) {
   const navigate = useNavigate();
-  const { hasPermission, activeStageId } = useAuth();
+  const { hasPermission } = useAuth();
 
-  // Recalcula o status de cada etapa baseado na etapa ativa selecionada pelo Admin no AuthContext
-  const activeIndex = initialSteps.findIndex((s) => s.id === (activeStageId || "group-dynamic"));
-  const steps = initialSteps.map((step, idx) => {
-    if (idx < activeIndex) {
-      return { ...step, status: "completed" };
-    }
-    if (idx === activeIndex) {
-      return { ...step, status: "current" };
-    }
-    return { ...step, status: "upcoming" };
-  });
+  // Utiliza as etapas exatas que vieram da HomePage, confiando no status enviado
+  const steps = initialSteps;
 
   const completedSteps = steps.filter(
     (step) => step.status === "completed",
   ).length;
+
   const currentStep =
     steps.find((step) => step.status === "current") ??
     steps.find((step) => step.status === "upcoming") ??
     null;
 
-  // Cálculo exato em passos de 25% (25%, 50%, 75%, 100%)
-  const progressValue = activeIndex >= 0 ? Math.round(((activeIndex + 1) / steps.length) * 100) : 25;
+  // Cálculo da porcentagem baseado puramente no status das etapas fornecidas
+  const currentIdx = steps.findIndex((step) => step.status === "current");
+  
+  let progressValue = 0;
+  if (steps.length > 0) {
+    if (currentIdx >= 0) {
+      // Etapa em andamento -> progresso inclui ela
+      progressValue = Math.round(((currentIdx + 1) / steps.length) * 100);
+    } else if (completedSteps === steps.length) {
+      // Tudo concluído
+      progressValue = 100;
+    } else if (completedSteps > 0) {
+      // Parado no meio do caminho sem nada em andamento
+      progressValue = Math.round((completedSteps / steps.length) * 100);
+    } else {
+      progressValue = 0;
+    }
+  }
 
   const handleOpenStep = () => {
     if (!currentStep?.route) {

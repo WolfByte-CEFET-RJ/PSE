@@ -56,38 +56,51 @@ export function TraineeInterviewPage() {
   // Buscar slots de entrevista reais do Firestore
   useEffect(() => {
     async function fetchSlots() {
-      if (!activePse || !user) return;
-      const q = query(
-        collection(db, 'interview_slots'),
-        where('edition', '==', activePse.edition)
-      );
-      const snap = await getDocs(q);
-      const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setSlots(data);
-      
-      const mySlot = data.find(s => s.candidateId === user.uid);
-      
-      const resqQ = query(
-        collection(db, 'reschedule_requests'),
-        where('edition', '==', activePse.edition),
-        where('candidateId', '==', user.uid),
-        where('stageType', '==', 'interview')
-      );
-      const resqSnap = await getDocs(resqQ);
-      const activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
-      
-      if (activeReschedules.length > 0) {
-         setBookingStatus("aguardando_gestor");
-         setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
-         if (mySlot) setConfirmedSlotId(mySlot.id);
-      } else if (mySlot) {
-         setBookingStatus("confirmado");
-         setConfirmedSlotId(mySlot.id);
-      } else {
-         setBookingStatus("nao_agendado");
+      if (!activePse || !user) {
+        setLoading(false);
+        return;
       }
-      
-      setLoading(false);
+      try {
+        const q = query(
+          collection(db, 'interview_slots'),
+          where('edition', '==', activePse.edition)
+        );
+        const snap = await getDocs(q);
+        const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setSlots(data);
+        
+        const mySlot = data.find(s => s.candidateId === user.id);
+        
+        // Query com múltiplos filtros — pode exigir índice composto no Firestore
+        let activeReschedules = [];
+        try {
+          const resqQ = query(
+            collection(db, 'reschedule_requests'),
+            where('edition', '==', activePse.edition),
+            where('candidateId', '==', user.id),
+            where('stageType', '==', 'interview')
+          );
+          const resqSnap = await getDocs(resqQ);
+          activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
+        } catch (indexErr) {
+          console.warn('[TraineeInterview] Query de remarcações falhou (pode precisar de índice no Firestore):', indexErr.message);
+        }
+        
+        if (activeReschedules.length > 0) {
+           setBookingStatus("aguardando_gestor");
+           setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
+           if (mySlot) setConfirmedSlotId(mySlot.id);
+        } else if (mySlot) {
+           setBookingStatus("confirmado");
+           setConfirmedSlotId(mySlot.id);
+        } else {
+           setBookingStatus("nao_agendado");
+        }
+      } catch (err) {
+        console.error('[TraineeInterview] Erro ao buscar slots:', err);
+      } finally {
+        setLoading(false);
+      }
     }
     fetchSlots();
   }, [activePse, user]);
@@ -95,7 +108,7 @@ export function TraineeInterviewPage() {
   const handleConfirmBooking = async (slotId) => {
     try {
       const slotRef = doc(db, 'interview_slots', slotId);
-      await updateDoc(slotRef, { candidateId: user.uid });
+      await updateDoc(slotRef, { candidateId: user.id });
       setConfirmedSlotId(slotId);
       setBookingStatus("confirmado");
     } catch(e) {
@@ -108,7 +121,7 @@ export function TraineeInterviewPage() {
     try {
       await addDoc(collection(db, 'reschedule_requests'), {
         edition: activePse.edition,
-        candidateId: user.uid,
+        candidateId: user.id,
         stageType: "interview",
         currentSlotId: confirmedSlotId,
         requestedSlotId: newSlot.id,
