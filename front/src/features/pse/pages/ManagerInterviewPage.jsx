@@ -74,7 +74,7 @@ export function ManagerInterviewPage() {
         const slotsData = await getInterviewSlotsByEdition(activePse.edition);
         setSlots(slotsData);
       } catch (err) {
-        console.warn('[ManagerInterview] Erro ao carregar slots de entrevista:', err);
+        // console.warn('[ManagerInterview] Erro ao carregar slots de entrevista:', err);
       }
 
       // 2. Buscar templates de perguntas (isolado)
@@ -82,7 +82,7 @@ export function ManagerInterviewPage() {
         const templatesData = await getTemplates();
         setQuestions(templatesData);
       } catch (err) {
-        console.warn('[ManagerInterview] Erro ao carregar templates de perguntas:', err);
+        // console.warn('[ManagerInterview] Erro ao carregar templates de perguntas:', err);
       }
 
       // 3. Buscar candidatos na etapa de entrevista (isolado - prioridade da aprovação)
@@ -121,7 +121,7 @@ export function ManagerInterviewPage() {
         );
         setInterviewApplicants(enriched);
       } catch (err) {
-        console.error('[ManagerInterview] Erro ao carregar candidatos da entrevista:', err);
+        // console.error('[ManagerInterview] Erro ao carregar candidatos da entrevista:', err);
       } finally {
         setLoading(false);
       }
@@ -228,6 +228,12 @@ export function ManagerInterviewPage() {
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
       await updateDoc(doc(db, 'applications', id), { status: newStatus });
+      if (newStatus === 'reprovado') {
+        const applicantUserId = interviewApplicants.find(a => a.id === id)?.userId;
+        if (applicantUserId) {
+          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+        }
+      }
       setInterviewApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
@@ -239,7 +245,7 @@ export function ManagerInterviewPage() {
       };
       showToast(labels[newStatus] || "Status atualizado!");
     } catch (err) {
-      console.error('[ManagerInterview] Erro ao salvar status:', err);
+      // console.error('[ManagerInterview] Erro ao salvar status:', err);
       showToast("❌ Erro ao salvar decisão no banco de dados.");
     }
   };
@@ -252,7 +258,7 @@ export function ManagerInterviewPage() {
     try {
       await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
     } catch (err) {
-      console.warn('[ManagerInterview] Erro ao salvar observação:', err);
+      // console.warn('[ManagerInterview] Erro ao salvar observação:', err);
     }
   };
 
@@ -292,7 +298,7 @@ export function ManagerInterviewPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -431,7 +437,7 @@ export function ManagerInterviewPage() {
         {/* ABA 2: CRUD DE PERGUNTAS DO FORMULÁRIO */}
         {activeTab === "perguntas" && (
           <div className="flex flex-col gap-5">
-            
+
             {/* Header da Seção CRUD + Botão de Nova Pergunta */}
             <div className="flex items-center justify-between">
               <div>
@@ -552,7 +558,7 @@ export function ManagerInterviewPage() {
         {/* CONTEÚDO DA ABA 3: APROVAÇÃO DE TRAINEES NA ETAPA DE ENTREVISTAS */}
         {activeTab === "aprovacao" && (
           <div className="flex flex-col gap-5">
-            
+
             {/* DIDÁTICO: Banner do Gate de Transição de Etapa (Entrevistas -> Case) */}
             <Card className={`p-5 transition-all duration-200 border-2 ${isGateUnlocked ? "border-success bg-success-light/20" : "border-warning/60 bg-warning-light/20"}`}>
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -567,15 +573,15 @@ export function ManagerInterviewPage() {
                     {interviewApplicants.length === 0
                       ? "Nenhum trainee está na etapa de Entrevistas no momento."
                       : isGateUnlocked
-                      ? "✨ Todos os candidatos entrevistados possuem uma decisão registrada!"
-                      : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
+                        ? "✨ Todos os candidatos entrevistados possuem uma decisão registrada!"
+                        : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
                   </h3>
                   <p className="text-xs text-text-secondary mt-0.5">
                     {interviewApplicants.length === 0
                       ? "Conclua e avance os candidatos da Etapa de Dinâmica através do Painel Admin para que apareçam aqui."
                       : isGateUnlocked
-                      ? "O Admin pode avançar para a Etapa 4 (Case Prático & Capacitações)."
-                      : "Defina o status (Aprovado, Reprovado ou Desistiu) de cada candidato para liberar a próxima etapa."}
+                        ? "O Admin pode avançar para a Etapa 4 (Case Prático & Capacitações)."
+                        : "Defina o status (Aprovado, Reprovado ou Desistiu) de cada candidato para liberar a próxima etapa."}
                   </p>
                 </div>
 
@@ -799,17 +805,17 @@ export function ManagerInterviewPage() {
                       const qList = (ev.questionAnswers && ev.questionAnswers.length > 0)
                         ? ev.questionAnswers
                         : [
-                            {
-                              question: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
-                              category: "Alinhamento",
-                              answer: ev.parecer || "Quero aplicar meus conhecimentos de código e engenharia em projetos reais do Ramo e atuar com desenvolvimento prático."
-                            },
-                            {
-                              question: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
-                              category: "Disponibilidade",
-                              answer: "Tenho disponibilidade de 10 a 12 horas semanais livres para o PSE."
-                            }
-                          ];
+                          {
+                            question: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
+                            category: "Alinhamento",
+                            answer: ev.parecer || "Quero aplicar meus conhecimentos de código e engenharia em projetos reais do Ramo e atuar com desenvolvimento prático."
+                          },
+                          {
+                            question: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
+                            category: "Disponibilidade",
+                            answer: "Tenho disponibilidade de 10 a 12 horas semanais livres para o PSE."
+                          }
+                        ];
 
                       return (
                         <div className="space-y-2.5">

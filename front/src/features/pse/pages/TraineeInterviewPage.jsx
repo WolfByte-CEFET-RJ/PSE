@@ -83,7 +83,7 @@ export function TraineeInterviewPage() {
           const resqSnap = await getDocs(resqQ);
           activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
         } catch (indexErr) {
-          console.warn('[TraineeInterview] Query de remarcações falhou (pode precisar de índice no Firestore):', indexErr.message);
+          // console.warn('[TraineeInterview] Query de remarcações falhou (pode precisar de índice no Firestore):', indexErr.message);
         }
         
         if (activeReschedules.length > 0) {
@@ -97,7 +97,7 @@ export function TraineeInterviewPage() {
            setBookingStatus("nao_agendado");
         }
       } catch (err) {
-        console.error('[TraineeInterview] Erro ao buscar slots:', err);
+        // console.error('[TraineeInterview] Erro ao buscar slots:', err);
       } finally {
         setLoading(false);
       }
@@ -112,7 +112,7 @@ export function TraineeInterviewPage() {
       setConfirmedSlotId(slotId);
       setBookingStatus("confirmado");
     } catch(e) {
-      console.error(e);
+      // console.error(e);
       alert("Erro ao agendar horário.");
     }
   };
@@ -132,7 +132,7 @@ export function TraineeInterviewPage() {
       setPendingReschedule({ newSlot, justification });
       setBookingStatus("aguardando_gestor");
     } catch(e) {
-      console.error(e);
+      // console.error(e);
       alert("Erro ao solicitar remarcação.");
     }
   };

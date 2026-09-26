@@ -16,7 +16,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 // useEffect: executa código quando o componente é montado (iniciado)
 
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 // onAuthStateChanged: "vigia" que avisa quando o estado de login muda
 
 import { doc, getDoc } from 'firebase/firestore';
@@ -52,7 +52,7 @@ export function AuthProvider({ children }) {
       const pse = await getActivePse();
       setActivePse(pse);
     } catch (err) {
-      console.error("[AuthContext] Erro ao carregar PSE:", err);
+      // console.error("[AuthContext] Erro ao carregar PSE:", err);
     }
   };
 
@@ -75,6 +75,23 @@ export function AuthProvider({ children }) {
           // Perfil encontrado no banco! Pega os dados.
           let perfil = docSnap.data();
 
+          // NOVO: A Trava de Bloqueio!
+          if (perfil.pseStatus === 'bloqueado') {
+            // Só deixamos passar se DUAS condições forem verdadeiras ao mesmo tempo:
+            //   1. A flag 'isReenrolling' existe no sessionStorage
+            //   2. O usuário está LITERALMENTE na tela de /signup (não em /login ou /home)
+            //
+            // Se alguém forjar a flag no console e tentar entrar por /login,
+            // a condição abaixo falhará na parte do pathname e ele será expulso.
+            const isNaTelaDeCadastro = window.location.pathname === '/signup';
+            const flagAtiva = sessionStorage.getItem('isReenrolling') === 'true';
+
+            if (!(flagAtiva && isNaTelaDeCadastro)) {
+              await signOut(auth); // Desloga o usuário a força
+              return; // Interrompe o resto do código
+            }
+          }
+
           // Sincroniza o e-mail: se o usuário confirmou a alteração de e-mail no Firebase Auth,
           // atualiza no Firestore para manter a consistência.
           if (firebaseUser.email && firebaseUser.email !== perfil.email) {
@@ -85,19 +102,20 @@ export function AuthProvider({ children }) {
 
           // Atualiza o estado global com os dados REAIS do usuário
           setUser({
-            id:             firebaseUser.uid,
-            name:           perfil.nome,
-            email:          perfil.email,
-            matricula:      perfil.matricula,
-            telefone:       perfil.telefone,
-            teams:          perfil.equipes  ?? [],
-            genero:         perfil.genero,
-            pcd:            perfil.pcd,
+            id: firebaseUser.uid,
+            name: perfil.nome,
+            pseStatus: perfil.pseStatus ?? null,
+            email: perfil.email,
+            matricula: perfil.matricula,
+            telefone: perfil.telefone,
+            teams: perfil.equipes ?? [],
+            genero: perfil.genero,
+            pcd: perfil.pcd,
             neurodivergente: perfil.neurodivergente,
-            cargo:          perfil.cargo,
-            status:         perfil.status,
-            photoURL:       perfil.photoURL ?? null,
-            criadoEm:       perfil.criadoEm ?? null,
+            cargo: perfil.cargo,
+            status: perfil.status,
+            photoURL: perfil.photoURL ?? null,
+            criadoEm: perfil.criadoEm ?? null,
           });
 
           // Define o cargo real do usuário no sistema RBAC
@@ -105,9 +123,12 @@ export function AuthProvider({ children }) {
           setCurrentRole(perfil.cargo ?? ROLES.TRAINEE);
         } else {
           // UID existe no Auth mas não tem perfil no Firestore.
-          // Situação rara (ex: o documento foi deletado manualmente).
-          console.warn('[AuthContext] Usuário autenticado mas sem perfil no Firestore!');
-          setUser(null);
+          // Isso é NORMAL durante o cadastro! O Firebase Auth cria o login
+          // instantaneamente, mas o setDoc(users) ainda está sendo escrito.
+          // Aguardamos sem fazer nada — o onAuthStateChanged vai disparar
+          // novamente assim que o perfil for criado.
+          // console.warn('[AuthContext] Perfil ainda não existe no Firestore. Aguardando criação...');
+          // NÃO limpamos o user aqui para não interromper o fluxo de cadastro.
         }
       } else {
         // 🔴 Ninguém logado (ou acabou de fazer logout)
@@ -153,9 +174,9 @@ export function AuthProvider({ children }) {
   const switchRole = (newRole) => {
     if (ROLES[newRole.toUpperCase()] || Object.values(ROLES).includes(newRole)) {
       setCurrentRole(newRole);
-      console.log(`[RBAC] Perfil alterado com sucesso para: ${newRole}`);
+      // console.log(`[RBAC] Perfil alterado com sucesso para: ${newRole}`);
     } else {
-      console.warn(`[RBAC] Cargo inválido tentado: ${newRole}`);
+      // console.warn(`[RBAC] Cargo inválido tentado: ${newRole}`);
     }
   };
 

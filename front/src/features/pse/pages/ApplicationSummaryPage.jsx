@@ -247,7 +247,7 @@ export function ApplicationSummaryPage() {
       
       setTimeout(() => setSavedSuccess(false), 10000);
     } catch (err) {
-      console.error('[ApplicationSummary] Erro ao salvar:', err);
+      // console.error('[ApplicationSummary] Erro ao salvar:', err);
       if (err.code === 'auth/requires-recent-login') {
         setSaveError('Para alterar o e-mail, faça logout e login novamente.');
       } else if (err.code === 'auth/email-already-in-use') {

@@ -51,7 +51,7 @@ export function TraineeCasePage() {
           setApplication(snap.docs[0].data());
         }
       } catch (err) {
-        console.error("[TraineeCase] Erro ao buscar dados do Case:", err);
+        // console.error("[TraineeCase] Erro ao buscar dados do Case:", err);
       } finally {
         setLoading(false);
       }

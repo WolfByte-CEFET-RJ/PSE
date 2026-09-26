@@ -78,7 +78,7 @@ export function ManagerDynamicPage() {
         const sessionsData = await getSessionsByEdition(activePse.edition);
         setSessions(sessionsData);
       } catch (err) {
-        console.warn('[ManagerDynamic] Erro ao carregar sessões de dinâmica:', err);
+        // console.warn('[ManagerDynamic] Erro ao carregar sessões de dinâmica:', err);
       }
 
       // 2. Buscar solicitações de remarcação (isolado - falhas de permissão não travam a tela)
@@ -90,7 +90,7 @@ export function ManagerDynamicPage() {
         const reschedSnap = await getDocs(reschedQ);
         setReschedules(reschedSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       } catch (err) {
-        console.warn('[ManagerDynamic] Aviso ao buscar remarcações (verifique firestore.rules):', err);
+        // console.warn('[ManagerDynamic] Aviso ao buscar remarcações (verifique firestore.rules):', err);
       }
 
       // 3. Buscar candidatos na etapa de dinâmica (isolado - prioridade máxima da aba de aprovação)
@@ -129,7 +129,7 @@ export function ManagerDynamicPage() {
         );
         setDynamicApplicants(enriched);
       } catch (err) {
-        console.error('[ManagerDynamic] Erro ao carregar candidatos da dinâmica:', err);
+        // console.error('[ManagerDynamic] Erro ao carregar candidatos da dinâmica:', err);
       } finally {
         setLoading(false);
       }
@@ -158,14 +158,14 @@ export function ManagerDynamicPage() {
       setSessions((prev) => [{ id: docRef.id, ...sessionData }, ...prev]);
       showToast(`✨ Dinâmica "${newSession.date}" criada com sucesso!`);
     } catch (err) {
-      console.error("Erro ao criar dinâmica", err);
+      // console.error("Erro ao criar dinâmica", err);
       showToast("❌ Erro ao salvar dinâmica no banco de dados.");
     }
   };
 
   const handleAcceptReschedule = async (req) => {
     if (!req?.id || !req?.currentSlotId || !req?.requestedSlotId || !req?.candidateId) {
-      console.error("Dados incompletos no objeto req:", req);
+      // console.error("Dados incompletos no objeto req:", req);
       alert("Erro: Dados do pedido incompletos.");
       return;
     }
@@ -191,7 +191,7 @@ export function ManagerDynamicPage() {
 
       showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
     } catch (error) {
-      console.error("Erro ao aprovar:", error);
+      // console.error("Erro ao aprovar:", error);
       showToast("❌ Erro ao atualizar o banco de dados.");
     }
   };
@@ -210,7 +210,7 @@ export function ManagerDynamicPage() {
 
       showToast("❌ Solicitação de remarcação recusada.");
     } catch (error) {
-      console.error("Erro ao recusar:", error);
+      // console.error("Erro ao recusar:", error);
       showToast("❌ Erro ao atualizar o banco de dados.");
     }
   };
@@ -221,6 +221,12 @@ export function ManagerDynamicPage() {
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
       await updateDoc(doc(db, 'applications', id), { status: newStatus });
+      if (newStatus === 'reprovado') {
+        const applicantUserId = dynamicApplicants.find(a => a.id === id)?.userId;
+        if (applicantUserId) {
+          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+        }
+      }
       setDynamicApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
@@ -232,7 +238,7 @@ export function ManagerDynamicPage() {
       };
       showToast(labels[newStatus] || "Status atualizado!");
     } catch (err) {
-      console.error('[ManagerDynamic] Erro ao atualizar status:', err);
+      // console.error('[ManagerDynamic] Erro ao atualizar status:', err);
       showToast("❌ Erro ao salvar decisão no banco de dados.");
     }
   };
@@ -245,7 +251,7 @@ export function ManagerDynamicPage() {
     try {
       await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
     } catch (err) {
-      console.warn('[ManagerDynamic] Erro ao salvar observação:', err);
+      // console.warn('[ManagerDynamic] Erro ao salvar observação:', err);
     }
   };
 

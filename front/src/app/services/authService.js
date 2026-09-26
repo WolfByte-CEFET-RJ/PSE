@@ -47,47 +47,75 @@ import { auth, db, storage } from './firebase';
 //   4. Retorna o usuário criado (ou lança um erro se falhar)
 // ─────────────────────────────────────────────────────────────
 export async function cadastrarUsuario(dados) {
-  // Passo 0: Verifica se a matrícula já está em uso na Tabela Espelho.
-  // Faz a leitura direta do documento da matrícula. Muito mais rápido e seguro!
+  // Passo 1: Verifica se a matrícula já está em uso na Tabela Espelho.
   const matriculaRef = doc(db, 'public_matriculas', dados.matricula);
   const matriculaSnap = await getDoc(matriculaRef);
 
+  let isReenrollment = false;
+  let uid = null;
+
   if (matriculaSnap.exists()) {
-    // Lança erro com código customizado (tratado no ERROS_FIREBASE abaixo)
-    const erro = new Error('Matrícula já cadastrada.');
-    erro.code = 'auth/matricula-duplicada';
-    throw erro;
+    // Passo 2: Matrícula existe. Faz login para confirmar identidade e ganhar permissão de leitura.
+    // A flag 'isReenrolling' avisa ao AuthContext para não expulsar o usuário bloqueado
+    // enquanto o cadastro ainda está em andamento (evita race condition).
+    try {
+      sessionStorage.setItem('isReenrolling', 'true');
+
+      const credencial = await signInWithEmailAndPassword(auth, dados.email, dados.password);
+      uid = credencial.user.uid;
+
+      const existingUserSnap = await getDoc(doc(db, 'users', uid));
+      const existingStatus = existingUserSnap.data()?.pseStatus;
+
+      if (existingStatus === 'bloqueado') {
+        // Re-inscrição detectada: limpa o bloqueio e atualiza os dados pessoais
+        isReenrollment = true;
+        await updateDoc(doc(db, 'users', uid), {
+          nome: dados.name,
+          telefone: dados.telefone,
+          genero: dados.genero,
+          dataNascimento: dados.dataNascimento,
+          pcd: dados.pcd === 'sim',
+          neurodivergente: dados.neurodivergente,
+          pseStatus: null
+        });
+      } else {
+        const erro = new Error('Matrícula já cadastrada e em uso ativo.');
+        erro.code = 'auth/matricula-duplicada';
+        throw erro;
+      }
+    } catch (err) {
+      sessionStorage.removeItem('isReenrolling');
+      if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+        err.code = 'auth/wrong-password';
+      }
+      throw err;
+    }
   }
 
-  // Passo 1: Cria a conta com e-mail e senha.
-  // O Firebase criptografa a senha automaticamente — você NUNCA vê ela salva!
-  const credencial = await createUserWithEmailAndPassword(
-    auth,
-    dados.email,
-    dados.password
-  );
+  if (!isReenrollment) {
+    // Passo 3: Matrícula nova — cria conta no Firebase Auth e perfil no Firestore.
+    const credencial = await createUserWithEmailAndPassword(auth, dados.email, dados.password);
+    uid = credencial.user.uid;
 
-  // Passo 2: Pega o UID único gerado pelo Firebase para esse usuário.
-  // Exemplo de UID: "k8J9a2m1xyzABCDEF123"
-  const uid = credencial.user.uid;
+    await setDoc(doc(db, 'users', uid), {
+      nome: dados.name,
+      email: dados.email,
+      matricula: dados.matricula,
+      telefone: dados.telefone,
+      equipes: [],
+      genero: dados.genero,
+      dataNascimento: dados.dataNascimento,
+      pcd: dados.pcd === 'sim',
+      neurodivergente: dados.neurodivergente,
+      cargo: 'trainee',
+      pseHistory: [],
+      criadoEm: serverTimestamp(),
+    });
+  }
 
-  // Passo 3: Salva o perfil completo na coleção "users" do Firestore.
-  // doc(db, 'users', uid) → "na coleção 'users', documento com ID = uid"
-  await setDoc(doc(db, 'users', uid), {
-    nome: dados.name,
-    email: dados.email,
-    matricula: dados.matricula,
-    telefone: dados.telefone,
-    equipes: [],
-    genero: dados.genero,
-    dataNascimento: dados.dataNascimento,
-    pcd: dados.pcd === 'sim',
-    neurodivergente: dados.neurodivergente,
-    cargo: 'trainee',
-    pseHistory: [],
-    criadoEm: serverTimestamp(),
-  });
-
+  // Passo 4: Cria a inscrição (application) para o PSE atual.
+  // Válido para ambos os fluxos: novo cadastro e re-inscrição.
   const appRef = doc(collection(db, 'applications'));
   await setDoc(appRef, {
     userId: uid,
@@ -100,7 +128,7 @@ export async function cadastrarUsuario(dados) {
     inscritoEm: serverTimestamp()
   });
 
-  // A foto é opcional, mas esta notificação orienta o novo participante.
+  // Passo 5: Notificação de boas-vindas (opcional, mas orienta o candidato).
   await setDoc(doc(db, 'users', uid, 'notifications', 'profile-photo-recommendation'), {
     title: 'Complete seu perfil',
     description: 'É recomendável adicionar uma foto de perfil para as próximas etapas do processo seletivo, mas isso não é obrigatório.',
@@ -111,14 +139,13 @@ export async function cadastrarUsuario(dados) {
     createdAt: serverTimestamp(),
   });
 
-  // Salva a matrícula na tabela espelho para "trancar" essa matrícula
+  // Passo 6: Registra a matrícula na tabela espelho para evitar cadastros duplicados.
   await setDoc(doc(db, 'public_matriculas', dados.matricula), {
     userId: uid,
     criadoEm: serverTimestamp()
   });
 
-  // Passo 4: Retorna os dados do usuário recém-criado
-  return credencial.user;
+  sessionStorage.removeItem('isReenrolling');
 }
 
 // ─────────────────────────────────────────────────────────────

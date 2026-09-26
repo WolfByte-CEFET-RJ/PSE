@@ -75,7 +75,7 @@ export function ApplicantsListPage() {
               if (perfil.cargo === 'admin') return null;
             }
           } catch (e) {
-            console.warn('[ApplicantsList] Erro ao buscar perfil:', e);
+            // console.warn('[ApplicantsList] Erro ao buscar perfil:', e);
           }
 
           const nome = perfil.nome ?? 'Sem nome';
@@ -111,11 +111,18 @@ export function ApplicantsListPage() {
   const handleStatusChange = async (appId, newStatus) => {
     try {
       await updateDoc(doc(db, 'applications', appId), { status: newStatus });
+      if (newStatus === 'reprovado') {
+        // Pega o userId do candidato que está sendo alterado
+        const applicantUserId = applicants.find(a => a.id === appId)?.userId;
+        if (applicantUserId) {
+          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+        }
+      }
       setApplicants((prev) =>
         prev.map((a) => (a.id === appId ? { ...a, status: newStatus } : a))
       );
     } catch (err) {
-      console.error('[ApplicantsList] Erro ao atualizar status:', err);
+      // console.error('[ApplicantsList] Erro ao atualizar status:', err);
     }
   };
 

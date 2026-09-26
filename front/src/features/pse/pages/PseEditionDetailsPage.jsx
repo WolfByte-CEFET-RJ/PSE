@@ -126,7 +126,7 @@ export function PseEditionDetailsPage() {
           participantes,
         });
       } catch (err) {
-        console.error('[PseEditionDetails] Erro:', err);
+        // console.error('[PseEditionDetails] Erro:', err);
       } finally {
         setLoading(false);
       }

@@ -29,7 +29,7 @@ export class ErrorBoundary extends React.Component {
 
   // Registra o erro no console com informações adicionais
   componentDidCatch(error, errorInfo) {
-    console.error('[ErrorBoundary] Erro capturado na árvore de componentes:', error, errorInfo);
+    // console.error('[ErrorBoundary] Erro capturado na árvore de componentes:', error, errorInfo);
   }
 
   handleReset = () => {
