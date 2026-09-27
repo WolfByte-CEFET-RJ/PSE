@@ -24,7 +24,7 @@ export function AdminTrainingFirestorePage() {
 
   useEffect(() => {
     getTrainings().then(setTrainings).catch((loadError) => {
-      console.error("Não foi possível carregar as capacitações.", loadError);
+      // console.error("Não foi possível carregar as capacitações.", loadError);
       setError("Não foi possível carregar as capacitações.");
     });
   }, []);
@@ -40,7 +40,7 @@ export function AdminTrainingFirestorePage() {
       setOpen(false);
       reset();
     } catch (saveError) {
-      console.error("Não foi possível criar a capacitação.", saveError);
+      // console.error("Não foi possível criar a capacitação.", saveError);
       setError("Não foi possível criar a capacitação. Tente novamente.");
     } finally {
       setSaving(false);

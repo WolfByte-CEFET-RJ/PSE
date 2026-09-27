@@ -113,7 +113,7 @@ export function DynamicExecutionPage() {
         });
         setEvaluators(evaluatorsData);
       } catch (err) {
-        console.error('[DynamicExecution] Erro ao carregar dados:', err);
+        // console.error('[DynamicExecution] Erro ao carregar dados:', err);
       } finally {
         setLoading(false);
       }

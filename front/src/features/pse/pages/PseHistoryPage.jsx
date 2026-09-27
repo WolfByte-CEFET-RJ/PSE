@@ -83,7 +83,7 @@ export function PseHistoryPage() {
         });
         setEditions(data);
       } catch (err) {
-        console.error('[PseHistory] Erro ao carregar edições:', err);
+        // console.error('[PseHistory] Erro ao carregar edições:', err);
       } finally {
         setLoading(false);
       }

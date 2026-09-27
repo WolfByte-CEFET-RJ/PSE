@@ -29,7 +29,9 @@ export function NotificationsPage() {
           actions: null,
         })));
       })
-      .catch((error) => console.error("Não foi possível carregar suas notificações.", error));
+      .catch((_error) => {
+        // console.error("Não foi possível carregar suas notificações.", _error);
+      });
 
     return () => { active = false; };
   }, [user?.id]);

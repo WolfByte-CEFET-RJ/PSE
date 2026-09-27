@@ -25,7 +25,7 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
         const validLeaders = allUsers.filter(u => u.cargo && u.cargo !== "trainee");
         setLeaders(validLeaders);
       } catch (err) {
-        console.error("Erro ao buscar líderes", err);
+        // console.error("Erro ao buscar líderes", err);
       } finally {
         setLoadingLeaders(false);
       }

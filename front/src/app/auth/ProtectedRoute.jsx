@@ -11,7 +11,7 @@ export function ProtectedRoute({ permission, children, redirectTo = '/login' }) 
 
   // Se precisa de uma permissão específica e não tem, redireciona para a home
   if (permission && !hasPermission(permission)) {
-    console.warn(`[RBAC] Acesso negado à rota protegida. Redirecionando para: /home`);
+    // console.warn(`[RBAC] Acesso negado à rota protegida. Redirecionando para: /home`);
     return <Navigate to="/home" replace />;
   }
 

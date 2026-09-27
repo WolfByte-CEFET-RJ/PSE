@@ -81,7 +81,7 @@ export function PseScheduleCard() {
       showFeedback(`PSE ${novoPse.edition} iniciado com sucesso!`);
       setIsStartModalOpen(false);
     } catch (err) {
-      console.error(err);
+      // console.error(err);
       alert("Erro ao iniciar PSE");
     } finally {
       setIsStarting(false);
@@ -100,7 +100,7 @@ export function PseScheduleCard() {
       showFeedback(`Nome/Edição salvos com sucesso!`);
       setIsEditingTitle(false);
     } catch (err) {
-      console.error(err);
+      // console.error(err);
       alert("Erro ao salvar alterações");
     } finally {
       setIsSavingTitle(false);
@@ -167,7 +167,7 @@ export function PseScheduleCard() {
       const targetStage = activePse.schedule.find((s) => s.id === pendingStageId);
       showFeedback(`Fase avancada para "${targetStage?.title}" — ${aprovadosSnap.size} candidato(s) movido(s)!`);
     } catch (err) {
-      console.error('[PseScheduleCard] Erro ao confirmar mudança de fase:', err);
+      // console.error('[PseScheduleCard] Erro ao confirmar mudança de fase:', err);
       showFeedback('Erro ao mudar de fase. Tente novamente.');
     } finally {
       setIsCheckingGate(false);
@@ -222,7 +222,7 @@ export function PseScheduleCard() {
       // Tudo certo! Ambas as condições foram atendidas: abre o modal de confirmação
       setIsCloseModalOpen(true);
     } catch (err) {
-      console.error('[PseScheduleCard] Erro ao validar trava de encerramento:', err);
+      // console.error('[PseScheduleCard] Erro ao validar trava de encerramento:', err);
       showFeedback('Erro ao verificar candidatos do Case. Tente novamente.');
     } finally {
       setIsCheckingCloseGate(false);
@@ -232,12 +232,18 @@ export function PseScheduleCard() {
   const handleClosePse = async () => {
     setIsClosing(true);
     try {
+      // 1. Marca a edição como fechada na coleção pse_editions
       await closePse(activePse.id);
+
+      // 2. Roda o script de limpeza e atualização de status 
+      const { fecharPSE } = await import('../../../../app/services/applicationService');
+      await fecharPSE(activePse.edition);
+
       await reloadPse();
       showFeedback(`PSE ${activePse.edition} encerrado com sucesso!`);
       setIsCloseModalOpen(false);
     } catch (err) {
-      console.error(err);
+      // console.error(err);
       alert("Erro ao encerrar PSE");
     } finally {
       setIsClosing(false);
@@ -254,26 +260,26 @@ export function PseScheduleCard() {
         <p className="text-sm text-text-secondary max-w-lg">
           No momento, não há nenhum processo seletivo em andamento na base de dados. Inicie um novo processo para disponibilizar a plataforma aos Trainees.
         </p>
-        
+
         {!isStartModalOpen ? (
           <Button onClick={handleOpenStartModal}>🚀 Iniciar Novo PSE</Button>
         ) : (
           <div className="flex flex-col gap-3 items-center bg-white p-6 rounded-xl border border-border/80 shadow-xs w-full max-w-sm text-left">
             <span className="text-sm font-bold text-text-primary uppercase w-full">Configurações do Novo PSE</span>
-            
+
             <div className="w-full flex flex-col gap-1">
               <label className="text-[10px] font-bold text-text-secondary uppercase">Nome do Processo</label>
-              <input 
+              <input
                 className="w-full rounded-xl border border-border/60 bg-surface px-3 py-2 text-sm text-text-primary"
                 value={newPseName}
                 onChange={(e) => setNewPseName(e.target.value)}
                 placeholder="Ex: PSE IEEE CEFET 2026"
               />
             </div>
-            
+
             <div className="w-full flex flex-col gap-1 mb-2">
               <label className="text-[10px] font-bold text-text-secondary uppercase">Edição</label>
-              <input 
+              <input
                 className="w-full rounded-xl border border-border/60 bg-surface px-3 py-2 text-sm text-text-primary"
                 value={newPseEdition}
                 onChange={(e) => setNewPseEdition(e.target.value)}
@@ -316,7 +322,7 @@ export function PseScheduleCard() {
                 <h3 className="font-headline text-lg font-bold text-text-primary">
                   {activePse.nome ?? "Processo Seletivo"} <span className="text-primary">• Edição {activePse.edition}</span>
                 </h3>
-                <button 
+                <button
                   onClick={() => {
                     setEditPseName(activePse.nome || "");
                     setEditPseEdition(activePse.edition || "");
@@ -332,7 +338,7 @@ export function PseScheduleCard() {
             <div className="flex items-end gap-3 w-full bg-white p-3 rounded-xl border border-primary/20 shadow-xs">
               <div className="flex flex-col gap-1 flex-1">
                 <label className="text-[10px] font-bold text-text-secondary uppercase">Nome</label>
-                <input 
+                <input
                   className="rounded-xl border border-border/60 bg-surface px-3 py-1 text-sm font-bold w-full"
                   value={editPseName}
                   onChange={(e) => setEditPseName(e.target.value)}
@@ -340,7 +346,7 @@ export function PseScheduleCard() {
               </div>
               <div className="flex flex-col gap-1 w-24">
                 <label className="text-[10px] font-bold text-text-secondary uppercase">Edição</label>
-                <input 
+                <input
                   className="rounded-xl border border-border/60 bg-surface px-3 py-1 text-sm font-bold w-full"
                   value={editPseEdition}
                   onChange={(e) => setEditPseEdition(e.target.value)}
@@ -389,7 +395,7 @@ export function PseScheduleCard() {
             const isSelected = stage.id === activePse.activeStageId;
             const isNext = idx === currentStageIdx + 1;
             const isPast = idx < currentStageIdx;
-            
+
             // Só permite clicar se for a EXATA PRÓXIMA etapa e não estiver carregando
             const disabled = !isNext || isCheckingGate;
 
@@ -441,8 +447,8 @@ export function PseScheduleCard() {
             O encerramento é definitivo, arquiva os dados para o Histórico e encerra a edição atual.
           </p>
         </div>
-        <Button 
-          variant={isAtLastStage ? "danger" : "ghost"} 
+        <Button
+          variant={isAtLastStage ? "danger" : "ghost"}
           onClick={handleRequestClosePse}
           disabled={isCheckingCloseGate}
           className={!isAtLastStage ? "border border-border/80 text-text-muted opacity-70" : ""}
@@ -517,9 +523,9 @@ export function PseScheduleCard() {
             </div>
             <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
               <Button type="button" variant="ghost" onClick={() => setIsCloseModalOpen(false)}>Cancelar</Button>
-              <Button 
-                type="button" 
-                className="bg-red-600 hover:bg-red-700 text-white font-bold border-none" 
+              <Button
+                type="button"
+                className="bg-red-600 hover:bg-red-700 text-white font-bold border-none"
                 onClick={handleClosePse}
                 disabled={isClosing}
               >

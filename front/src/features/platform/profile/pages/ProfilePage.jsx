@@ -38,7 +38,7 @@ export const ProfilePage = () => {
       const photoURL = await atualizarFotoPerfil(user.id, file);
       setUser((currentUser) => ({ ...currentUser, photoURL }));
     } catch (error) {
-      console.error("Não foi possível atualizar a foto de perfil.", error);
+      // console.error("Não foi possível atualizar a foto de perfil.", error);
       setPhotoError("Não foi possível enviar a foto. Tente novamente.");
     } finally {
       setUploadingPhoto(false);

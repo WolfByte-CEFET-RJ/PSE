@@ -132,8 +132,13 @@ export function Signup() {
 
     } catch (erro) {
       // Traduz o erro técnico do Firebase para uma mensagem amigável em PT-BR
-      console.log(erro);
-      const mensagem = ERROS_FIREBASE[erro.code] || 'Erro ao criar conta. Tente novamente.';
+      // console.log(erro);
+      let mensagem = ERROS_FIREBASE[erro.code] || 'Erro ao criar conta. Tente novamente.';
+
+      // NOVO: Dica amigável para quem está tentando se re-inscrever
+      if (erro.code === 'auth/wrong-password') {
+        mensagem = "Identificamos que você já possui uma conta! Para se re-inscrever, a senha precisa ser a mesma da conta original. Caso não lembre, clique em 'Entrar' e vá em 'Esqueci minha senha'.";
+      }
       setFirebaseError(mensagem);
     } finally {
       // Sempre reativa o botão, seja sucesso ou erro

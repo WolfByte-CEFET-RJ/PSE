@@ -92,7 +92,7 @@ export function ManagerCasePage() {
 
         setCaseApplicants(enriched);
       } catch (err) {
-        console.error('[ManagerCase] Erro ao carregar dados do Case:', err);
+        // console.error('[ManagerCase] Erro ao carregar dados do Case:', err);
       } finally {
         setLoading(false);
       }
@@ -112,6 +112,12 @@ export function ManagerCasePage() {
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
       await updateDoc(doc(db, 'applications', id), { status: newStatus });
+      if (newStatus === 'reprovado') {
+        const applicantUserId = caseApplicants.find(a => a.id === id)?.userId;
+        if (applicantUserId) {
+          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+        }
+      }
       setCaseApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
@@ -123,7 +129,7 @@ export function ManagerCasePage() {
       };
       showToast(labels[newStatus] || "Status atualizado!");
     } catch (err) {
-      console.error('[ManagerCase] Erro ao atualizar status:', err);
+      // console.error('[ManagerCase] Erro ao atualizar status:', err);
       showToast("❌ Erro ao salvar decisão no banco de dados.");
     }
   };
@@ -136,7 +142,7 @@ export function ManagerCasePage() {
     try {
       await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
     } catch (err) {
-      console.warn('[ManagerCase] Erro ao salvar observação:', err);
+      // console.warn('[ManagerCase] Erro ao salvar observação:', err);
     }
   };
 
@@ -176,7 +182,7 @@ export function ManagerCasePage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -253,7 +259,7 @@ export function ManagerCasePage() {
         {/* CONTEÚDO DA ABA 1: APROVAÇÃO FINAL DE TRAINEES (RUMO A MEMBRO) */}
         {activeTab === "aprovacao" && (
           <div className="flex flex-col gap-5">
-            
+
             {/* Banner do Gate de Encerramento */}
             <Card className={`p-5 transition-all duration-200 border-2 ${isGateUnlocked ? "border-success bg-success-light/20" : "border-warning/60 bg-warning-light/20"}`}>
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

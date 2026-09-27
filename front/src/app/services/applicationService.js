@@ -41,7 +41,7 @@ export async function avancarEtapa(edition, etapaAtual, proximaEtapa) {
     where('etapaAtual', '==', etapaAtual),
     where('status', '==', 'aprovado')
   );
-  
+
   const snap = await getDocs(q);
   if (snap.empty) return 0;
 
@@ -65,17 +65,19 @@ export async function avancarEtapa(edition, etapaAtual, proximaEtapa) {
  */
 export async function fecharPSE(edition) {
   const batch = writeBatch(db);
-  
+
   // 1. Atualizar histórico nos usuários e marcar applications para deleção
   const appsQuery = query(collection(db, APPS_COL), where('edition', '==', edition));
   const appsSnap = await getDocs(appsQuery);
-  
+
   for (const applicationDoc of appsSnap.docs) {
     const appData = applicationDoc.data();
-    
+
     // Atualiza o histórico no usuário correspondente
     const userRef = doc(db, USERS_COL, appData.userId);
     const userSnap = await getDoc(userRef);
+
+
     if (userSnap.exists()) {
       const userData = userSnap.data();
       const currentHistory = userData.pseHistory || [];
@@ -85,23 +87,24 @@ export async function fecharPSE(edition) {
         lastStage: appData.etapaAtual,
         team: appData.equipeDesejada
       };
-      
+
       const updateData = {
         pseHistory: [...currentHistory, newHistoryItem]
       };
 
+      // COMO VAI FICAR:
       // Se passou da última etapa com sucesso, vira membro automaticamente
       if (appData.status === 'aprovado' && appData.etapaAtual === 'case') {
         updateData.cargo = 'membro';
-        
-        // (Opcional) Poderia também adicionar à equipe desejada
-        // const currentTeams = userData.teams || [];
-        // if (appData.equipeDesejada && !currentTeams.includes(appData.equipeDesejada)) {
-        //   updateData.teams = [...currentTeams, appData.equipeDesejada];
-        // }
+      } else {
+        // Qualquer outro candidato não-aprovado será totalmente bloqueado da plataforma
+        updateData.pseStatus = 'bloqueado';
       }
-      
       batch.update(userRef, updateData);
+
+
+    } else {
+      // console.warn(`[fecharPSE] Usuário não encontrado para a inscrição ${applicationDoc.id}. Pulando.`);
     }
 
     // Marca a inscrição para deletar
@@ -116,10 +119,10 @@ export async function fecharPSE(edition) {
   // 3. Limpar Sessões Dinâmicas e Subcoleções
   const dynSessQ = query(collection(db, 'dynamic_sessions'), where('edition', '==', edition));
   const dynSessSnap = await getDocs(dynSessQ);
-  
+
   for (const sessionDoc of dynSessSnap.docs) {
     const sessionId = sessionDoc.id;
-    
+
     // Deletar subcoleção groups
     const groupsSnap = await getDocs(collection(db, `dynamic_sessions/${sessionId}/groups`));
     groupsSnap.forEach(d => batch.delete(d.ref));

@@ -338,7 +338,7 @@ export function AgendaPage() {
       const trainings = await getTrainings();
       setTrainingOptions(trainings.map((training) => ({ value: training.id, label: training.title })));
     } catch (error) {
-      console.error("Não foi possível carregar as capacitações.", error);
+      // console.error("Não foi possível carregar as capacitações.", error);
       setTrainingOptions([]);
     }
   }
@@ -358,7 +358,7 @@ export function AgendaPage() {
         setSelectedDateKey(sortedEvents[0].dateKey);
       }
     } catch (error) {
-      console.error("Erro ao buscar agenda:", error);
+      // console.error("Erro ao buscar agenda:", error);
     }
   }
 
@@ -422,7 +422,7 @@ export function AgendaPage() {
           prev.map((item) => (item.id === eventToEdit.id ? { ...item, ...updatedData } : item))
         );
       } catch (err) {
-        console.error("Erro ao atualizar evento", err);
+        // console.error("Erro ao atualizar evento", err);
       }
     } else {
       // Cria novo evento
@@ -447,7 +447,7 @@ export function AgendaPage() {
         const created = await createAgendaEvent(newEventData);
         setAgendaItems((prev) => [...prev, created]);
       } catch (err) {
-        console.error("Erro ao criar evento", err);
+        // console.error("Erro ao criar evento", err);
       }
     }
     setIsTrainingModalOpen(false);

@@ -64,7 +64,6 @@ export function HomePage() {
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [needsEnrollment, setNeedsEnrollment] = useState(false);
-  const [isEnrolling, setIsEnrolling] = useState(false);
   const [latestApp, setLatestApp] = useState(null);
 
   useEffect(() => {
@@ -85,7 +84,7 @@ export function HomePage() {
           setLatestApp(allApps[0]);
         }
       } catch (err) {
-        console.error('[HomePage] Erro ao buscar última inscrição:', err);
+        // console.error('[HomePage] Erro ao buscar última inscrição:', err);
       } finally {
         setLoading(false);
       }
@@ -104,16 +103,16 @@ export function HomePage() {
 
     const fetchProgress = async () => {
       try {
-        if (user.cargo === 'admin' || user.cargo === 'gestor') {
+        if (user.role === 'admin' || user.role === 'gestor') {
           // Admin/Gestor "Passe Vip": simula uma inscrição que está sempre na etapa ativa do PSE
           // Gestores gerenciam o PSE, não participam dele como candidatos
           const steps = buildStepsFromApplication({
             etapaAtual: activePse.activeStageId,
             status: 'aprovado' // garante que a etapa atual esteja liberada para clique
           });
-          
+
           setProgressData({
-            title: user.cargo === 'admin' ? 'Visão Admin: PSE Ativo' : 'Visão Gestão: PSE Ativo',
+            title: user.role === 'admin' ? 'Visão Admin: PSE Ativo' : 'Visão Gestão: PSE Ativo',
             actionLabel: 'Visualizar etapa',
             steps,
             nextActivity: null,
@@ -122,7 +121,7 @@ export function HomePage() {
           return;
         }
 
-        if (user.cargo === 'membro') {
+        if (user.role === 'membro') {
           // Membros não precisam se inscrever no PSE
           setNeedsEnrollment(false);
           setLoading(false);
@@ -155,7 +154,7 @@ export function HomePage() {
           setNeedsEnrollment(true);
         }
       } catch (err) {
-        console.error('[HomePage] Erro ao buscar progresso:', err);
+        // console.error('[HomePage] Erro ao buscar progresso:', err);
       } finally {
         setLoading(false);
       }
@@ -163,30 +162,7 @@ export function HomePage() {
     fetchProgress();
   }, [user?.id, activePse]);
 
-  const handleReEnroll = async () => {
-    setIsEnrolling(true);
-    try {
-      const { setDoc, doc, collection, serverTimestamp } = await import('firebase/firestore');
-      const appRef = doc(collection(db, 'applications'));
-      await setDoc(appRef, {
-        userId: user.id,
-        edition: activePse.edition,
-        curso: user.curso || "", 
-        periodo: user.periodo || "",
-        equipeDesejada: "", // Pode pedir isso depois, mas inicia em branco
-        status: "pendente",
-        etapaAtual: "inscricao",
-        inscritoEm: serverTimestamp()
-      });
-      // Força a página a recarregar para pegar a nova aplicação
-      window.location.reload();
-    } catch (e) {
-      console.error("Erro ao realizar re-inscrição", e);
-      alert("Erro ao realizar inscrição. Tente novamente.");
-    } finally {
-      setIsEnrolling(false);
-    }
-  };
+
 
   const initials = (user?.nome ?? 'U')
     .split(' ')
@@ -209,15 +185,6 @@ export function HomePage() {
                 <span className="text-[10px] text-text-secondary uppercase font-bold tracking-wider">Edição {activePse.edition}</span>
               </div>
             </div>
-            {needsEnrollment && user?.cargo !== 'membro' && user?.cargo !== 'gestor' && (
-               <button 
-                onClick={handleReEnroll} 
-                disabled={isEnrolling}
-                className="mt-3 sm:mt-0 bg-primary text-white text-xs font-bold px-4 py-2 rounded-lg shadow-sm hover:bg-primary-dark transition-colors disabled:opacity-50"
-              >
-                {isEnrolling ? "Inscrevendo..." : "Inscreva-se nesta Edição!"}
-              </button>
-            )}
           </div>
         )}
 
@@ -230,13 +197,35 @@ export function HomePage() {
         <section className="grid gap-6">
           {loading ? (
             <p className="text-sm text-text-secondary animate-pulse text-center py-8">Carregando seu progresso...</p>
-          ) : user?.cargo === 'membro' ? (
+          ) : user?.pseStatus === 'reprovado' ? (
+            <div className="rounded-2xl border border-warning/30 bg-warning-light/20 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
+              <span className="text-5xl mt-2">💪</span>
+              <div>
+                <h3 className="text-2xl font-bold text-text-primary mt-1">Não foi dessa vez!</h3>
+                <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
+                  Você não avançou nesta edição do PSE. Mas a sua jornada não acaba aqui,
+                  fique de olho no próximo edital e tente novamente!
+                </p>
+              </div>
+            </div>
+          ) : (user?.role === 'admin' || user?.role === 'gestor') && !activePse ? (
+            <div className="rounded-2xl border border-primary/30 bg-primary/5 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
+              <span className="text-5xl mt-2">📊</span>
+              <div>
+                <h3 className="text-2xl font-bold text-text-primary mt-1">Painel de Gestão</h3>
+                <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
+                  Não há nenhum Processo Seletivo ativo no momento. Acesse a aba Admin para gerenciar as edições e configurações.
+                </p>
+              </div>
+            </div>
+
+          ) : user?.role === 'membro' ? (
             <div className="rounded-2xl border border-success/30 bg-success-light/20 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
               <span className="text-5xl animate-bounce mt-2">🐺</span>
               <div>
                 <h3 className="text-2xl font-bold text-text-primary mt-1">Olá, Membro(a)!</h3>
                 <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
-                  Bem-vindo de volta ao portal. Como membro ativo, você não precisa se inscrever no Processo Seletivo. 
+                  Bem-vindo de volta ao portal. Como membro ativo, você não precisa se inscrever no Processo Seletivo.
                   Fique de olho nas suas responsabilidades internas!
                 </p>
               </div>
@@ -249,13 +238,13 @@ export function HomePage() {
               actionLabel={progressData.actionLabel}
             />
           ) : needsEnrollment ? (
-             <div className="rounded-2xl border border-warning/30 bg-warning-light/20 p-8 text-center flex flex-col items-center gap-3">
+            <div className="rounded-2xl border border-warning/30 bg-warning-light/20 p-8 text-center flex flex-col items-center gap-3">
               <span className="text-4xl">👋</span>
               <div>
                 <h3 className="text-lg font-bold text-text-primary">Bem-vindo(a) de volta!</h3>
                 <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
-                  Vimos que você já tem conta na plataforma, mas ainda não está inscrito(a) no <strong>{activePse?.nome}</strong>. 
-                  <br/><br/>
+                  Vimos que você já tem conta na plataforma, mas ainda não está inscrito(a) no <strong>{activePse?.nome}</strong>.
+                  <br /><br />
                   Clique no botão acima para se inscrever e começar sua jornada!
                 </p>
               </div>

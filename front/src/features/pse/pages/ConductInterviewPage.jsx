@@ -68,7 +68,7 @@ export function ConductInterviewPage() {
           { id: 'default-1', category: 'Geral', text: 'Parecer geral do avaliador sobre o candidato.', type: 'Texto Livre' },
         ]);
       } catch (err) {
-        console.error('[ConductInterview] Erro ao carregar dados:', err);
+        // console.error('[ConductInterview] Erro ao carregar dados:', err);
       } finally {
         setLoading(false);
       }
@@ -94,7 +94,7 @@ export function ConductInterviewPage() {
       });
       setIsFinished(true);
     } catch (err) {
-      console.error('[ConductInterview] Erro ao salvar avaliação:', err);
+      // console.error('[ConductInterview] Erro ao salvar avaliação:', err);
     } finally {
       setSaving(false);
     }

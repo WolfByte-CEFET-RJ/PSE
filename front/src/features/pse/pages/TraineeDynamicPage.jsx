@@ -107,7 +107,7 @@ export function TraineeDynamicPage() {
           const resqSnap = await getDocs(resqQ);
           allReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() }));
         } catch (indexErr) {
-          console.warn('[TraineeDynamic] Query de remarcações falhou:', indexErr.message);
+          // console.warn('[TraineeDynamic] Query de remarcações falhou:', indexErr.message);
         }
 
         const pendingReq = allReschedules.find(r => r.status === 'pendente');
@@ -130,7 +130,7 @@ export function TraineeDynamicPage() {
           setBookingStatus("nao_agendado");
         }
       } catch (err) {
-        console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
+        // console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
       } finally {
         setLoading(false);
       }
@@ -160,13 +160,13 @@ export function TraineeDynamicPage() {
           const newCount = (slotToConfirm.inscritosCount || 0) + 1;
           await updateDoc(sessionRef, { inscritosCount: newCount });
         } catch (updateErr) {
-          console.warn("Sem permissão para atualizar inscritosCount. O gestor poderá recalcular se necessário.", updateErr);
+          // console.warn("Sem permissão para atualizar inscritosCount. O gestor poderá recalcular se necessário.", updateErr);
         }
 
         setConfirmedSlotId(slotToConfirm.id);
         setBookingStatus("confirmado");
       } catch (e) {
-        console.error(e);
+        // console.error(e);
         alert("Erro ao confirmar presença.");
       }
     }
@@ -192,7 +192,7 @@ export function TraineeDynamicPage() {
       setPendingReschedule({ newSlot, justification });
       setBookingStatus("aguardando_gestor");
     } catch (e) {
-      console.error(e);
+      // console.error(e);
       alert("Erro ao solicitar remarcação.");
     }
   };
@@ -204,7 +204,7 @@ export function TraineeDynamicPage() {
         ciente: true
       });
     } catch (e) {
-      console.warn("Erro ao atualizar recusa no banco.", e);
+      // console.warn("Erro ao atualizar recusa no banco.", e);
     } finally {
       setRejectedReschedule(null);
     }

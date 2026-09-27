@@ -118,7 +118,7 @@ export function AdminUsersPage() {
         });
         setUsers(data);
       } catch (err) {
-        console.error('[AdminUsers] Erro ao carregar usuários:', err);
+        // console.error('[AdminUsers] Erro ao carregar usuários:', err);
       } finally {
         setLoading(false);
       }
@@ -191,7 +191,7 @@ export function AdminUsersPage() {
       showToast(`✅ Usuário "${editingUser.name}" atualizado com sucesso!`);
       setIsModalOpen(false);
     } catch (err) {
-      console.error('[AdminUsersPage] Erro ao salvar usuário:', err);
+      // console.error('[AdminUsersPage] Erro ao salvar usuário:', err);
       showToast('❌ Erro ao salvar alterações.');
     }
   };
@@ -214,7 +214,7 @@ export function AdminUsersPage() {
       );
       showToast(`${novoStatus === "ativo" ? "✅" : "🚫"} Usuário ${novoStatus === "ativo" ? "ativado" : "desativado"}.`);
     } catch (err) {
-      console.error('[AdminUsersPage] Erro ao alterar status do usuário:', err);
+      // console.error('[AdminUsersPage] Erro ao alterar status do usuário:', err);
       showToast('❌ Erro ao alterar status.');
     }
   };
