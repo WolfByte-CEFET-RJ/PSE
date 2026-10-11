@@ -68,6 +68,28 @@ export function TraineeCasePage() {
     );
   }
 
+  const effectiveStatus = user?.pseStatus || application?.status;
+  if (effectiveStatus === 'reprovado' || effectiveStatus === 'desistiu') {
+    return (
+      <main className="min-h-screen bg-background pb-28 flex items-center justify-center p-4">
+        <Card className="max-w-md text-center p-8 flex flex-col items-center gap-4 border-warning/40 bg-warning-light/20 shadow-md">
+          <span className="text-5xl">{effectiveStatus === 'desistiu' ? '👋' : '💪'}</span>
+          <h2 className="text-xl font-bold text-text-primary">
+            {effectiveStatus === 'desistiu' ? 'Desistência Registrada' : 'Acesso Encerrado'}
+          </h2>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            {effectiveStatus === 'desistiu'
+              ? 'Você registrou desistência desta edição do PSE e não possui mais acesso ao Case Prático.'
+              : 'Você não avançou para esta etapa do Processo Seletivo. Agradecemos imensamente sua dedicação e participação!'}
+          </p>
+          <Button variant="primary" onClick={() => navigate('/home')}>
+            Voltar para a Página Inicial
+          </Button>
+        </Card>
+      </main>
+    );
+  }
+
   const status = application?.status || "pendente";
   const team = application?.equipeDesejada || "Sua Equipe";
 

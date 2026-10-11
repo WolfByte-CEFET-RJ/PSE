@@ -2,7 +2,15 @@ import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getInterviewSlotsByEdition, getTemplates } from "../../../app/services/interviewService";
+import {
+  getInterviewSlotsByEdition,
+  createInterviewSlot,
+  deleteInterviewSlot,
+  getTemplates,
+  createTemplateQuestion,
+  updateTemplateQuestion,
+  deleteTemplateQuestion,
+} from "../../../app/services/interviewService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -45,12 +53,14 @@ function PlusIcon() {
 export function ManagerInterviewPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { hasPermission, activePse } = useAuth();
+  const { user, hasPermission, activePse } = useAuth();
   const isManager = hasPermission(PERMISSIONS.MANAGE_INTERVIEW);
 
   const [activeTab, setActiveTab] = useState(location.state?.tab || "sessoes");
   const [slots, setSlots] = useState([]);
   const [questions, setQuestions] = useState([]);
+  const [reschedules, setReschedules] = useState([]);
+  const [evaluations, setEvaluations] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Estado de aprovação dos candidatos na Etapa de Entrevista
@@ -85,16 +95,49 @@ export function ManagerInterviewPage() {
         // console.warn('[ManagerInterview] Erro ao carregar templates de perguntas:', err);
       }
 
-      // 3. Buscar candidatos na etapa de entrevista (isolado - prioridade da aprovação)
+      // 3. Buscar solicitações de remarcação (isolado)
+      try {
+        const reschedQ = query(
+          collection(db, 'reschedule_requests'),
+          where('edition', '==', String(activePse.edition))
+        );
+        const reschedSnap = await getDocs(reschedQ);
+        const allResched = reschedSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setReschedules(allResched.filter(r => r.stageType === 'interview'));
+      } catch (err) {
+        console.warn('[ManagerInterview] Erro ao carregar remarcações:', err);
+      }
+
+      // 4. Buscar candidatos na etapa de entrevista (isolado - prioridade da aprovação)
       try {
         const appsQ = query(
           collection(db, 'applications'),
-          where('edition', '==', activePse.edition),
-          where('etapaAtual', '==', 'entrevista')
+          where('edition', '==', activePse.edition)
         );
         const appsSnap = await getDocs(appsQ);
+
+        // Buscar avaliações de entrevista para associar aos candidatos
+        let allEvals = [];
+        try {
+          const evalsSnap = await getDocs(collection(db, 'interview_evaluations'));
+          allEvals = evalsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          setEvaluations(allEvals);
+        } catch (e) {
+          // ignore
+        }
+
+        const ETAPAS_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
+        const stageIdx = ETAPAS_ORDER.indexOf('entrevista'); // 2
+
+        // Mantém quem está na etapa de entrevista OU quem já avançou além dela (histórico preservado)
+        const relevantDocs = appsSnap.docs.filter((d) => {
+          const data = d.data();
+          const appStageIdx = ETAPAS_ORDER.indexOf(data.etapaAtual ?? 'entrevista');
+          return appStageIdx >= stageIdx || !!data.historicoEtapas?.entrevista;
+        });
+
         const enriched = await Promise.all(
-          appsSnap.docs.map(async (appDoc) => {
+          relevantDocs.map(async (appDoc) => {
             const app = appDoc.data();
             let perfil = {};
             try {
@@ -105,6 +148,15 @@ export function ManagerInterviewPage() {
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
+            const appStageIdx = ETAPAS_ORDER.indexOf(app.etapaAtual ?? 'entrevista');
+            const hasAdvanced = appStageIdx > stageIdx;
+            const stageStatus = app.historicoEtapas?.entrevista?.status
+              ?? (hasAdvanced ? 'aprovado' : (app.status ?? 'pendente'));
+
+            const candidateEvals = allEvals.filter(
+              (ev) => ev.candidateId === appDoc.id || ev.candidateId === app.userId
+            );
+
             return {
               id: appDoc.id,
               userId: app.userId,
@@ -113,9 +165,11 @@ export function ManagerInterviewPage() {
               matricula: perfil.matricula ?? '---',
               team: app.equipeDesejada ?? '---',
               initials,
-              status: app.status ?? 'pendente',
+              status: stageStatus,
+              hasAdvanced,
+              etapaAtual: app.etapaAtual ?? 'entrevista',
               managerNote: app.observacaoGestor ?? '',
-              evaluations: [],
+              evaluations: candidateEvals,
             };
           })
         );
@@ -136,6 +190,7 @@ export function ManagerInterviewPage() {
   // Só desbloqueia se houver pelo menos 1 candidato e todos tiverem sido decididos (0 pendentes)
   const pendingApprovalCount = interviewApplicants.filter((a) => a.status === "pendente").length;
   const isGateUnlocked = pendingApprovalCount === 0 && interviewApplicants.length > 0;
+  const pendingRescheduleCount = reschedules.filter((r) => r.status === "pendente").length;
 
   // Estados do CRUD de Perguntas
 
@@ -161,79 +216,228 @@ export function ManagerInterviewPage() {
     setTimeout(() => setToast(""), 4000);
   };
 
-  // CRIAR NOVA ENTREVISTA
-  const handleCreateInterview = (newSlot) => {
-    const createdSlot = {
-      id: `slot-${Date.now()}`,
-      candidateName: newSlot.candidateName,
-      team: newSlot.team,
-      date: newSlot.date,
-      time: `${newSlot.startTime} - ${newSlot.endTime}`,
-      location: `${newSlot.location} (${newSlot.mode})`,
-      interviewer: newSlot.interviewer,
-      status: "agendado",
-    };
+  // CRIAR NOVO HORÁRIO DE ENTREVISTA (PERSISTE NO FIRESTORE)
+  const handleCreateInterview = async (newSlot) => {
+    try {
+      const slotPayload = {
+        ...newSlot,
+        edition: String(activePse.edition),
+        status: newSlot.candidateId ? "agendada" : "disponivel",
+      };
+      const docRef = await createInterviewSlot(slotPayload, user?.id);
+      const createdSlot = {
+        id: docRef.id,
+        ...slotPayload,
+      };
 
-    setSlots((prev) => [createdSlot, ...prev]);
-    showToast(`Entrevista para "${newSlot.candidateName}" cadastrada com sucesso!`);
+      setSlots((prev) => [createdSlot, ...prev]);
+      const dateLabel = newSlot.data || newSlot.date || "novo dia";
+      const timeLabel = newSlot.time || `${newSlot.horaInicio} - ${newSlot.horaFim}`;
+      showToast(`Horário de entrevista em ${dateLabel} (${timeLabel}) cadastrado com sucesso!`);
+    } catch (err) {
+      console.error("[ManagerInterview] Erro ao cadastrar entrevista no Firestore:", err);
+      showToast("❌ Erro ao salvar entrevista no banco de dados.");
+    }
   };
 
-  // SALVAR PERGUNTA (CRIAR OU EDITAR)
-  const handleSaveQuestion = (e) => {
+  // ACEITAR REMARCAÇÃO (LIBERA HORÁRIO ANTIGO E OCUPA O NOVO)
+  const handleAcceptReschedule = async (req) => {
+    try {
+      // 1. Atualizar a solicitação no Firestore
+      await updateDoc(doc(db, 'reschedule_requests', req.id), {
+        status: "aprovado",
+        atualizadoEm: new Date()
+      });
+
+      // 2. Liberar o slot anterior no Firestore
+      if (req.currentSlotId) {
+        try {
+          await updateDoc(doc(db, 'interview_slots', req.currentSlotId), {
+            candidateId: null,
+            candidateName: null,
+            candidateEmail: null,
+            status: "disponivel"
+          });
+        } catch (e) {
+          console.warn("Erro ao liberar slot antigo:", e);
+        }
+      }
+
+      // 3. Ocupar o novo slot no Firestore
+      if (req.requestedSlotId) {
+        await updateDoc(doc(db, 'interview_slots', req.requestedSlotId), {
+          candidateId: req.candidateId,
+          candidateName: req.candidateName || "Candidato",
+          candidateEmail: req.candidateEmail || "",
+          status: "agendada"
+        });
+      }
+
+      // 4. Atualizar estados locais para resposta instantânea
+      setReschedules((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: "aprovado" } : r))
+      );
+      setSlots((prev) =>
+        prev.map((s) => {
+          if (s.id === req.currentSlotId) {
+            return { ...s, candidateId: null, candidateName: null, candidateEmail: null, status: "disponivel" };
+          }
+          if (s.id === req.requestedSlotId) {
+            return {
+              ...s,
+              candidateId: req.candidateId,
+              candidateName: req.candidateName || "Candidato",
+              candidateEmail: req.candidateEmail || "",
+              status: "agendada"
+            };
+          }
+          return s;
+        })
+      );
+
+      showToast("✅ Solicitação de remarcação APROVADA com sucesso! Novo horário confirmado.");
+    } catch (error) {
+      console.error("Erro ao aprovar remarcação:", error);
+      showToast("❌ Erro ao atualizar o banco de dados.");
+    }
+  };
+
+  // RECUSAR REMARCAÇÃO
+  const handleRejectReschedule = async (req) => {
+    try {
+      await updateDoc(doc(db, 'reschedule_requests', req.id), {
+        status: "recusado",
+        atualizadoEm: new Date()
+      });
+
+      setReschedules((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: "recusado" } : r))
+      );
+
+      showToast("❌ Solicitação de remarcação recusada.");
+    } catch (error) {
+      console.error("Erro ao recusar remarcação:", error);
+      showToast("❌ Erro ao atualizar o banco de dados.");
+    }
+  };
+
+  // EXCLUIR HORÁRIO VAGO
+  const handleDeleteSlot = async (slotId) => {
+    if (!window.confirm("Deseja realmente excluir este horário de entrevista?")) return;
+    try {
+      await deleteInterviewSlot(slotId);
+      setSlots((prev) => prev.filter((s) => s.id !== slotId));
+      showToast("Horário de entrevista excluído com sucesso.");
+    } catch (err) {
+      console.error("Erro ao excluir slot:", err);
+      showToast("❌ Erro ao excluir horário.");
+    }
+  };
+
+  // MARCAR ENTREVISTA COMO CONCLUÍDA
+  const handleMarkInterviewCompleted = async (slotId) => {
+    if (!window.confirm("Deseja marcar esta entrevista como Concluída? O trainee não poderá mais solicitar remarcações.")) return;
+    try {
+      await updateDoc(doc(db, 'interview_slots', slotId), {
+        status: "concluida",
+        concluidoEm: new Date(),
+      });
+      setSlots((prev) =>
+        prev.map((s) => (s.id === slotId ? { ...s, status: "concluida" } : s))
+      );
+      showToast("✅ Entrevista marcada como Concluída com sucesso!");
+    } catch (err) {
+      console.error("Erro ao marcar entrevista como concluída:", err);
+      showToast("❌ Erro ao atualizar status no banco de dados.");
+    }
+  };
+
+  // SALVAR PERGUNTA (CRIAR OU EDITAR NO FIRESTORE)
+  const handleSaveQuestion = async (e) => {
     e.preventDefault();
     if (!questionText.trim()) return;
 
-    if (editingQuestionId) {
-      setQuestions((prev) =>
-        prev.map((q) =>
-          q.id === editingQuestionId
-            ? { ...q, text: questionText, category, responseType }
-            : q
-        )
-      );
-      showToast("Pergunta atualizada com sucesso!");
-    } else {
-      const newQ = {
-        id: `q-${Date.now()}`,
-        text: questionText,
-        category,
-        responseType,
-      };
-      setQuestions((prev) => [...prev, newQ]);
-      showToast("Nova pergunta adicionada ao formulário de entrevista!");
-    }
+    try {
+      if (editingQuestionId) {
+        await updateTemplateQuestion(editingQuestionId, {
+          text: questionText,
+          category,
+          responseType,
+          edition: activePse?.edition || null,
+        });
 
-    setQuestionText("");
-    setEditingQuestionId(null);
-    setIsAddingQuestion(false);
+        setQuestions((prev) =>
+          prev.map((q) =>
+            q.id === editingQuestionId
+              ? { ...q, text: questionText, category, responseType }
+              : q
+          )
+        );
+        showToast("Pergunta atualizada no Firestore com sucesso!");
+      } else {
+        const newQData = {
+          text: questionText,
+          category,
+          responseType,
+          edition: activePse?.edition || null,
+        };
+        const docRef = await createTemplateQuestion(newQData);
+        setQuestions((prev) => [...prev, { id: docRef.id, ...newQData }]);
+        showToast("Nova pergunta cadastrada no formulário de entrevista!");
+      }
+
+      setQuestionText("");
+      setEditingQuestionId(null);
+      setIsAddingQuestion(false);
+    } catch (err) {
+      console.error("[ManagerInterview] Erro ao salvar pergunta:", err);
+      showToast("❌ Erro ao salvar pergunta no banco de dados.");
+    }
   };
 
   // INICIAR EDIÇÃO DE PERGUNTA
   const handleStartEdit = (q) => {
     setEditingQuestionId(q.id);
-    setQuestionText(q.text);
-    setCategory(q.category);
-    setResponseType(q.responseType);
+    setQuestionText(q.text ?? q.texto ?? "");
+    setCategory(q.category ?? q.categoria ?? "Alinhamento");
+    setResponseType(q.responseType ?? q.tipoResposta ?? "Escala 1 a 5 + Comentário");
     setIsAddingQuestion(true);
   };
 
-  // EXCLUIR PERGUNTA
-  const handleDeleteQuestion = (id) => {
-    setQuestions((prev) => prev.filter((q) => q.id !== id));
-    showToast("Pergunta removida do formulário.");
+  // EXCLUIR PERGUNTA (NO FIRESTORE)
+  const handleDeleteQuestion = async (id) => {
+    try {
+      await deleteTemplateQuestion(id);
+      setQuestions((prev) => prev.filter((q) => q.id !== id));
+      showToast("Pergunta removida do banco de dados com sucesso.");
+    } catch (err) {
+      console.error("[ManagerInterview] Erro ao excluir pergunta:", err);
+      showToast("❌ Erro ao excluir pergunta do banco de dados.");
+    }
   };
 
   // DIDÁTICO: Altera o status da decisão do candidato na Etapa de Entrevista (aprovado, reprovado, desistiu, pendente)
-  // e grava diretamente no Firestore
+  // e grava diretamente no Firestore mantendo o histórico de etapas
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
-      await updateDoc(doc(db, 'applications', id), { status: newStatus });
-      if (newStatus === 'reprovado') {
-        const applicantUserId = interviewApplicants.find(a => a.id === id)?.userId;
-        if (applicantUserId) {
-          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+      const applicant = interviewApplicants.find(a => a.id === id);
+      const updates = {
+        status: newStatus,
+        'historicoEtapas.entrevista': {
+          status: newStatus,
+          atualizadoEm: new Date(),
+        }
+      };
+      await updateDoc(doc(db, 'applications', id), updates);
+
+      if (applicant?.userId) {
+        if (newStatus === 'reprovado' || newStatus === 'desistiu') {
+          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: newStatus });
+        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
+          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: null });
         }
       }
+
       setInterviewApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
@@ -373,6 +577,27 @@ export function ManagerInterviewPage() {
               </button>
             </Can>
 
+            {/* ABA DE REMARCAÇÕES */}
+            <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
+              <button
+                type="button"
+                onClick={() => setActiveTab("remarcacoes")}
+                className={`
+                  relative rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0 flex items-center gap-2
+                  ${activeTab === "remarcacoes"
+                    ? "bg-primary text-white shadow-sm"
+                    : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
+                `}
+              >
+                <span>Remarcações ({reschedules.length})</span>
+                {pendingRescheduleCount > 0 && (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[11px] font-bold text-white">
+                    {pendingRescheduleCount}
+                  </span>
+                )}
+              </button>
+            </Can>
+
             {/* DIDÁTICO: Aba de Aprovação de Trainees na Etapa de Entrevista */}
             <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
               <button
@@ -391,7 +616,6 @@ export function ManagerInterviewPage() {
                     {pendingApprovalCount}
                   </span>
                 )}
-
               </button>
             </Can>
           </div>
@@ -399,39 +623,216 @@ export function ManagerInterviewPage() {
           <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
             <Button
               variant="primary"
-              className="hidden md:flex items-center gap-1.5 shadow-sm shrink-0"
+              className="flex items-center gap-1.5 shadow-sm shrink-0"
               onClick={() => setIsInterviewModalOpen(true)}
             >
               <PlusIcon />
-              <span>Nova Entrevista</span>
+              <span>Novo Horário</span>
             </Button>
           </Can>
         </Card>
 
         {/* ABA 1: SESSÕES DE ENTREVISTA */}
         {activeTab === "sessoes" && (
-          <div className="grid gap-4 md:grid-cols-2">
-            {slots.map((slot) => (
-              <Card key={slot.id} className="flex flex-col justify-between gap-4 p-5">
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-text-primary text-base">{slot.candidateName}</h3>
-                    <Badge variant="primary">{slot.team}</Badge>
-                  </div>
-                  <p className="text-xs text-text-secondary">{slot.date} às {slot.time} • {slot.location}</p>
-                  <p className="text-xs text-text-secondary">Entrevistador Responsável: <strong className="text-text-primary">{slot.interviewer}</strong></p>
-                </div>
-
-                <Button
-                  variant="primary"
-                  className="shadow-sm"
-                  onClick={() => navigate(`/admin/entrevistas/${slot.id}/conduzir`)}
-                >
-                  Conduzir Entrevista ao Vivo ➔
-                </Button>
+          <div className="flex flex-col gap-4">
+            {slots.length === 0 ? (
+              <Card className="p-8 text-center text-text-secondary">
+                <span className="text-4xl">📅</span>
+                <p className="text-base font-bold text-text-primary mt-2">Nenhum horário de entrevista cadastrado.</p>
+                <p className="text-xs text-text-secondary mt-1">
+                  Clique no botão "Novo Horário" para disponibilizar datas e horários de entrevista para os trainees.
+                </p>
               </Card>
-            ))}
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {slots.map((slot) => {
+                  const isCompleted = slot.status === "concluida" || evaluations.some(
+                    (e) => e.slotId === slot.id || (slot.candidateId && (e.candidateId === slot.candidateId || e.candidateId === slot.userId))
+                  );
+                  const isOccupied = Boolean(slot.candidateId);
+                  const slotDate = slot.data || slot.date || "Data a definir";
+                  const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
+                  const slotLoc = slot.local || slot.location || "Local a definir";
+                  const slotInterviewer = slot.entrevistador || slot.interviewer || "A definir";
+
+                  return (
+                    <Card
+                      key={slot.id}
+                      className={`flex flex-col justify-between gap-4 p-5 transition-all ${
+                        isCompleted
+                          ? "border-success/40 bg-success-light/10"
+                          : isOccupied
+                            ? "border-primary/40 bg-primary-light/10"
+                            : "border-border/70"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between">
+                          <h3 className="font-bold text-text-primary text-base">
+                            {isOccupied ? (slot.candidateName || "Trainee Agendado") : "Horário Disponível (Vago)"}
+                          </h3>
+                          <Badge variant={isCompleted ? "success" : isOccupied ? "primary" : "info"}>
+                            {isCompleted ? "Concluída ✅" : isOccupied ? "Agendada ⏳" : "Disponível"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-text-secondary">
+                          <strong className="text-text-primary">{slotDate}</strong> às <strong className="text-text-primary">{slotTime}</strong> • {slotLoc}
+                        </p>
+                        <p className="text-xs text-text-secondary">
+                          Entrevistador Responsável: <strong className="text-text-primary">{slotInterviewer}</strong>
+                        </p>
+                        {isOccupied && slot.candidateEmail && (
+                          <p className="text-[11px] text-text-secondary">
+                            Contato: <span className="font-medium text-text-primary">{slot.candidateEmail}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-2 border-t border-border/40">
+                        {isCompleted ? (
+                          <div className="flex items-center gap-2 w-full">
+                            <Button
+                              variant="secondary"
+                              className="flex-1 text-xs font-bold text-success-dark bg-success-light/40 border border-success/30 cursor-default"
+                              disabled
+                            >
+                              Entrevista Concluída ✅
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              className="text-xs text-primary font-bold hover:underline shrink-0"
+                              onClick={() => {
+                                const app = interviewApplicants.find(
+                                  (a) => a.userId === slot.candidateId || a.id === slot.candidateId
+                                );
+                                if (app) setSelectedApplicantForDetails(app);
+                                else setActiveTab("aprovacao");
+                              }}
+                            >
+                              Ver Parecer 🔍
+                            </Button>
+                          </div>
+                        ) : isOccupied ? (
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
+                            <Button
+                              variant="primary"
+                              className="flex-1 shadow-sm text-xs py-2"
+                              onClick={() => navigate(`/admin/entrevistas/${slot.id}/conduzir`)}
+                            >
+                              Conduzir Entrevista ao Vivo ➔
+                            </Button>
+                            {isManager && (
+                              <Button
+                                variant="secondary"
+                                className="text-xs py-2 text-success-dark hover:bg-success-light/40 border border-success/30 shrink-0"
+                                title="Marcar entrevista como concluída e encerrar remarcação"
+                                onClick={() => handleMarkInterviewCompleted(slot.id)}
+                              >
+                                ✓ Marcar Concluída
+                              </Button>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex-1 text-xs text-text-secondary italic">
+                              Aguardando seleção por um trainee
+                            </div>
+                            {isManager && (
+                              <Button
+                                variant="secondary"
+                                className="text-xs text-danger hover:bg-danger-light"
+                                onClick={() => handleDeleteSlot(slot.id)}
+                              >
+                                Excluir Horário
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
           </div>
+        )}
+
+        {/* ABA: SOLICITAÇÕES DE REMARCAÇÃO */}
+        {activeTab === "remarcacoes" && (
+          <Card className="flex flex-col gap-4 py-5">
+            <div>
+              <h3 className="text-lg font-bold text-text-primary">Solicitações de Remarcação de Entrevistas</h3>
+              <p className="text-xs text-text-secondary">
+                Avalie os pedidos de alteração de horário individual enviados pelos trainees nesta etapa.
+              </p>
+            </div>
+
+            {reschedules.length > 0 ? (
+              <div className="flex flex-col gap-3">
+                {reschedules.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-2xl border border-border bg-background"
+                  >
+                    <div className="flex flex-col gap-1.5 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-text-primary">
+                          {req.candidateName || req.candidateEmail || "Trainee"}
+                        </span>
+                        <Badge
+                          variant={
+                            req.status === "aprovado"
+                              ? "success"
+                              : req.status === "recusado"
+                                ? "danger"
+                                : "warning"
+                          }
+                        >
+                          {req.status === "aprovado"
+                            ? "Aprovado"
+                            : req.status === "recusado"
+                              ? "Recusado"
+                              : "Pendente"}
+                        </Badge>
+                      </div>
+
+                      <p className="text-xs text-text-secondary">
+                        <span className="font-bold text-danger">Data Atual:</span> {req.currentSlot || "Horário Anterior"} ➔{" "}
+                        <span className="font-bold text-success">Nova Data Solicitada:</span> {req.requestedSlot || "Novo Horário"}
+                      </p>
+
+                      <p className="text-xs text-text-primary font-medium mt-1 bg-white p-2.5 rounded-xl border border-border/60">
+                        <span className="font-bold">Justificativa:</span> {req.justificativa}
+                      </p>
+                    </div>
+
+                    {req.status === "pendente" && isManager ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          variant="secondary"
+                          onClick={() => handleRejectReschedule(req)}
+                          className="text-xs px-3"
+                        >
+                          Recusar
+                        </Button>
+                        <Button
+                          variant="success"
+                          onClick={() => handleAcceptReschedule(req)}
+                          className="text-xs px-3"
+                        >
+                          Aceitar Remarcação
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="py-8 text-center text-text-secondary">
+                <p className="text-base font-semibold">Nenhuma solicitação de remarcação de entrevista registrada.</p>
+              </div>
+            )}
+          </Card>
         )}
 
         {/* ABA 2: CRUD DE PERGUNTAS DO FORMULÁRIO */}
@@ -685,8 +1086,20 @@ export function ManagerInterviewPage() {
                           {applicant.email} • {applicant.matricula}
                         </p>
 
-                        <div className="mt-2 inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
-                          {applicant.team}
+                        <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
+                            {applicant.team}
+                          </span>
+                          {applicant.evaluations?.length > 0 && applicant.evaluations[0]?.notaFinal !== null && applicant.evaluations[0]?.notaFinal !== undefined && (
+                            <span className="inline-block rounded-lg bg-primary-light text-primary px-2.5 py-0.5 text-xs font-bold border border-primary/20">
+                              ⭐ Nota: {Number(applicant.evaluations[0].notaFinal).toFixed(1)} / 5.0
+                            </span>
+                          )}
+                          {applicant.hasAdvanced && (
+                            <span className="inline-block rounded-lg bg-success-light/60 text-success-dark px-2 py-0.5 text-[11px] font-bold">
+                              Case ➔
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -795,12 +1208,19 @@ export function ManagerInterviewPage() {
                   <Card key={index} className="flex flex-col gap-3 p-4 bg-background border-border/80">
                     <div className="flex items-center justify-between border-b border-border/50 pb-2">
                       <span className="font-bold text-text-primary text-sm">👤 Entrevistador: {ev.evaluator}</span>
-                      <span className="text-[11px] font-bold text-text-secondary">
-                        📅 {ev.date}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {ev.notaFinal !== null && ev.notaFinal !== undefined && (
+                          <span className="text-[11px] font-bold text-primary bg-primary-light px-2.5 py-0.5 rounded-full border border-primary/20">
+                            ⭐ Média: {Number(ev.notaFinal).toFixed(1)} / 5.0
+                          </span>
+                        )}
+                        <span className="text-[11px] font-bold text-text-secondary">
+                          📅 {ev.date}
+                        </span>
+                      </div>
                     </div>
 
-                    {/* Respostas detalhadas por pergunta (com fallback de modelo) */}
+                    {/* Respostas detalhadas por pergunta */}
                     {(() => {
                       const qList = (ev.questionAnswers && ev.questionAnswers.length > 0)
                         ? ev.questionAnswers
@@ -818,22 +1238,112 @@ export function ManagerInterviewPage() {
                         ];
 
                       return (
-                        <div className="space-y-2.5">
-                          {qList.map((qa, qIdx) => (
-                            <div key={qIdx} className="rounded-xl border border-border/60 bg-white p-3 space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-text-primary text-xs">
-                                  {qIdx + 1}. {qa.question}
-                                </span>
-                                <span className="text-[10px] font-bold bg-primary-light text-primary px-2 py-0.5 rounded-full shrink-0">
-                                  {qa.category}
-                                </span>
+                        <div className="space-y-3">
+                          {qList.map((qa, qIdx) => {
+                            const qId = qa.questionId;
+                            const savedResp = qId ? ev.respostas?.[qId] : null;
+
+                            const directRating = qa.rating !== undefined && qa.rating !== null
+                              ? qa.rating
+                              : (savedResp && typeof savedResp === "object" ? savedResp.rating ?? null : null);
+
+                            const directChoice = qa.choice !== undefined && qa.choice !== null
+                              ? qa.choice
+                              : (savedResp && typeof savedResp === "object" ? savedResp.choice ?? null : null);
+
+                            const directText = (qa.answer !== undefined && qa.answer !== null && qa.answer !== "")
+                              ? qa.answer
+                              : (savedResp && typeof savedResp === "object" ? savedResp.text ?? "" : (typeof savedResp === "string" ? savedResp : ""));
+
+                            const respType = qa.responseType || (directRating !== null ? "Escala 1 a 5 + Comentário" : (directChoice !== null ? "Sim / Não" : "Texto Livre"));
+
+                            return (
+                              <div key={qIdx} className="rounded-2xl border border-border/70 bg-white p-3.5 space-y-2 shadow-xs">
+                                {/* Cabeçalho da Pergunta com Categoria e Tipo */}
+                                <div className="flex items-start justify-between gap-2">
+                                  <span className="font-bold text-text-primary text-xs flex-1 leading-snug">
+                                    {qIdx + 1}. {qa.question}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[10px] font-bold bg-primary-light text-primary px-2 py-0.5 rounded-full">
+                                      {qa.category || "Geral"}
+                                    </span>
+                                    <span className="text-[10px] font-semibold bg-surface-muted text-text-secondary px-2 py-0.5 rounded-full border border-border/50">
+                                      {respType}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* Bloco específico para Escala 1 a 5 */}
+                                {(respType.includes("Escala") || directRating !== null) && (
+                                  <div className="space-y-1.5 pt-1.5 border-t border-border/50">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                        Nota de Avaliação:
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 font-extrabold text-xs px-2.5 py-0.5 rounded-lg bg-primary-light text-primary border border-primary/20">
+                                        ⭐ {directRating !== null ? directRating : "-"} / 5
+                                      </span>
+                                      {directRating !== null && (
+                                        <span className="text-[11px] font-medium text-text-secondary">
+                                          {Number(directRating) === 5 ? "(Excelente)" : Number(directRating) === 4 ? "(Muito Bom)" : Number(directRating) === 3 ? "(Regular)" : Number(directRating) === 2 ? "(Abaixo do Esperado)" : "(Insuficiente)"}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {directText ? (
+                                      <div className="rounded-lg bg-background/80 p-2.5 text-xs text-text-secondary border border-border/40">
+                                        💬 <strong className="text-text-primary">Comentário / Justificativa:</strong> "{directText}"
+                                      </div>
+                                    ) : (
+                                      <p className="text-[11px] text-text-muted italic">
+                                        Sem anotações complementares registradas.
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+
+                                {/* Bloco específico para Sim / Não */}
+                                {(respType.includes("Sim") || directChoice !== null) && (
+                                  <div className="space-y-1.5 pt-1.5 border-t border-border/50">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                        Resposta Objetiva:
+                                      </span>
+                                      <span
+                                        className={`inline-flex items-center gap-1 font-bold text-xs px-2.5 py-0.5 rounded-lg border ${
+                                          directChoice === "Sim"
+                                            ? "bg-success-light text-success-dark border-success/30"
+                                            : directChoice === "Não"
+                                              ? "bg-danger-light text-danger border-danger/30"
+                                              : "bg-surface-muted text-text-secondary border-border"
+                                        }`}
+                                      >
+                                        {directChoice === "Sim" ? "✅ Sim" : directChoice === "Não" ? "❌ Não" : (directChoice || "Não especificado")}
+                                      </span>
+                                    </div>
+                                    {directText ? (
+                                      <div className="rounded-lg bg-background/80 p-2.5 text-xs text-text-secondary border border-border/40">
+                                        📝 <strong className="text-text-primary">Observações Adicionais:</strong> "{directText}"
+                                      </div>
+                                    ) : (
+                                      <p className="text-[11px] text-text-muted italic">
+                                        Sem anotações complementares registradas.
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+
+                                {/* Bloco específico para Texto Livre */}
+                                {!respType.includes("Escala") && !respType.includes("Sim") && directRating === null && directChoice === null && (
+                                  <div className="pt-1.5 border-t border-border/50">
+                                    <div className="rounded-lg bg-background/80 p-2.5 text-xs text-text-secondary border border-border/40">
+                                      💬 <strong className="text-text-primary">Resposta / Anotações do Avaliador:</strong> "{directText || "Sem resposta registrada."}"
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                              <p className="text-xs text-text-secondary leading-relaxed pt-1 border-t border-border/40">
-                                💬 <strong className="text-text-primary">Resposta / Notas:</strong> "{qa.answer}"
-                              </p>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       );
                     })()}
@@ -879,6 +1389,7 @@ export function ManagerInterviewPage() {
         isOpen={isInterviewModalOpen}
         onClose={() => setIsInterviewModalOpen(false)}
         onCreate={handleCreateInterview}
+        candidates={interviewApplicants}
       />
 
       <BottomNavigation items={navigationItems} />

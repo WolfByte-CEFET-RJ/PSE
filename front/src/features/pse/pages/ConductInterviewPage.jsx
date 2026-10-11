@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { doc, getDoc, collection, getDocs } from "firebase/firestore";
+import { doc, getDoc, collection, query, where, getDocs, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getTemplates, createInterviewEvaluation } from "../../../app/services/interviewService";
+import { getTemplates, createInterviewEvaluation, updateInterviewSlot } from "../../../app/services/interviewService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -30,6 +30,7 @@ export function ConductInterviewPage() {
   const [slot, setSlot] = useState(null);
   const [questionsForm, setQuestionsForm] = useState([]);
   const [answers, setAnswers] = useState({});
+  const [generalFeedback, setGeneralFeedback] = useState("");
   const [loading, setLoading] = useState(true);
   const [isFinished, setIsFinished] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -38,37 +39,105 @@ export function ConductInterviewPage() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        // Buscar o slot de entrevista
-        const slotSnap = await getDoc(doc(db, 'interview_slots', id));
+        // 1. Buscar o slot de entrevista
+        const slotSnap = await getDoc(doc(db, "interview_slots", id));
+        let slotData = null;
+
         if (slotSnap.exists()) {
-          const slotData = { id: slotSnap.id, ...slotSnap.data() };
+          slotData = { id: slotSnap.id, ...slotSnap.data() };
           setSlot(slotData);
 
-          // Buscar dados do candidato associado ao slot
-          if (slotData.candidateId) {
-            const userSnap = await getDoc(doc(db, 'users', slotData.candidateId));
-            if (userSnap.exists()) {
-              const perfil = userSnap.data();
-              const nome = perfil.nome ?? 'Candidato';
-              setCandidate({
-                id: slotData.candidateId,
-                name: nome,
-                matricula: perfil.matricula ?? '---',
-                team: slotData.equipe ?? '---',
-                email: perfil.email ?? '---',
-                initials: nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase(),
-              });
+          // 2. Verificar se esta entrevista já foi concluída/avaliada anteriormente
+          let alreadyEvaluated = slotData?.status === "concluida";
+          if (!alreadyEvaluated) {
+            try {
+              const evalsQ = query(
+                collection(db, "interview_evaluations"),
+                where("slotId", "==", id)
+              );
+              const evalsSnap = await getDocs(evalsQ);
+              if (!evalsSnap.empty) {
+                alreadyEvaluated = true;
+              }
+            } catch (e) {
+              // ignore
             }
+          }
+          if (alreadyEvaluated) {
+            setIsFinished(true);
+          }
+
+          // 3. Buscar dados do candidato associado ao slot
+          if (slotData.candidateId) {
+            let perfil = {};
+            try {
+              const userSnap = await getDoc(doc(db, "users", slotData.candidateId));
+              if (userSnap.exists()) perfil = userSnap.data();
+            } catch (e) {
+              // ignore
+            }
+
+            let appData = {};
+            try {
+              const appQ = query(
+                collection(db, "applications"),
+                where("userId", "==", slotData.candidateId)
+              );
+              const appSnap = await getDocs(appQ);
+              if (!appSnap.empty) appData = appSnap.docs[0].data();
+            } catch (e) {
+              // ignore
+            }
+
+            const nome = perfil.nome ?? slotData.candidateName ?? "Candidato";
+            setCandidate({
+              id: slotData.candidateId,
+              name: nome,
+              matricula: perfil.matricula ?? slotData.candidateMatricula ?? "---",
+              team: slotData.team ?? slotData.equipe ?? appData.equipeDesejada ?? "---",
+              email: perfil.email ?? slotData.candidateEmail ?? appData.email ?? "---",
+              initials: nome.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
+            });
+          } else if (slotData.candidateName) {
+            setCandidate({
+              id: slotData.id,
+              name: slotData.candidateName,
+              matricula: slotData.candidateMatricula ?? "---",
+              team: slotData.team ?? slotData.equipe ?? "---",
+              email: slotData.candidateEmail ?? "---",
+              initials: slotData.candidateName.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
+            });
           }
         }
 
-        // Buscar perguntas reais (templates de entrevista)
-        const templates = await getTemplates();
-        setQuestionsForm(templates.length > 0 ? templates : [
-          { id: 'default-1', category: 'Geral', text: 'Parecer geral do avaliador sobre o candidato.', type: 'Texto Livre' },
-        ]);
+        // 4. Buscar perguntas reais (templates do banco de perguntas)
+        const templates = await getTemplates(slotData?.edition);
+        setQuestionsForm(
+          templates.length > 0
+            ? templates
+            : [
+                {
+                  id: "default-1",
+                  category: "Alinhamento",
+                  text: "Fale sobre sua motivação e expectativas para entrar na equipe escolhida.",
+                  responseType: "Escala 1 a 5 + Comentário",
+                },
+                {
+                  id: "default-2",
+                  category: "Disponibilidade",
+                  text: "Como você avalia sua disponibilidade de tempo semanal para o projeto (horas/semana)?",
+                  responseType: "Texto Livre",
+                },
+                {
+                  id: "default-3",
+                  category: "Comportamental",
+                  text: "Você possui disponibilidade para participar dos encontros e eventos presenciais do Ramo?",
+                  responseType: "Sim / Não",
+                },
+              ]
+        );
       } catch (err) {
-        // console.error('[ConductInterview] Erro ao carregar dados:', err);
+        console.error("[ConductInterview] Erro ao carregar dados:", err);
       } finally {
         setLoading(false);
       }
@@ -76,25 +145,105 @@ export function ConductInterviewPage() {
     fetchData();
   }, [id]);
 
-  const handleAnswerChange = (qId, value) => {
-    setAnswers((prev) => ({ ...prev, [qId]: value }));
+  const handleRatingChange = (qId, rating) => {
+    setAnswers((prev) => ({
+      ...prev,
+      [qId]: {
+        ...(typeof prev[qId] === "object" ? prev[qId] : {}),
+        rating,
+      },
+    }));
+  };
+
+  const handleChoiceChange = (qId, choice) => {
+    setAnswers((prev) => ({
+      ...prev,
+      [qId]: {
+        ...(typeof prev[qId] === "object" ? prev[qId] : {}),
+        choice,
+      },
+    }));
+  };
+
+  const handleCommentChange = (qId, text) => {
+    setAnswers((prev) => ({
+      ...prev,
+      [qId]: {
+        ...(typeof prev[qId] === "object" ? prev[qId] : {}),
+        text,
+      },
+    }));
   };
 
   const handleFinishInterview = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      // Salvar avaliação no Firestore
+      const displayName = candidate?.name ?? slot?.candidateName ?? "Candidato";
+
+      // Formatar lista de perguntas e respostas para o histórico
+      let totalRating = 0;
+      let ratingCount = 0;
+
+      const questionAnswers = questionsForm.map((q) => {
+        const resp = answers[q.id];
+        let answerText = "";
+        let rating = null;
+        let choice = null;
+
+        if (typeof resp === "object" && resp !== null) {
+          answerText = resp.text || "";
+          rating = resp.rating ?? null;
+          choice = resp.choice ?? null;
+          if (rating !== null) {
+            totalRating += Number(rating);
+            ratingCount++;
+          }
+        } else if (typeof resp === "string") {
+          answerText = resp;
+        }
+
+        return {
+          questionId: q.id,
+          question: q.text ?? q.texto ?? "",
+          category: q.category ?? q.categoria ?? "Geral",
+          responseType: q.responseType ?? q.tipoResposta ?? "Texto Livre",
+          answer: answerText,
+          rating,
+          choice,
+        };
+      });
+
+      const averageScore = ratingCount > 0 ? Number((totalRating / ratingCount).toFixed(1)) : null;
+
+      // 1. Salvar avaliação completa na coleção interview_evaluations
       await createInterviewEvaluation({
         slotId: id,
-        candidateId: candidate?.id ?? '',
-        evaluatorId: user?.id ?? '',
+        candidateId: candidate?.id ?? slot?.candidateId ?? "",
+        candidateName: displayName,
+        evaluatorId: user?.id ?? "",
+        evaluator: user?.name ?? user?.nome ?? "Avaliador",
+        date: new Date().toLocaleDateString("pt-BR"),
         respostas: answers,
-        parecerGeral: answers['parecer'] ?? '',
+        questionAnswers,
+        parecer: generalFeedback,
+        parecerGeral: generalFeedback,
+        notaFinal: averageScore,
+        criadoEm: serverTimestamp(),
       });
+
+      // 2. Atualizar o slot de entrevista para 'concluida'
+      await updateInterviewSlot(id, {
+        status: "concluida",
+        avaliadoEm: serverTimestamp(),
+        evaluatorId: user?.id ?? "",
+        evaluator: user?.name ?? user?.nome ?? "Avaliador",
+      });
+
       setIsFinished(true);
     } catch (err) {
-      // console.error('[ConductInterview] Erro ao salvar avaliação:', err);
+      console.error("[ConductInterview] Erro ao salvar avaliação:", err);
+      alert("Erro ao salvar avaliação. Por favor tente novamente.");
     } finally {
       setSaving(false);
     }
@@ -103,18 +252,21 @@ export function ConductInterviewPage() {
   if (loading) {
     return (
       <main className="min-h-screen bg-background flex items-center justify-center">
-        <p className="text-sm text-text-secondary animate-pulse">Carregando entrevista...</p>
+        <p className="text-sm text-text-secondary animate-pulse">Carregando formulário de entrevista...</p>
       </main>
     );
   }
 
-  const displayName = candidate?.name ?? 'Candidato';
-  const displayInitials = candidate?.initials ?? '??';
+  const displayName = candidate?.name ?? slot?.candidateName ?? "Candidato";
+  const displayInitials = candidate?.initials ?? "??";
+  const slotDate = slot?.data ?? slot?.date ?? "Data a definir";
+  const slotTime = slot?.time ?? (slot?.horaInicio ? `${slot?.horaInicio} - ${slot?.horaFim}` : "Horário a definir");
+  const slotLocation = slot?.local ?? slot?.location ?? "Local a definir";
 
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -137,13 +289,13 @@ export function ConductInterviewPage() {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold text-text-primary">{displayName}</h2>
-                <Badge variant="primary">{candidate?.team ?? '---'}</Badge>
+                <Badge variant="primary">{candidate?.team || slot?.team || "PSE"}</Badge>
               </div>
               <p className="text-xs text-text-secondary mt-0.5">
-                Matrícula: {candidate?.matricula ?? '---'} • {candidate?.email ?? '---'}
+                Matrícula: {candidate?.matricula ?? "---"} • {candidate?.email ?? "---"}
               </p>
               <p className="text-xs font-semibold text-primary mt-1">
-                📍 {slot?.data ?? 'Data TBD'} • {slot?.horaInicio ?? '??:??'} - {slot?.horaFim ?? '??:??'} • {slot?.local ?? 'Local TBD'}
+                📍 {slotDate} • {slotTime} • {slotLocation}
               </p>
             </div>
           </div>
@@ -158,76 +310,191 @@ export function ConductInterviewPage() {
             <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div>
                 <h3 className="text-lg font-bold text-text-primary">Formulário de Entrevista Individual</h3>
-                <p className="text-xs text-text-secondary">Preencha as respostas e impressões de cada pergunta formulada pela gestão.</p>
+                <p className="text-xs text-text-secondary">
+                  Preencha as respostas e impressões de cada pergunta formulada pela banca de gestão.
+                </p>
               </div>
               <Badge variant="info">{questionsForm.length} Perguntas</Badge>
             </div>
 
-            {/* Perguntas Dinâmicas */}
+            {/* Perguntas Dinâmicas da Banca */}
             <div className="space-y-4">
-              {questionsForm.map((q, index) => (
-                <Card key={q.id} className="flex flex-col gap-3 p-5 border-border/70">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-primary">
-                      Pergunta {index + 1} • {q.category ?? q.categoria ?? 'Geral'}
-                    </span>
-                    <Badge variant="secondary">{q.type ?? q.tipoResposta ?? 'Texto Livre'}</Badge>
-                  </div>
+              {questionsForm.map((q, index) => {
+                const responseType = q.responseType ?? q.tipoResposta ?? "Texto Livre";
+                const currentAnswer = answers[q.id] || {};
+                const rating = typeof currentAnswer === "object" ? currentAnswer.rating : null;
+                const choice = typeof currentAnswer === "object" ? currentAnswer.choice : null;
+                const textVal = typeof currentAnswer === "object" ? (currentAnswer.text || "") : currentAnswer;
 
-                  <p className="text-base font-bold text-text-primary">{q.text ?? q.texto}</p>
+                return (
+                  <Card key={q.id} className="flex flex-col gap-3.5 p-5 border-border/80 shadow-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                        Pergunta {index + 1} • {q.category ?? q.categoria ?? "Geral"}
+                      </span>
+                      <Badge variant="secondary">{responseType}</Badge>
+                    </div>
 
-                  {/* Campo de Resposta — sempre Texto Livre para simplicidade com templates reais */}
-                  <div>
-                    <label className="block text-xs font-semibold text-text-secondary mb-1">
-                      Resposta / Anotações do Avaliador:
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={answers[q.id] || ""}
-                      onChange={(e) => handleAnswerChange(q.id, e.target.value)}
-                      placeholder="Digite o resumo da resposta do candidato..."
-                      className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none"
-                      required
-                    />
-                  </div>
-                </Card>
-              ))}
+                    <p className="text-base font-bold text-text-primary leading-snug">
+                      {q.text ?? q.texto}
+                    </p>
+
+                    {/* Caso 1: Escala 1 a 5 + Comentário */}
+                    {responseType === "Escala 1 a 5 + Comentário" && (
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label className="block text-xs font-semibold text-text-secondary mb-1.5">
+                            Nota de Avaliação (1 = Fraco, 5 = Excelente):
+                          </label>
+                          <div className="flex items-center gap-2">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                onClick={() => handleRatingChange(q.id, star)}
+                                className={`
+                                  h-10 w-10 rounded-xl font-bold text-sm transition-all duration-200 border
+                                  ${rating === star
+                                    ? "bg-primary text-white border-primary shadow-sm scale-105"
+                                    : "bg-surface-muted text-text-secondary border-border/80 hover:border-primary/50 hover:text-text-primary"}
+                                `}
+                              >
+                                {star}
+                              </button>
+                            ))}
+                            {rating && (
+                              <span className="text-xs font-bold text-primary ml-2">
+                                Nota selecionada: {rating} / 5
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-text-secondary mb-1">
+                            Comentário / Justificativa da Resposta:
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={textVal}
+                            onChange={(e) => handleCommentChange(q.id, e.target.value)}
+                            placeholder="Anote detalhes da resposta do candidato e a justificativa para a nota..."
+                            className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Caso 2: Sim / Não */}
+                    {responseType === "Sim / Não" && (
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label className="block text-xs font-semibold text-text-secondary mb-1.5">
+                            Resposta Objetiva:
+                          </label>
+                          <div className="flex items-center gap-3">
+                            {["Sim", "Não"].map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => handleChoiceChange(q.id, opt)}
+                                className={`
+                                  rounded-xl px-5 py-2 font-bold text-xs transition-all duration-200 border
+                                  ${choice === opt
+                                    ? opt === "Sim"
+                                      ? "bg-success text-white border-success shadow-sm"
+                                      : "bg-danger text-white border-danger shadow-sm"
+                                    : "bg-surface-muted text-text-secondary border-border/80 hover:border-primary/50"}
+                                `}
+                              >
+                                {opt === "Sim" ? "✅ Sim" : "❌ Não"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-text-secondary mb-1">
+                            Observações Adicionais:
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={textVal}
+                            onChange={(e) => handleCommentChange(q.id, e.target.value)}
+                            placeholder="Anotações adicionais do entrevistador..."
+                            className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Caso 3: Texto Livre */}
+                    {responseType === "Texto Livre" && (
+                      <div>
+                        <label className="block text-xs font-semibold text-text-secondary mb-1">
+                          Resposta / Anotações do Avaliador:
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={textVal}
+                          onChange={(e) => handleCommentChange(q.id, e.target.value)}
+                          placeholder="Digite o resumo da resposta do candidato e impressões do avaliador..."
+                          className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none"
+                          required
+                        />
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
             </div>
 
-            {/* Parecer Geral */}
+            {/* Parecer Geral do Avaliador */}
             <Card className="flex flex-col gap-3 p-5 border-primary/30 bg-primary-light/10">
-              <label className="text-sm font-bold text-text-primary">Parecer Geral do Avaliador</label>
+              <label className="text-sm font-bold text-text-primary">
+                📝 Parecer Geral do Avaliador
+              </label>
               <textarea
                 rows={3}
-                value={answers['parecer'] || ""}
-                onChange={(e) => handleAnswerChange('parecer', e.target.value)}
-                placeholder="Escreva suas impressões gerais sobre o candidato..."
-                className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none"
+                value={generalFeedback}
+                onChange={(e) => setGeneralFeedback(e.target.value)}
+                placeholder="Escreva suas impressões gerais, recomendação de aprovação para o Case e perfil comportamental do candidato..."
+                className="w-full rounded-xl border border-border bg-white p-3 text-xs text-text-primary focus:outline-none"
               />
             </Card>
 
             {/* Rodapé com Ação de Finalizar */}
-            <Card className="flex items-center justify-between py-4 border-success/30 bg-success-light/10">
+            <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-4 border-success/30 bg-success-light/10">
               <div>
                 <p className="text-sm font-bold text-text-primary">Pronto para concluir esta entrevista?</p>
-                <p className="text-xs text-text-secondary">As respostas serão gravadas e o status do candidato será atualizado para finalizado.</p>
+                <p className="text-xs text-text-secondary">
+                  As respostas serão gravadas no Firestore e ficarão visíveis para a banca na tela de Aprovação de Trainees.
+                </p>
               </div>
-              <Button type="submit" variant="success" className="shadow-sm" disabled={saving}>
-                {saving ? '⏳ Salvando...' : '🏁 Encerrar e Salvar Entrevista'}
+              <Button type="submit" variant="success" className="shadow-sm shrink-0" disabled={saving}>
+                {saving ? "⏳ Salvando no Firestore..." : "🏁 Encerrar e Salvar Entrevista"}
               </Button>
             </Card>
 
           </form>
         ) : (
           <Card className="flex flex-col items-center justify-center py-12 text-center border-success bg-success-light/20 animate-fade-in">
-            <span className="text-5xl mb-3">🎉</span>
-            <h2 className="text-2xl font-bold text-text-primary">Entrevista Finalizada com Sucesso!</h2>
+            <span className="text-5xl mb-3">✅</span>
+            <h2 className="text-2xl font-bold text-text-primary">Entrevista Concluída!</h2>
             <p className="text-sm text-text-secondary mt-1 max-w-md">
-              Todas as respostas e pareceres de <strong>{displayName}</strong> foram registrados na plataforma do PSE. A vaga foi liberada para a próxima avaliação.
+              Todas as respostas e pareceres de <strong>{displayName}</strong> foram registrados no Firestore. A vaga foi atualizada como concluída e a banca já pode consultar os pareceres na tela de aprovação.
             </p>
-            <Button variant="primary" className="mt-6" onClick={() => navigate("/admin/entrevistas")}>
-              Voltar para a Agenda de Entrevistas
-            </Button>
+            <div className="flex items-center gap-3 mt-6 flex-wrap justify-center">
+              <Button variant="primary" onClick={() => navigate("/admin/entrevistas")}>
+                Voltar para Agenda de Entrevistas
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => navigate("/admin/entrevistas", { state: { tab: "aprovacao" } })}
+              >
+                Ir para Aprovação de Trainees ➔
+              </Button>
+            </div>
           </Card>
         )}
 

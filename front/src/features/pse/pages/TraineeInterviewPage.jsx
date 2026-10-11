@@ -50,8 +50,10 @@ export function TraineeInterviewPage() {
   // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor'
   const [bookingStatus, setBookingStatus] = useState("nao_agendado");
   const [confirmedSlotId, setConfirmedSlotId] = useState("");
+  const [hasCompletedInterview, setHasCompletedInterview] = useState(false);
   const [pendingReschedule, setPendingReschedule] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [candidateStatus, setCandidateStatus] = useState(null);
 
   // Buscar slots de entrevista reais do Firestore
   useEffect(() => {
@@ -61,6 +63,21 @@ export function TraineeInterviewPage() {
         return;
       }
       try {
+        // Verificar status do candidato na aplicação da edição atual
+        try {
+          const appQ = query(
+            collection(db, 'applications'),
+            where('edition', '==', activePse.edition),
+            where('userId', '==', user.id)
+          );
+          const appSnap = await getDocs(appQ);
+          if (!appSnap.empty) {
+            setCandidateStatus(appSnap.docs[0].data().status);
+          }
+        } catch (e) {
+          // ignore
+        }
+
         const q = query(
           collection(db, 'interview_slots'),
           where('edition', '==', activePse.edition)
@@ -71,22 +88,42 @@ export function TraineeInterviewPage() {
         
         const mySlot = data.find(s => s.candidateId === user.id);
         
+        // Verificar se este candidato já teve a entrevista concluída ou avaliada pela banca
+        let isEvaluated = false;
+        try {
+          const evalsQ = query(
+            collection(db, 'interview_evaluations'),
+            where('candidateId', '==', user.id)
+          );
+          const evalsSnap = await getDocs(evalsQ);
+          if (!evalsSnap.empty) {
+            isEvaluated = true;
+          }
+        } catch (e) {
+          // ignore
+        }
+
+        const isSlotFinished = mySlot?.status === 'concluida';
+        const interviewFinished = isEvaluated || isSlotFinished;
+        setHasCompletedInterview(interviewFinished);
+
         // Query com múltiplos filtros — pode exigir índice composto no Firestore
         let activeReschedules = [];
         try {
           const resqQ = query(
             collection(db, 'reschedule_requests'),
-            where('edition', '==', activePse.edition),
-            where('candidateId', '==', user.id),
-            where('stageType', '==', 'interview')
+            where('edition', '==', String(activePse.edition)),
+            where('candidateId', '==', user.id)
           );
           const resqSnap = await getDocs(resqQ);
-          activeReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.status === 'pendente');
+          activeReschedules = resqSnap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .filter(r => r.stageType === 'interview' && r.status === 'pendente');
         } catch (indexErr) {
-          // console.warn('[TraineeInterview] Query de remarcações falhou (pode precisar de índice no Firestore):', indexErr.message);
+          // console.warn('[TraineeInterview] Query de remarcações falhou:', indexErr.message);
         }
         
-        if (activeReschedules.length > 0) {
+        if (activeReschedules.length > 0 && !interviewFinished) {
            setBookingStatus("aguardando_gestor");
            setPendingReschedule({ newSlot: data.find(s => s.id === activeReschedules[0].requestedSlotId), justification: activeReschedules[0].justificativa });
            if (mySlot) setConfirmedSlotId(mySlot.id);
@@ -108,23 +145,51 @@ export function TraineeInterviewPage() {
   const handleConfirmBooking = async (slotId) => {
     try {
       const slotRef = doc(db, 'interview_slots', slotId);
-      await updateDoc(slotRef, { candidateId: user.id });
+      const candidateName = user.nome || user.name || "Candidato";
+      const candidateEmail = user.email || "";
+      await updateDoc(slotRef, {
+        candidateId: user.id,
+        candidateName,
+        candidateEmail,
+        status: "agendada"
+      });
       setConfirmedSlotId(slotId);
       setBookingStatus("confirmado");
+      setSlots(prev =>
+        prev.map(s =>
+          s.id === slotId
+            ? { ...s, candidateId: user.id, candidateName, candidateEmail, status: "agendada" }
+            : s
+        )
+      );
     } catch(e) {
-      // console.error(e);
+      console.error(e);
       alert("Erro ao agendar horário.");
     }
   };
 
   const handleRescheduleSubmit = async ({ newSlot, justification }) => {
+    if (hasCompletedInterview) {
+      alert("Sua entrevista já foi concluída e avaliada pela banca. Não é permitido solicitar remarcações.");
+      return;
+    }
     try {
+      const curSlot = slots.find((s) => s.id === confirmedSlotId);
+      const curDate = curSlot?.data || curSlot?.date || "Data atual";
+      const curTime = curSlot?.time || (curSlot?.horaInicio ? `${curSlot.horaInicio} - ${curSlot.horaFim}` : "");
+      const newDate = newSlot?.data || newSlot?.date || "Nova data";
+      const newTime = newSlot?.time || (newSlot?.horaInicio ? `${newSlot.horaInicio} - ${newSlot.horaFim}` : "");
+
       await addDoc(collection(db, 'reschedule_requests'), {
-        edition: activePse.edition,
+        edition: String(activePse.edition),
         candidateId: user.id,
+        candidateName: user.nome || user.name || "Candidato",
+        candidateEmail: user.email || "",
         stageType: "interview",
         currentSlotId: confirmedSlotId,
         requestedSlotId: newSlot.id,
+        currentSlot: `${curDate} às ${curTime}`,
+        requestedSlot: `${newDate} às ${newTime}`,
         justificativa: justification,
         status: "pendente",
         criadoEm: serverTimestamp()
@@ -132,7 +197,7 @@ export function TraineeInterviewPage() {
       setPendingReschedule({ newSlot, justification });
       setBookingStatus("aguardando_gestor");
     } catch(e) {
-      // console.error(e);
+      console.error('[TraineeInterview] Erro ao solicitar remarcação:', e);
       alert("Erro ao solicitar remarcação.");
     }
   };
@@ -143,6 +208,29 @@ export function TraineeInterviewPage() {
     return (
       <main className="min-h-screen bg-background flex items-center justify-center">
         <p className="text-sm text-text-secondary animate-pulse">Carregando entrevistas...</p>
+      </main>
+    );
+  }
+
+  // Se o candidato foi reprovado ou desistiu, perde o acesso às entrevistas do PSE
+  const effectiveStatus = user?.pseStatus || candidateStatus;
+  if (effectiveStatus === 'reprovado' || effectiveStatus === 'desistiu') {
+    return (
+      <main className="min-h-screen bg-background pb-28 flex items-center justify-center p-4">
+        <Card className="max-w-md text-center p-8 flex flex-col items-center gap-4 border-warning/40 bg-warning-light/20 shadow-md">
+          <span className="text-5xl">{effectiveStatus === 'desistiu' ? '👋' : '💪'}</span>
+          <h2 className="text-xl font-bold text-text-primary">
+            {effectiveStatus === 'desistiu' ? 'Desistência Registrada' : 'Acesso Encerrado'}
+          </h2>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            {effectiveStatus === 'desistiu'
+              ? 'Você registrou desistência desta edição do PSE e não possui mais acesso aos agendamentos de entrevista.'
+              : 'Você não avançou para esta etapa do Processo Seletivo. Agradecemos imensamente sua dedicação e participação!'}
+          </p>
+          <Button variant="primary" onClick={() => navigate('/home')}>
+            Voltar para a Página Inicial
+          </Button>
+        </Card>
       </main>
     );
   }
@@ -181,7 +269,21 @@ export function TraineeInterviewPage() {
           </Card>
         )}
 
-        {bookingStatus === "confirmado" && (
+        {bookingStatus === "confirmado" && hasCompletedInterview && (
+          <Card className="border-success/40 bg-success-light/30 py-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-text-primary text-base">Entrevista Concluída 🎉</h3>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  Sua entrevista individual em <strong className="text-text-primary">{activeSlot?.data || activeSlot?.date} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong> foi realizada e sua avaliação foi registrada pela banca avaliadora.
+                </p>
+              </div>
+              <Badge variant="success">Entrevista Concluída</Badge>
+            </div>
+          </Card>
+        )}
+
+        {bookingStatus === "confirmado" && !hasCompletedInterview && (
           <Card className="border-success/30 bg-success-light/30 py-4">
             <div className="flex items-center justify-between">
               <div>
@@ -226,6 +328,12 @@ export function TraineeInterviewPage() {
             {slots.map((slot) => {
               const isCurrentConfirmed = confirmedSlotId === slot.id && bookingStatus === "confirmado";
               const isRequestedReschedule = pendingReschedule?.newSlot?.id === slot.id && bookingStatus === "aguardando_gestor";
+              const isOccupiedByOther = Boolean(slot.candidateId && slot.candidateId !== user.id);
+
+              const slotDate = slot.data || slot.date || "Data a definir";
+              const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
+              const slotLoc = slot.local || slot.location || "Local a definir";
+              const slotInterviewer = slot.entrevistador || slot.interviewer;
 
               return (
                 <Card
@@ -234,33 +342,46 @@ export function TraineeInterviewPage() {
                     flex flex-col justify-between gap-5 p-5 transition-all duration-200
                     ${isCurrentConfirmed ? "border-success bg-success-light/20 ring-2 ring-success/30" : ""}
                     ${isRequestedReschedule ? "border-warning bg-warning-light/20 ring-2 ring-warning/30" : ""}
+                    ${isOccupiedByOther ? "opacity-60 bg-surface-muted/50 border-border/60" : ""}
                   `}
                 >
                   <div className="flex flex-col gap-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <CalendarIcon />
-                        <span className="font-bold text-text-primary text-sm">{slot.data ?? 'Data TBD'}</span>
+                        <span className="font-bold text-text-primary text-sm">{slotDate}</span>
                       </div>
-                      {isCurrentConfirmed && <Badge variant="success">Seu Horário</Badge>}
+                      {isCurrentConfirmed && (
+                        <Badge variant="success">
+                          {hasCompletedInterview ? "Concluída" : "Seu Horário"}
+                        </Badge>
+                      )}
                       {isRequestedReschedule && <Badge variant="warning">Solicitado</Badge>}
+                      {isOccupiedByOther && <Badge variant="secondary">Ocupado 🔒</Badge>}
+                      {!isOccupiedByOther && !isCurrentConfirmed && !isRequestedReschedule && (
+                        <Badge variant="info">Disponível</Badge>
+                      )}
                     </div>
 
                     <div className="rounded-xl border border-border/60 bg-background/60 p-3">
-                      <p className="text-lg font-bold font-headline text-primary">{slot.horaInicio ?? '??:??'} - {slot.horaFim ?? '??:??'}</p>
+                      <p className="text-lg font-bold font-headline text-primary">{slotTime}</p>
                       <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-1">
                         <LocationIcon />
-                        <span>{slot.local ?? 'Local TBD'}</span>
+                        <span>{slotLoc}</span>
                       </div>
                     </div>
 
                     <div className="text-xs text-text-secondary">
-                      <span>Status: {slot.status ?? 'agendada'}</span>
+                      <span>{slotInterviewer ? `Entrevistador: ${slotInterviewer}` : "Entrevista Individual"}</span>
                     </div>
                   </div>
 
                   <div>
-                    {bookingStatus === "nao_agendado" && (
+                    {isOccupiedByOther ? (
+                      <Button fullWidth variant="ghost" disabled className="opacity-60 font-semibold cursor-not-allowed">
+                        Ocupado 🔒
+                      </Button>
+                    ) : bookingStatus === "nao_agendado" ? (
                       <Button
                         fullWidth
                         variant="primary"
@@ -268,27 +389,37 @@ export function TraineeInterviewPage() {
                       >
                         Confirmar Horário
                       </Button>
-                    )}
-
-                    {isCurrentConfirmed && (
-                      <Button
-                        fullWidth
-                        variant="secondary"
-                        onClick={() => setIsModalOpen(true)}
-                      >
-                        ✏️ Solicitar Remarcação
-                      </Button>
-                    )}
-
-                    {bookingStatus === "confirmado" && !isCurrentConfirmed && (
-                      <Button fullWidth variant="ghost" disabled className="opacity-50">
-                        Ocupado
-                      </Button>
-                    )}
-
-                    {bookingStatus === "aguardando_gestor" && (
+                    ) : isCurrentConfirmed ? (
+                      hasCompletedInterview ? (
+                        <div className="flex flex-col gap-1">
+                          <Button
+                            fullWidth
+                            variant="secondary"
+                            disabled
+                            className="bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold opacity-100 cursor-not-allowed text-xs"
+                          >
+                            ✓ Entrevista Concluída
+                          </Button>
+                          <span className="text-[10px] text-center text-text-secondary">
+                            Avaliação registrada. Remarcação encerrada.
+                          </span>
+                        </div>
+                      ) : (
+                        <Button
+                          fullWidth
+                          variant="secondary"
+                          onClick={() => setIsModalOpen(true)}
+                        >
+                          ✏️ Solicitar Remarcação
+                        </Button>
+                      )
+                    ) : isRequestedReschedule ? (
                       <Button fullWidth variant="ghost" disabled className="text-warning-dark font-semibold">
-                        Em Análise
+                        Em Análise (Solicitado)
+                      </Button>
+                    ) : (
+                      <Button fullWidth variant="ghost" disabled className="opacity-50">
+                        Disponível
                       </Button>
                     )}
                   </div>
@@ -304,7 +435,7 @@ export function TraineeInterviewPage() {
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSubmit={handleRescheduleSubmit}
-          availableSlots={slots}
+          availableSlots={slots.filter((s) => !s.candidateId && s.id !== confirmedSlotId)}
           currentSlotId={confirmedSlotId}
         />
 

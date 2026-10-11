@@ -156,9 +156,15 @@ export function PseScheduleCard() {
       const aprovadosSnap = await getDocs(aprovadosQ);
 
       if (!aprovadosSnap.empty) {
-        const batch = writeBatch(db);
         aprovadosSnap.forEach((docSnap) => {
-          batch.update(docSnap.ref, { etapaAtual: pendingStageId, status: 'pendente' });
+          batch.update(docSnap.ref, {
+            etapaAtual: pendingStageId,
+            status: 'pendente',
+            [`historicoEtapas.${currentStageId}`]: {
+              status: 'aprovado',
+              avancouEm: new Date(),
+            }
+          });
         });
         await batch.commit();
       }

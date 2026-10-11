@@ -65,7 +65,9 @@ export function TraineeStatusPage() {
     ? user.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
     : '??';
 
-  const status = application?.status ?? 'pendente';
+  const status = (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu')
+    ? user.pseStatus
+    : (application?.status ?? 'pendente');
   const etapaAtual = application?.etapaAtual ?? 'inscricao';
 
   const etapaLabels = {
@@ -218,6 +220,48 @@ export function TraineeStatusPage() {
             </div>
 
             {/* Botão de Retorno */}
+            <div className="flex items-center justify-end pt-2 border-t border-border/60">
+              <Button
+                variant="primary"
+                onClick={() => navigate("/home")}
+                className="shadow-xs"
+              >
+                🏠 Voltar para a Página Principal
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* ============================================================ */}
+        {/* CENÁRIO 2.5: DESISTÊNCIA REGISTRADA                          */}
+        {/* ============================================================ */}
+        {application && status === "desistiu" && (
+          <Card className="flex flex-col gap-6 p-6 sm:p-8 border-border bg-linear-to-br from-surface via-white to-surface-muted/40 shadow-xs">
+            <div className="flex items-start gap-4">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-surface-muted text-text-secondary border border-border text-2xl">
+                👋
+              </div>
+              <div className="flex-1">
+                <div className="flex items-center gap-2">
+                  <Badge variant="secondary">Processo Seletivo {activePse?.edition}</Badge>
+                  <span className="text-xs font-bold text-text-muted">Desistência da {etapaLabels[etapaAtual]}</span>
+                </div>
+                <h2 className="text-2xl font-headline font-bold text-text-primary mt-1.5">
+                  Olá, {user?.name}
+                </h2>
+                <p className="text-sm text-text-secondary mt-1 leading-relaxed">
+                  Sua desistência da {etapaLabels[etapaAtual]} do Processo Seletivo {activePse?.edition} foi registrada com sucesso.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-border/80 bg-white p-5 flex flex-col gap-3">
+              <h4 className="font-bold text-text-primary text-sm">Encerramento da Participação:</h4>
+              <p className="text-xs text-text-secondary leading-relaxed">
+                Você não possui mais etapas ativas nesta edição do PSE. Agradecemos pelo seu tempo e interesse no Ramo Estudantil IEEE, e te incentivamos a se inscrever em nossos próximos editais!
+              </p>
+            </div>
+
             <div className="flex items-center justify-end pt-2 border-t border-border/60">
               <Button
                 variant="primary"

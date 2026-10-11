@@ -2,10 +2,18 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ─── Função auxiliar: Verifica se o usuário logado é Gestor ou Admin ───
     function isStaff() {
       return request.auth != null && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin'];
+    }
+
+    function isBanca() {
+      return request.auth != null && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'membro', 'avaliador'];
     }
 
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
@@ -14,6 +22,8 @@ service cloud.firestore {
     // esta regra verifica o banco de dados diretamente e bloqueia o acesso.
     function isBloqueado() {
       return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'pseStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseStatus == 'bloqueado';
     }
 
@@ -34,8 +44,15 @@ service cloud.firestore {
       // Qualquer um logado pode criar seu perfil no momento do Cadastro (Signup)
       allow create: if request.auth != null && request.auth.uid == userId;
 
-      // O usuário pode atualizar seus dados (ex: foto), e Admins podem alterar cargo/equipes
-      allow update: if request.auth != null && (request.auth.uid == userId || isStaff());
+      // Admins/Gestores podem alterar qualquer campo.
+      // O próprio usuário só pode atualizar se NÃO alterar campos sensíveis ('cargo' e 'pseStatus').
+      allow update: if request.auth != null && (
+        isStaff() ||
+        (
+          request.auth.uid == userId &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus'])
+        )
+      );
 
       // Apenas Admins podem deletar contas
       allow delete: if isStaff();
@@ -80,8 +97,9 @@ service cloud.firestore {
     }
 
     //  AVALIAÇÕES (Notas da Banca): Trainee é 100% BLOQUEADO!
+    //  AVALIAÇÕES (Notas da Banca): Trainee é 100% BLOQUEADO!
     match /evaluations/{evalId} {
-      allow read, write: if isStaff();
+      allow read, write: if isBanca();
     }
 
     // --- REGRAS NOVAS REFATORAÇÃO NOSQL ---
@@ -91,7 +109,7 @@ service cloud.firestore {
     }
     match /dynamic_sessions/{sessionId} {
       allow read: if request.auth != null && !isBloqueado();
-      allow write: if isStaff();
+      allow write: if isBanca();
       match /groups/{groupId} {
         allow read, write: if request.auth != null && !isBloqueado();
       }
@@ -100,7 +118,7 @@ service cloud.firestore {
       }
     }
     match /dynamic_evaluations/{evalId} {
-      allow read, write: if isStaff(); // Gestores/Admins nunca são bloqueados
+      allow read, write: if isBanca();
     }
     // Solicitações de Remarcação de Dinâmica e Entrevista
     match /reschedule_requests/{reqId} {
@@ -108,10 +126,11 @@ service cloud.firestore {
     }
     match /interview_slots/{slotId} {
       allow read: if request.auth != null && !isBloqueado();
-      allow write: if isStaff();
+      allow create, delete: if isStaff();
+      allow update: if request.auth != null && !isBloqueado();
     }
     match /interview_evaluations/{evalId} {
-      allow read, write: if isStaff();
+      allow read, write: if isBanca();
     }
     match /interview_templates/{templateId} {
       allow read: if request.auth != null && !isBloqueado();

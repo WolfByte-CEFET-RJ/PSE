@@ -139,6 +139,15 @@ export function HomePage() {
         if (!appsSnap.empty) {
           const appDoc = appsSnap.docs[0];
           const app = appDoc.data();
+          setLatestApp({ id: appDoc.id, ...app });
+
+          if (app.status === 'reprovado' || app.status === 'desistiu' || user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu') {
+            setProgressData(null);
+            setNeedsEnrollment(false);
+            setLoading(false);
+            return;
+          }
+
           const steps = buildStepsFromApplication(app);
 
           setProgressData({
@@ -197,14 +206,21 @@ export function HomePage() {
         <section className="grid gap-6">
           {loading ? (
             <p className="text-sm text-text-secondary animate-pulse text-center py-8">Carregando seu progresso...</p>
-          ) : user?.pseStatus === 'reprovado' ? (
+          ) : (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu' || latestApp?.status === 'reprovado' || latestApp?.status === 'desistiu') ? (
             <div className="rounded-2xl border border-warning/30 bg-warning-light/20 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
-              <span className="text-5xl mt-2">💪</span>
+              <span className="text-5xl mt-2">
+                {user?.pseStatus === 'desistiu' || latestApp?.status === 'desistiu' ? '👋' : '💪'}
+              </span>
               <div>
-                <h3 className="text-2xl font-bold text-text-primary mt-1">Não foi dessa vez!</h3>
+                <h3 className="text-2xl font-bold text-text-primary mt-1">
+                  {user?.pseStatus === 'desistiu' || latestApp?.status === 'desistiu'
+                    ? 'Desistência Registrada'
+                    : 'Não foi dessa vez!'}
+                </h3>
                 <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
-                  Você não avançou nesta edição do PSE. Mas a sua jornada não acaba aqui,
-                  fique de olho no próximo edital e tente novamente!
+                  {user?.pseStatus === 'desistiu' || latestApp?.status === 'desistiu'
+                    ? 'Sua desistência desta edição do Processo Seletivo foi registrada com sucesso. Esperamos contar com sua participação no próximo edital!'
+                    : 'Você não avançou nesta etapa do PSE. Mas a sua jornada não acaba aqui, fique de olho no próximo edital e tente novamente!'}
                 </p>
               </div>
             </div>

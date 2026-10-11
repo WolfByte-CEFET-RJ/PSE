@@ -14,8 +14,24 @@ export function RescheduleModal({
 
   if (!isOpen) return null;
 
+  // Filtrar apenas slots que:
+  // 1. Não são o horário atual já agendado
+  // 2. Não estão ocupados por outro candidato (se for entrevista individual)
+  // 3. Têm vagas restantes se for dinâmica com availableSeats
+  const eligibleSlots = availableSlots.filter((slot) => {
+    if (slot.id === currentSlotId) return false;
+    if (slot.candidateId) return false;
+    if (slot.availableSeats !== undefined && slot.availableSeats <= 0) return false;
+    return true;
+  });
+
   const handleSubmit = (e) => {
     e.preventDefault();
+
+    if (eligibleSlots.length === 0) {
+      setError("Não há outros horários livres disponíveis para remarcação no momento.");
+      return;
+    }
 
     if (!selectedSlotId) {
       setError("Por favor, selecione um novo horário para a remarcação.");
@@ -28,7 +44,7 @@ export function RescheduleModal({
     }
 
     setError("");
-    const newSlot = availableSlots.find((s) => s.id === selectedSlotId);
+    const newSlot = eligibleSlots.find((s) => s.id === selectedSlotId);
     onSubmit({ newSlot, justification });
     onClose();
   };
@@ -57,47 +73,71 @@ export function RescheduleModal({
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-5">
           
           {/* Mensagem de Erro se houver */}
-          {error ? (
+          {error && (
             <div className="rounded-xl border border-danger/40 bg-danger-light p-3 text-xs font-bold text-danger">
               ⚠️ {error}
             </div>
-          ) : null}
+          )}
 
           {/* Escolha do Novo Horário */}
           <div>
             <label className="block text-xs font-semibold uppercase text-text-secondary mb-2">
               Selecione o Novo Horário Desejado
             </label>
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {availableSlots
-                .filter((slot) => slot.id !== currentSlotId)
-                .map((slot) => (
-                  <label
-                    key={slot.id}
-                    className={`
-                      flex items-center justify-between rounded-xl border p-3.5 cursor-pointer transition-all duration-200
-                      ${selectedSlotId === slot.id
-                        ? "border-primary bg-primary-light/40 shadow-xs"
-                        : "border-border/70 hover:border-primary/40 bg-background/50"}
-                    `}
-                  >
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="radio"
-                        name="slotOption"
-                        value={slot.id}
-                        checked={selectedSlotId === slot.id}
-                        onChange={() => setSelectedSlotId(slot.id)}
-                        className="h-4 w-4 text-primary accent-primary"
-                      />
-                      <div>
-                        <p className="font-bold text-text-primary text-sm">{slot.date} • {slot.time}</p>
-                        <p className="text-xs text-text-secondary">{slot.location} • {slot.availableSeats} vagas restantes</p>
+
+            {eligibleSlots.length > 0 ? (
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {eligibleSlots.map((slot) => {
+                  const slotDate = slot.data || slot.date || "Data a definir";
+                  const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
+                  const slotLoc = slot.local || slot.location || "Local a definir";
+                  const slotDetail = slot.availableSeats !== undefined
+                    ? `${slot.availableSeats} vaga(s) restante(s)`
+                    : (slot.interviewer ? `Entrevistador: ${slot.interviewer}` : "Horário livre disponível");
+
+                  return (
+                    <label
+                      key={slot.id}
+                      className={`
+                        flex items-center justify-between rounded-xl border p-3.5 cursor-pointer transition-all duration-200
+                        ${selectedSlotId === slot.id
+                          ? "border-primary bg-primary-light/40 shadow-xs"
+                          : "border-border/70 hover:border-primary/40 bg-background/50"}
+                      `}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="radio"
+                          name="slotOption"
+                          value={slot.id}
+                          checked={selectedSlotId === slot.id}
+                          onChange={() => setSelectedSlotId(slot.id)}
+                          className="h-4 w-4 text-primary accent-primary"
+                        />
+                        <div>
+                          <p className="font-bold text-text-primary text-sm">
+                            {slotDate} • {slotTime}
+                          </p>
+                          <p className="text-xs text-text-secondary">
+                            {slotLoc} • {slotDetail}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </label>
-                ))}
-            </div>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-warning/40 bg-warning-light/30 p-4 text-center">
+                <span className="text-2xl">⏳</span>
+                <p className="text-xs font-bold text-text-primary mt-1">
+                  Nenhum outro horário disponível no momento.
+                </p>
+                <p className="text-[11px] text-text-secondary mt-1">
+                  Todos os outros horários cadastrados já estão ocupados por outros candidatos, ou a organização ainda não disponibilizou novas vagas.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Campo de Justificativa */}
@@ -111,6 +151,7 @@ export function RescheduleModal({
               placeholder="Explique ao gestor o motivo de não poder comparecer no horário atual..."
               value={justification}
               onChange={(e) => setJustification(e.target.value)}
+              required
             />
           </div>
 
@@ -119,7 +160,11 @@ export function RescheduleModal({
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancelar
             </Button>
-            <Button type="submit" variant="primary">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={eligibleSlots.length === 0}
+            >
               Enviar ao Gestor ➔
             </Button>
           </div>

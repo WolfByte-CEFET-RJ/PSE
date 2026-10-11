@@ -62,11 +62,13 @@ export function TraineeDynamicPage() {
   // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor' | 'rejeitado'
   const [bookingStatus, setBookingStatus] = useState("nao_agendado");
   const [confirmedSlotId, setConfirmedSlotId] = useState("");
+  const [userAttendance, setUserAttendance] = useState(null);
   const [rejectedReschedule, setRejectedReschedule] = useState(null);
   const [pendingReschedule, setPendingReschedule] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [slotToConfirm, setSlotToConfirm] = useState(null);
+  const [candidateStatus, setCandidateStatus] = useState(null);
 
   // Buscar sessões de dinâmica reais do Firestore
   useEffect(() => {
@@ -76,23 +78,41 @@ export function TraineeDynamicPage() {
         return;
       }
       try {
+        // Verificar status do candidato na aplicação da edição atual
+        try {
+          const appQ = query(
+            collection(db, 'applications'),
+            where('edition', '==', String(activePse.edition)),
+            where('userId', '==', user.id)
+          );
+          const appSnap = await getDocs(appQ);
+          if (!appSnap.empty) {
+            setCandidateStatus(appSnap.docs[0].data().status);
+          }
+        } catch (e) {
+          // ignore
+        }
+
         const q = query(
           collection(db, 'dynamic_sessions'),
-          where('edition', '==', activePse.edition)
+          where('edition', '==', String(activePse.edition))
         );
         const snap = await getDocs(q);
         const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         setSessions(data);
 
         let mySession = null;
+        let myAttendance = null;
         for (const session of data) {
           const attQ = query(collection(db, `dynamic_sessions/${session.id}/attendance`), where('userId', '==', user.id));
           const attSnap = await getDocs(attQ);
           if (!attSnap.empty) {
             mySession = session;
+            myAttendance = attSnap.docs[0].data();
             break;
           }
         }
+        setUserAttendance(myAttendance);
 
         // Query com múltiplos campos -- pode exigir índice composto no Firestore
         // Se falhar, cai no catch e o loading é liberado
@@ -100,14 +120,14 @@ export function TraineeDynamicPage() {
         try {
           const resqQ = query(
             collection(db, 'reschedule_requests'),
-            where('edition', '==', activePse.edition),
+            where('edition', '==', String(activePse.edition)),
             where('candidateId', '==', user.id),
             where('stageType', '==', 'dynamic')
           );
           const resqSnap = await getDocs(resqQ);
           allReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() }));
         } catch (indexErr) {
-          // console.warn('[TraineeDynamic] Query de remarcações falhou:', indexErr.message);
+          console.warn('[TraineeDynamic] Query de remarcações falhou:', indexErr.message);
         }
 
         const pendingReq = allReschedules.find(r => r.status === 'pendente');
@@ -130,7 +150,7 @@ export function TraineeDynamicPage() {
           setBookingStatus("nao_agendado");
         }
       } catch (err) {
-        // console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
+        console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
       } finally {
         setLoading(false);
       }
@@ -174,15 +194,42 @@ export function TraineeDynamicPage() {
     setSlotToConfirm(null);
   };
 
+  const handleDismissRejection = async () => {
+    if (!rejectedReschedule) return;
+    try {
+      await updateDoc(doc(db, 'reschedule_requests', rejectedReschedule.id), {
+        ciente: true
+      });
+    } catch (e) {
+      // console.warn("Erro ao atualizar recusa no banco.", e);
+    } finally {
+      setRejectedReschedule(null);
+    }
+  };
+
+  const activeSlot = sessions.find((s) => s.id === confirmedSlotId);
+  const isSessionFinalized = activeSlot?.status === 'concluida' || activeSlot?.currentStep === 'concluido';
+  const isUserPresent = userAttendance ? userAttendance.presente === true : false;
+  const isUserAbsent = userAttendance ? userAttendance.presente === false : false;
+
+  // Alunos presentes na sessão finalizada perdem o direito de remarcação
+  const hasCompletedDynamic = isSessionFinalized && isUserPresent;
+  // Alunos faltantes continuam podendo solicitar remarcação
+  const hasMissedDynamic = isSessionFinalized && isUserAbsent;
+
   const handleRescheduleSubmit = async ({ newSlot, justification }) => {
+    if (hasCompletedDynamic) {
+      alert("Sua presença já foi confirmada e sua dinâmica foi realizada. Não é possível solicitar remarcação.");
+      return;
+    }
     try {
       await addDoc(collection(db, 'reschedule_requests'), {
-        edition: activePse.edition,
+        edition: String(activePse.edition),
         candidateId: user.id,
         candidateName: user.name,
         stageType: "dynamic",
         currentSlotId: confirmedSlotId,
-        currentSlot: activeSlot.date,
+        currentSlot: activeSlot?.date || "",
         requestedSlotId: newSlot.id,
         requestedSlot: newSlot.date,
         justificativa: justification,
@@ -197,24 +244,33 @@ export function TraineeDynamicPage() {
     }
   };
 
-  const handleDismissRejection = async () => {
-    if (!rejectedReschedule) return;
-    try {
-      await updateDoc(doc(db, 'reschedule_requests', rejectedReschedule.id), {
-        ciente: true
-      });
-    } catch (e) {
-      // console.warn("Erro ao atualizar recusa no banco.", e);
-    } finally {
-      setRejectedReschedule(null);
-    }
-  };
-  const activeSlot = sessions.find((s) => s.id === confirmedSlotId);
-
   if (loading) {
     return (
       <main className="min-h-screen bg-background flex items-center justify-center">
         <p className="text-sm text-text-secondary animate-pulse">Carregando sessões...</p>
+      </main>
+    );
+  }
+
+  // Se o candidato foi reprovado ou desistiu, perde o acesso às dinâmicas do PSE
+  const effectiveStatus = user?.pseStatus || candidateStatus;
+  if (effectiveStatus === 'reprovado' || effectiveStatus === 'desistiu') {
+    return (
+      <main className="min-h-screen bg-background pb-28 flex items-center justify-center p-4">
+        <Card className="max-w-md text-center p-8 flex flex-col items-center gap-4 border-warning/40 bg-warning-light/20 shadow-md">
+          <span className="text-5xl">{effectiveStatus === 'desistiu' ? '👋' : '💪'}</span>
+          <h2 className="text-xl font-bold text-text-primary">
+            {effectiveStatus === 'desistiu' ? 'Desistência Registrada' : 'Acesso Encerrado'}
+          </h2>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            {effectiveStatus === 'desistiu'
+              ? 'Você registrou desistência desta edição do PSE e não possui mais acesso aos agendamentos de dinâmica.'
+              : 'Você não avançou nesta etapa do Processo Seletivo. Agradecemos imensamente sua dedicação e participação!'}
+          </p>
+          <Button variant="primary" onClick={() => navigate('/home')}>
+            Voltar para a Página Inicial
+          </Button>
+        </Card>
       </main>
     );
   }
@@ -276,7 +332,35 @@ export function TraineeDynamicPage() {
           </Card>
         )}
 
-        {bookingStatus === "confirmado" && (
+        {bookingStatus === "confirmado" && hasCompletedDynamic && (
+          <Card className="border-success/40 bg-success-light/30 py-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-text-primary text-base">Dinâmica Concluída 🎉</h3>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  Sua participação na dinâmica de <strong className="text-text-primary">{formatDynamicDate(activeSlot?.date)}</strong> foi concluída e sua presença foi confirmada pela banca avaliadora.
+                </p>
+              </div>
+              <Badge variant="success">Presença Confirmada</Badge>
+            </div>
+          </Card>
+        )}
+
+        {bookingStatus === "confirmado" && hasMissedDynamic && (
+          <Card className="border-danger/40 bg-danger-light/30 py-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-danger text-base">Falta Registrada na Dinâmica ⚠️</h3>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  Você constou como ausente na sessão de <strong className="text-text-primary">{formatDynamicDate(activeSlot?.date)}</strong>. Solicite uma remarcação abaixo para continuar no processo seletivo.
+                </p>
+              </div>
+              <Badge variant="danger">Ausente</Badge>
+            </div>
+          </Card>
+        )}
+
+        {bookingStatus === "confirmado" && !isSessionFinalized && (
           <Card className="border-success/30 bg-success-light/30 py-4">
             <div className="flex items-center justify-between">
               <div>
@@ -368,13 +452,36 @@ export function TraineeDynamicPage() {
                     )}
 
                     {isCurrentConfirmed && (
-                      <Button
-                        fullWidth
-                        variant="secondary"
-                        onClick={() => setIsModalOpen(true)}
-                      >
-                        ✏️ Solicitar Remarcação
-                      </Button>
+                      hasCompletedDynamic ? (
+                        <div className="flex flex-col gap-1">
+                          <Button
+                            fullWidth
+                            variant="ghost"
+                            disabled
+                            className="bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold opacity-100 cursor-not-allowed text-xs"
+                          >
+                            ✓ Dinâmica Realizada
+                          </Button>
+                          <span className="text-[10px] text-center text-text-secondary">
+                            Presença confirmada. Remarcação encerrada.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1">
+                          <Button
+                            fullWidth
+                            variant="secondary"
+                            onClick={() => setIsModalOpen(true)}
+                          >
+                            ✏️ Solicitar Remarcação
+                          </Button>
+                          {hasMissedDynamic && (
+                            <span className="text-[10px] text-center text-danger font-semibold">
+                              Ausente na sessão. Solicite nova data.
+                            </span>
+                          )}
+                        </div>
+                      )
                     )}
 
                     {bookingStatus === "confirmado" && !isCurrentConfirmed && (
@@ -401,7 +508,7 @@ export function TraineeDynamicPage() {
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSubmit={handleRescheduleSubmit}
-          availableSlots={sessions}
+          availableSlots={sessions.filter(s => s.status !== 'concluida' && s.id !== confirmedSlotId)}
           currentSlotId={confirmedSlotId}
         />
 

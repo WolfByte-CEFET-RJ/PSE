@@ -1,14 +1,25 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "../../../components/ui/Button/Button";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Badge } from "../../../components/ui/Badge/Badge";
 
 export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
-  const [comunicacao, setComunicacao] = useState(candidate?.evaluation?.comunicacao || 4);
-  const [lideranca, setLideranca] = useState(candidate?.evaluation?.lideranca || 3);
-  const [trabalhoEquipe, setTrabalhoEquipe] = useState(candidate?.evaluation?.trabalhoEquipe || 5);
-  const [resolucaoProblemas, setResolucaoProblemas] = useState(candidate?.evaluation?.resolucaoProblemas || 4);
-  const [parecer, setParecer] = useState(candidate?.evaluation?.parecer || "");
+  const [comunicacao, setComunicacao] = useState(candidate?.evaluation?.comunicacao ?? 4);
+  const [lideranca, setLideranca] = useState(candidate?.evaluation?.lideranca ?? 3);
+  const [trabalhoEquipe, setTrabalhoEquipe] = useState(candidate?.evaluation?.trabalhoEquipe ?? 5);
+  const [resolucaoProblemas, setResolucaoProblemas] = useState(candidate?.evaluation?.resolucaoProblemas ?? 4);
+  const [parecer, setParecer] = useState(candidate?.evaluation?.parecer ?? "");
+
+  // Sempre que abrir para outro candidato (ou o candidato mudar), reseta para a avaliação dele ou valores padrão
+  useEffect(() => {
+    if (candidate) {
+      setComunicacao(candidate.evaluation?.comunicacao ?? 4);
+      setLideranca(candidate.evaluation?.lideranca ?? 3);
+      setTrabalhoEquipe(candidate.evaluation?.trabalhoEquipe ?? 5);
+      setResolucaoProblemas(candidate.evaluation?.resolucaoProblemas ?? 4);
+      setParecer(candidate.evaluation?.parecer ?? "");
+    }
+  }, [candidate]);
 
   if (!isOpen || !candidate) return null;
 
@@ -28,6 +39,7 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
         trabalhoEquipe: Number(trabalhoEquipe),
         resolucaoProblemas: Number(resolucaoProblemas),
         notaFinal: Number(notaFinal),
+        finalScore: Number(notaFinal),
         parecer,
       },
     });

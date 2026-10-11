@@ -47,19 +47,17 @@ export function ApplicantsListPage() {
   const [selectedTeam, setSelectedTeam] = useState("Todos");
   const [selectedStatus, setSelectedStatus] = useState("Todos");
 
-  // Buscar inscrições reais da etapa de inscrição e enriquecer com dados do perfil
+  // Buscar inscrições reais da edição e enriquecer com dados do perfil
   useEffect(() => {
     const fetchApplicants = async () => {
       if (!activePse) {
         setLoading(false);
         return;
       }
-      // DIDÁTICO: Filtra estritamente os candidatos que estão na 1ª Etapa (Inscrição).
-      // Candidatos que já avançaram para Dinâmica, Entrevista ou Case não são avaliados aqui!
+      // DIDÁTICO: Busca todos os candidatos inscritos nesta edição para manter o histórico da Etapa 1
       const q = query(
         collection(db, 'applications'),
-        where('edition', '==', activePse.edition),
-        where('etapaAtual', '==', 'inscricao')
+        where('edition', '==', activePse.edition)
       );
       const appsSnap = await getDocs(q);
 
@@ -81,6 +79,11 @@ export function ApplicantsListPage() {
           const nome = perfil.nome ?? 'Sem nome';
           const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
+          const appStageIdx = ETAPAS_ORDER.indexOf(app.etapaAtual ?? 'inscricao');
+          const hasAdvanced = appStageIdx > 0;
+          const stageStatus = app.historicoEtapas?.inscricao?.status
+            ?? (hasAdvanced ? 'aprovado' : (app.status ?? 'pendente'));
+
           return {
             id: appDoc.id,
             userId: app.userId,
@@ -88,7 +91,8 @@ export function ApplicantsListPage() {
             email: perfil.email ?? app.email ?? '---',
             matricula: perfil.matricula ?? '---',
             team: app.equipeDesejada ?? '---',
-            status: app.status ?? 'pendente',
+            status: stageStatus,
+            hasAdvanced,
             etapaAtual: app.etapaAtual ?? 'inscricao',
             initials,
             date: app.criadoEm?.toDate
@@ -110,27 +114,36 @@ export function ApplicantsListPage() {
   // Altera o status de um candidato no Firestore e no state local
   const handleStatusChange = async (appId, newStatus) => {
     try {
-      await updateDoc(doc(db, 'applications', appId), { status: newStatus });
-      if (newStatus === 'reprovado') {
-        // Pega o userId do candidato que está sendo alterado
-        const applicantUserId = applicants.find(a => a.id === appId)?.userId;
-        if (applicantUserId) {
-          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+      const applicant = applicants.find(a => a.id === appId);
+      const updates = {
+        status: newStatus,
+        'historicoEtapas.inscricao': {
+          status: newStatus,
+          atualizadoEm: new Date(),
+        }
+      };
+      await updateDoc(doc(db, 'applications', appId), updates);
+
+      if (applicant?.userId) {
+        if (newStatus === 'reprovado' || newStatus === 'desistiu') {
+          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: newStatus });
+        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
+          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: null });
         }
       }
+
       setApplicants((prev) =>
         prev.map((a) => (a.id === appId ? { ...a, status: newStatus } : a))
       );
     } catch (err) {
-      // console.error('[ApplicantsList] Erro ao atualizar status:', err);
+      console.error('[ApplicantsList] Erro ao atualizar status:', err);
     }
   };
-
-
 
   const statusBadgeMap = {
     aprovado: { label: "Aprovado ✅", variant: "success" },
     reprovado: { label: "Reprovado ❌", variant: "danger" },
+    desistiu: { label: "Desistiu ⚪", variant: "neutral" },
     pendente: { label: "Pendente ⏳", variant: "warning" },
   };
 
@@ -212,7 +225,7 @@ export function ApplicantsListPage() {
           {/* Filtro por Status da Inscrição */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <span className="text-xs font-bold text-text-secondary shrink-0">Status:</span>
-            {["Todos", "Pendente", "Aprovado", "Reprovado"].map((status) => (
+            {["Todos", "Pendente", "Aprovado", "Reprovado", "Desistiu"].map((status) => (
               <button
                 key={status}
                 type="button"
@@ -259,6 +272,7 @@ export function ApplicantsListPage() {
                   flex flex-col justify-between gap-4 p-5 transition-all duration-200
                   ${applicant.status === 'aprovado' ? 'hover:border-success/50' : ''}
                   ${applicant.status === 'reprovado' ? 'opacity-75 hover:border-error/40' : ''}
+                  ${applicant.status === 'desistiu' ? 'opacity-60 bg-surface-muted/50' : ''}
                   ${applicant.status === 'pendente' ? 'hover:border-primary/40' : ''}
                 `}
               >
@@ -282,20 +296,62 @@ export function ApplicantsListPage() {
                       {applicant.email} • Matrícula: {applicant.matricula}
                     </p>
 
-                    <div className="mt-2.5 flex items-center gap-2">
+                    <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                       <span className="inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
                         {applicant.team}
                       </span>
                       <span className="inline-block rounded-lg bg-surface-muted px-2.5 py-1 text-xs font-bold text-text-secondary">
                         Fase: {ETAPAS_LABELS[applicant.etapaAtual] ?? applicant.etapaAtual}
                       </span>
+                      {applicant.hasAdvanced && (
+                        <span className="inline-block rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">
+                          {ETAPAS_LABELS[applicant.etapaAtual] ?? applicant.etapaAtual} ➔
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-text-secondary">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-t border-border/60 pt-3 text-xs text-text-secondary">
                   <span>Inscrito em: {applicant.date}</span>
-
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {applicant.status !== "aprovado" && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2 min-h-0 text-success font-bold"
+                        onClick={() => handleStatusChange(applicant.id, "aprovado")}
+                      >
+                        Aprovar ✅
+                      </Button>
+                    )}
+                    {applicant.status !== "reprovado" && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2 min-h-0 text-error font-bold"
+                        onClick={() => handleStatusChange(applicant.id, "reprovado")}
+                      >
+                        Reprovar ❌
+                      </Button>
+                    )}
+                    {applicant.status !== "desistiu" && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2 min-h-0 text-text-secondary font-bold"
+                        onClick={() => handleStatusChange(applicant.id, "desistiu")}
+                      >
+                        Desistiu ⚪
+                      </Button>
+                    )}
+                    {applicant.status !== "pendente" && (
+                      <Button
+                        variant="ghost"
+                        className="text-xs py-1 px-2 min-h-0 text-text-muted font-bold"
+                        onClick={() => handleStatusChange(applicant.id, "pendente")}
+                      >
+                        ↺ Desfazer
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </Card>
             ))

@@ -38,13 +38,12 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
   const handleSubmit = (e) => {
     e.preventDefault();
 
-    if (!date || !horaInicio || !horaFim || !location || !liderBancaId) {
+    if (!date || !horaInicio || !horaFim || !location) {
       setError("Por favor, preencha todos os campos obrigatórios.");
       return;
     }
 
     setError("");
-    const selectedLeader = leaders.find(l => l.id === liderBancaId);
 
     const [year, month, day] = date.split("-");
     const formattedDate = `${day}/${month}/${year}`;
@@ -58,9 +57,9 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
       location,
       availableSeats: Number(availableSeats) || 10,
       maxVagas: Number(availableSeats) || 10,
-      liderBancaId,
-      liderBancaName: selectedLeader?.nome || selectedLeader?.name || 'Líder',
-      evaluatorIds: [liderBancaId],
+      liderBancaId: null,
+      liderBancaName: null,
+      evaluatorIds: [],
       inscritosCount: 0,
       status: "agendada",
       title: `Dinâmica ${formattedDate}`
@@ -156,37 +155,17 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
             />
           </div>
 
-          {/* Limite de Vagas e Responsáveis */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Limite de Vagas *
-              </label>
-              <Input
-                type="number"
-                value={availableSeats}
-                onChange={(e) => setAvailableSeats(e.target.value)}
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Líder da Dinâmica / Banca *
-              </label>
-              <select
-                className="w-full rounded-xl border border-border/60 bg-white px-3 py-2 text-sm text-text-primary outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-50"
-                value={liderBancaId}
-                onChange={(e) => setLiderBancaId(e.target.value)}
-                required
-                disabled={loadingLeaders}
-              >
-                <option value="" disabled>{loadingLeaders ? "Carregando..." : "Selecione o Líder"}</option>
-                {leaders.map(l => (
-                  <option key={l.id} value={l.id}>{l.nome || l.name}</option>
-                ))}
-              </select>
-            </div>
+          {/* Limite de Vagas */}
+          <div>
+            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+              Limite de Vagas *
+            </label>
+            <Input
+              type="number"
+              value={availableSeats}
+              onChange={(e) => setAvailableSeats(e.target.value)}
+              required
+            />
           </div>
 
           {/* Botões */}

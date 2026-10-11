@@ -51,7 +51,11 @@ export async function avancarEtapa(edition, etapaAtual, proximaEtapa) {
   snap.forEach((document) => {
     batch.update(document.ref, {
       etapaAtual: proximaEtapa,
-      status: 'pendente' // Reseta o status para a nova etapa
+      status: 'pendente', // Reseta o status para a nova etapa
+      [`historicoEtapas.${etapaAtual}`]: {
+        status: 'aprovado',
+        avancouEm: new Date(),
+      }
     });
     count++;
   });
