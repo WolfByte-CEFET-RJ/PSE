@@ -75,6 +75,8 @@ export function ManagerCasePage() {
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
+            const stageStatus = app.historicoEtapas?.case?.status ?? (app.status ?? 'pendente');
+
             return {
               id: appDoc.id,
               userId: app.userId,
@@ -83,7 +85,7 @@ export function ManagerCasePage() {
               matricula: perfil.matricula ?? '---',
               team: app.equipeDesejada ?? '---',
               initials,
-              status: app.status ?? 'pendente',
+              status: stageStatus,
               managerNote: app.observacaoGestor ?? '',
               deliveryLink: app.caseDeliveryLink ?? '',
             };
@@ -111,13 +113,24 @@ export function ManagerCasePage() {
   // DIDÁTICO: Altera o status da decisão final do candidato no Case e persiste no Firestore
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
-      await updateDoc(doc(db, 'applications', id), { status: newStatus });
-      if (newStatus === 'reprovado') {
-        const applicantUserId = caseApplicants.find(a => a.id === id)?.userId;
-        if (applicantUserId) {
-          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+      const applicant = caseApplicants.find(a => a.id === id);
+      const updates = {
+        status: newStatus,
+        'historicoEtapas.case': {
+          status: newStatus,
+          atualizadoEm: new Date(),
+        }
+      };
+      await updateDoc(doc(db, 'applications', id), updates);
+
+      if (applicant?.userId) {
+        if (newStatus === 'reprovado' || newStatus === 'desistiu') {
+          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: newStatus });
+        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
+          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: null });
         }
       }
+
       setCaseApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );

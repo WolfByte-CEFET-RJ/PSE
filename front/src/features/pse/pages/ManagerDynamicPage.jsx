@@ -73,36 +73,128 @@ export function ManagerDynamicPage() {
         return;
       }
 
-      // 1. Buscar sessões de dinâmica (isolado)
+      // 1. Buscar sessões de dinâmica (isolado) e enriquecer com inscritos reais da subcoleção attendance
       try {
-        const sessionsData = await getSessionsByEdition(activePse.edition);
-        setSessions(sessionsData);
+        const sessionsData = await getSessionsByEdition(String(activePse.edition));
+        const enrichedSessions = await Promise.all(
+          sessionsData.map(async (sess) => {
+            let count = sess.inscritosCount || 0;
+            try {
+              const attQ = query(collection(db, `dynamic_sessions/${sess.id}/attendance`), where('tipo', '==', 'trainee'));
+              const attSnap = await getDocs(attQ);
+              count = attSnap.size;
+            } catch (e) { /* fallback para o campo salvo */ }
+
+            return {
+              ...sess,
+              totalCandidates: count,
+              maxLimit: sess.maxVagas || sess.availableSeats || 10,
+            };
+          })
+        );
+        setSessions(enrichedSessions);
       } catch (err) {
-        // console.warn('[ManagerDynamic] Erro ao carregar sessões de dinâmica:', err);
+        console.error('[ManagerDynamic] Erro ao carregar sessões de dinâmica:', err);
       }
 
       // 2. Buscar solicitações de remarcação (isolado - falhas de permissão não travam a tela)
       try {
         const reschedQ = query(
           collection(db, 'reschedule_requests'),
-          where('edition', '==', activePse.edition)
+          where('edition', '==', String(activePse.edition))
         );
         const reschedSnap = await getDocs(reschedQ);
         setReschedules(reschedSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       } catch (err) {
-        // console.warn('[ManagerDynamic] Aviso ao buscar remarcações (verifique firestore.rules):', err);
+        console.error('[ManagerDynamic] Aviso ao buscar remarcações (verifique firestore.rules):', err);
       }
 
-      // 3. Buscar candidatos na etapa de dinâmica (isolado - prioridade máxima da aba de aprovação)
+      // 3. Buscar candidatos na etapa de dinâmica e suas avaliações
       try {
+        // Buscar todas as avaliações da dinâmica desta edição
+        let evalsSnap;
+        try {
+          const evalsQ = query(
+            collection(db, 'dynamic_evaluations'),
+            where('edition', '==', String(activePse.edition))
+          );
+          evalsSnap = await getDocs(evalsQ);
+        } catch (e) {
+          evalsSnap = await getDocs(collection(db, 'dynamic_evaluations'));
+        }
+
+        const evalsByCandidate = {};
+        const evaluatorNamesCache = {};
+
+        if (evalsSnap && !evalsSnap.empty) {
+          for (const evDoc of evalsSnap.docs) {
+            const evData = evDoc.data();
+            const cId = evData.candidateId;
+            if (!cId) continue;
+
+            let evaluatorName = evData.avaliadorNome || "Membro da Banca";
+            if (!evData.avaliadorNome && evData.avaliadoPor) {
+              if (evaluatorNamesCache[evData.avaliadoPor]) {
+                evaluatorName = evaluatorNamesCache[evData.avaliadoPor];
+              } else {
+                try {
+                  const uSnap = await getDoc(doc(db, 'users', evData.avaliadoPor));
+                  if (uSnap.exists()) {
+                    evaluatorName = uSnap.data().nome || "Membro da Banca";
+                    evaluatorNamesCache[evData.avaliadoPor] = evaluatorName;
+                  }
+                } catch (uErr) { /* ignore */ }
+              }
+            }
+
+            const mediaCalc = (
+              (Number(evData.comunicacao || 0) +
+                Number(evData.lideranca || 0) +
+                Number(evData.trabalhoEquipe || 0) +
+                Number(evData.resolucaoProblemas || 0)) /
+              4
+            );
+            const notaFinalVal = Number(evData.notaFinal ?? evData.finalScore ?? mediaCalc);
+
+            if (!evalsByCandidate[cId]) {
+              evalsByCandidate[cId] = [];
+            }
+            evalsByCandidate[cId].push({
+              id: evDoc.id,
+              ...evData,
+              evaluator: evaluatorName,
+              comunicacao: Number(evData.comunicacao ?? 0),
+              lideranca: Number(evData.lideranca ?? 0),
+              trabalhoEquipe: Number(evData.trabalhoEquipe ?? 0),
+              resolucaoProblemas: Number(evData.resolucaoProblemas ?? 0),
+              notaFinal: Number(notaFinalVal.toFixed(1)),
+              parecer: evData.parecer || "",
+            });
+          }
+        }
+
         const appsQ = query(
           collection(db, 'applications'),
-          where('edition', '==', activePse.edition),
-          where('etapaAtual', '==', 'dinamica')
+          where('edition', '==', String(activePse.edition))
         );
         const appsSnap = await getDocs(appsQ);
+        const STAGES_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
+        const stageIdx = STAGES_ORDER.indexOf('dinamica');
+
+        // Filtra todos os candidatos que participaram da etapa de dinâmica
+        const dynamicApps = appsSnap.docs.filter((docSnap) => {
+          const app = docSnap.data();
+          const appStageIdx = STAGES_ORDER.indexOf(app.etapaAtual || 'inscricao');
+          return (
+            app.etapaAtual === 'dinamica' ||
+            appStageIdx >= stageIdx ||
+            Boolean(app.historicoEtapas?.dinamica) ||
+            Boolean(evalsByCandidate[app.userId]?.length)
+          );
+        });
+
         const enriched = await Promise.all(
-          appsSnap.docs.map(async (appDoc) => {
+          dynamicApps.map(async (appDoc) => {
             const app = appDoc.data();
             let perfil = {};
             try {
@@ -112,6 +204,19 @@ export function ManagerDynamicPage() {
 
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+            const candidateEvals = evalsByCandidate[app.userId] || [];
+
+            // Determinar o status deste candidato especificamente na Etapa de Dinâmica:
+            const appStageIdx = STAGES_ORDER.indexOf(app.etapaAtual || 'inscricao');
+            let stageStatus = 'pendente';
+            if (app.historicoEtapas?.dinamica?.status) {
+              stageStatus = app.historicoEtapas.dinamica.status;
+            } else if (appStageIdx > stageIdx) {
+              // Se já está na etapa de entrevista ou case, ele foi aprovado na dinâmica
+              stageStatus = 'aprovado';
+            } else if (app.etapaAtual === 'dinamica') {
+              stageStatus = app.status ?? 'pendente';
+            }
 
             return {
               id: appDoc.id,
@@ -121,15 +226,17 @@ export function ManagerDynamicPage() {
               matricula: perfil.matricula ?? '---',
               team: app.equipeDesejada ?? '---',
               initials,
-              status: app.status ?? 'pendente',
-              managerNote: app.observacaoGestor ?? '',
-              evaluations: [],
+              status: stageStatus,
+              etapaAtual: app.etapaAtual ?? 'dinamica',
+              hasAdvanced: appStageIdx > stageIdx,
+              managerNote: app.historicoEtapas?.dinamica?.observacaoGestor ?? app.observacaoGestor ?? '',
+              evaluations: candidateEvals,
             };
           })
         );
         setDynamicApplicants(enriched);
       } catch (err) {
-        // console.error('[ManagerDynamic] Erro ao carregar candidatos da dinâmica:', err);
+        console.error('[ManagerDynamic] Erro ao carregar candidatos da dinâmica:', err);
       } finally {
         setLoading(false);
       }
@@ -151,7 +258,7 @@ export function ManagerDynamicPage() {
     try {
       const sessionData = {
         ...newSession,
-        edition: activePse.edition
+        edition: String(activePse.edition)
       };
       const docRef = await createSession(sessionData, user?.id);
 
@@ -220,20 +327,34 @@ export function ManagerDynamicPage() {
   // e persiste a alteração diretamente no Firestore
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
-      await updateDoc(doc(db, 'applications', id), { status: newStatus });
-      if (newStatus === 'reprovado') {
-        const applicantUserId = dynamicApplicants.find(a => a.id === id)?.userId;
-        if (applicantUserId) {
+      const applicant = dynamicApplicants.find((a) => a.id === id);
+      const applicantUserId = applicant?.userId;
+
+      await updateDoc(doc(db, 'applications', id), {
+        status: newStatus,
+        [`historicoEtapas.dinamica`]: {
+          status: newStatus,
+          atualizadoEm: new Date(),
+        }
+      });
+
+      if (applicantUserId) {
+        if (newStatus === 'reprovado') {
           await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
+        } else if (newStatus === 'desistiu') {
+          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'desistiu' });
+        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
+          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: null });
         }
       }
+
       setDynamicApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
       const labels = {
         aprovado: "🟢 Candidato APROVADO para a próxima etapa!",
-        reprovado: "🔴 Candidato marcado como REPROVADO.",
-        desistiu: "⚪ Desistência registrada.",
+        reprovado: "🔴 Candidato marcado como REPROVADO (acesso ao PSE revogado).",
+        desistiu: "⚪ Desistência registrada (acesso ao PSE revogado).",
         pendente: "↺ Status retornado para Pendente.",
       };
       showToast(labels[newStatus] || "Status atualizado!");
@@ -249,7 +370,10 @@ export function ManagerDynamicPage() {
       prev.map((a) => (a.id === id ? { ...a, managerNote: noteText } : a))
     );
     try {
-      await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
+      await updateDoc(doc(db, 'applications', id), {
+        observacaoGestor: noteText,
+        [`historicoEtapas.dinamica.observacaoGestor`]: noteText,
+      });
     } catch (err) {
       // console.warn('[ManagerDynamic] Erro ao salvar observação:', err);
     }
@@ -466,8 +590,10 @@ export function ManagerDynamicPage() {
 
                   <div className="rounded-xl bg-background p-3 border border-border/60 text-xs space-y-1">
                     <div className="flex justify-between">
-                      <span className="text-text-secondary">Candidatos:</span>
-                      <span className="font-bold text-text-primary">{session.totalCandidates} inscritos</span>
+                      <span className="text-text-secondary">Candidatos inscritos:</span>
+                      <span className="font-bold text-text-primary">
+                        {session.totalCandidates ?? 0}/{session.maxLimit ?? session.maxVagas ?? session.availableSeats ?? 10}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-text-secondary">Líder da Banca:</span>
@@ -720,13 +846,23 @@ export function ManagerDynamicPage() {
                     {/* Botões de Ação de Aprovação + Ver Pareceres da Banca */}
                     <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
                       <div className="flex items-center justify-between">
-                        <Button
-                          variant="ghost"
-                          className="text-xs py-1 px-2 min-h-0 text-primary font-bold"
-                          onClick={() => setSelectedApplicantForDetails(applicant)}
-                        >
-                          🔍 Ver Pareceres da Banca ({applicant.evaluations?.length || 0})
-                        </Button>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Button
+                            variant="ghost"
+                            className="text-xs py-1 px-2 min-h-0 text-primary font-bold hover:underline"
+                            onClick={() => setSelectedApplicantForDetails(applicant)}
+                          >
+                            🔍 Ver Pareceres da Banca ({applicant.evaluations?.length || 0})
+                          </Button>
+                          {applicant.evaluations && applicant.evaluations.length > 0 && (
+                            <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
+                              Média: {(
+                                applicant.evaluations.reduce((acc, ev) => acc + (ev.notaFinal || 0), 0) /
+                                applicant.evaluations.length
+                              ).toFixed(1)}
+                            </span>
+                          )}
+                        </div>
 
                         <div className="flex items-center gap-1">
                           {applicant.status !== "aprovado" && (
@@ -807,7 +943,7 @@ export function ManagerDynamicPage() {
                     <div className="flex items-center justify-between border-b border-border/50 pb-2">
                       <span className="font-bold text-text-primary">👤 Avaliador: {ev.evaluator}</span>
                       <span className="text-[11px] font-bold text-primary bg-primary-light px-2 py-0.5 rounded-full">
-                        Média: {(((ev.comunicacao + ev.lideranca + ev.trabalhoEquipe + ev.resolucaoProblemas) / 4)).toFixed(1)} / 5.0
+                        Média: {Number(ev.notaFinal || (((ev.comunicacao + ev.lideranca + ev.trabalhoEquipe + ev.resolucaoProblemas) / 4))).toFixed(1)} / 5.0
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-[11px] bg-white p-2 rounded-lg border border-border/50">
@@ -816,9 +952,15 @@ export function ManagerDynamicPage() {
                       <span>Trabalho em Equipe: <strong className="text-primary">{ev.trabalhoEquipe}/5</strong></span>
                       <span>Resolução de Problemas: <strong className="text-primary">{ev.resolucaoProblemas}/5</strong></span>
                     </div>
-                    <p className="text-xs text-text-secondary italic mt-1 bg-white p-2 rounded-lg border border-border/50">
-                      "{ev.parecer}"
-                    </p>
+                    {ev.parecer ? (
+                      <p className="text-xs text-text-secondary italic mt-1 bg-white p-2 rounded-lg border border-border/50">
+                        "{ev.parecer}"
+                      </p>
+                    ) : (
+                      <p className="text-xs text-text-muted italic mt-1 bg-white p-2 rounded-lg border border-border/50">
+                        Sem parecer descritivo preenchido.
+                      </p>
+                    )}
                   </Card>
                 ))
               ) : (

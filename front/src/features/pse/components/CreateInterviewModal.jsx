@@ -1,46 +1,104 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { collection, getDocs } from "firebase/firestore";
+import { db } from "../../../app/services/firebase";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
 
 export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
-  const [candidateName, setCandidateName] = useState("");
-  const [team, setTeam] = useState("WolfByte (IA & Web)");
-  const [date, setDate] = useState("Segunda-feira, 22/08");
-  const [time, setTime] = useState("14:00 - 14:30");
-  const [location, setLocation] = useState("Sala 02 (Bloco A)");
-  const [interviewer, setInterviewer] = useState("Prof. Ricardo");
+  const [date, setDate] = useState("");
+  const [horaInicio, setHoraInicio] = useState("");
+  const [horaFim, setHoraFim] = useState("");
+  const [location, setLocation] = useState("");
+  const [mode, setMode] = useState("Presencial");
+  const [selectedInterviewerId, setSelectedInterviewerId] = useState("");
+  const [manualInterviewer, setManualInterviewer] = useState("");
+  const [interviewers, setInterviewers] = useState([]);
+  const [loadingInterviewers, setLoadingInterviewers] = useState(false);
+  const [error, setError] = useState("");
+
+  // Buscar avaliadores/membros/gestores no Firestore
+  useEffect(() => {
+    if (!isOpen) return;
+    const fetchInterviewers = async () => {
+      setLoadingInterviewers(true);
+      try {
+        const snap = await getDocs(collection(db, "users"));
+        const allUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const validInterviewers = allUsers.filter((u) => u.cargo && u.cargo !== "trainee");
+        setInterviewers(validInterviewers);
+      } catch (err) {
+        // console.error("Erro ao carregar entrevistadores:", err);
+      } finally {
+        setLoadingInterviewers(false);
+      }
+    };
+    fetchInterviewers();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!candidateName.trim()) return;
+
+    if (!date || !horaInicio || !horaFim || !location) {
+      setError("Por favor, preencha todos os campos obrigatórios (*).");
+      return;
+    }
+
+    const interviewerUser = interviewers.find((i) => i.id === selectedInterviewerId);
+    const interviewerName = interviewerUser?.nome ?? manualInterviewer.trim();
+    if (!interviewerName) {
+      setError("Por favor, selecione ou informe o entrevistador responsável.");
+      return;
+    }
+
+    setError("");
+
+    const [year, month, day] = date.split("-");
+    const formattedDate = `${day}/${month}/${year}`;
 
     onCreate({
-      id: `int-${Date.now()}`,
-      candidateName,
-      team,
-      date,
-      time,
+      candidateId: null,
+      candidateName: null,
+      candidateEmail: null,
+      candidateMatricula: null,
+      team: "Geral",
+      equipe: "Geral",
+      date: formattedDate,
+      data: formattedDate,
+      time: `${horaInicio} - ${horaFim}`,
+      horaInicio,
+      horaFim,
       location,
-      interviewer,
-      status: "agendada",
+      local: location,
+      mode,
+      interviewer: interviewerName,
+      interviewerId: selectedInterviewerId || null,
+      status: "disponivel",
     });
 
-    // Reset
-    setCandidateName("");
+    // Resetar formulário
+    setDate("");
+    setHoraInicio("");
+    setHoraFim("");
+    setLocation("");
+    setSelectedInterviewerId("");
+    setManualInterviewer("");
+    setError("");
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
-      <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl">
-        
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in overflow-y-auto">
+      <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl my-8">
+
         {/* Cabeçalho */}
         <div className="flex items-center justify-between border-b border-border/60 pb-4">
           <div>
-            <h2 className="text-lg font-bold text-text-primary">Cadastrar Nova Entrevista Individual</h2>
-            <p className="text-xs text-text-secondary">Crie um slot de entrevista e atribua o entrevistador responsável.</p>
+            <h2 className="text-xl font-bold text-text-primary">Cadastrar Horário de Entrevista Individual</h2>
+            <p className="text-xs text-text-secondary mt-0.5">
+              Abra um novo dia e horário disponível para agendamento dos trainees da Etapa 3.
+            </p>
           </div>
           <button
             type="button"
@@ -52,83 +110,118 @@ export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
-          
+
+          {error && (
+            <div className="rounded-xl border border-danger/40 bg-danger-light p-3 text-xs font-bold text-danger">
+              ⚠️ {error}
+            </div>
+          )}
+
+          {/* Data da Entrevista */}
           <div>
-            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-              Nome do Candidato *
+            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+              Data da Entrevista *
             </label>
             <Input
-              value={candidateName}
-              onChange={(e) => setCandidateName(e.target.value)}
-              placeholder="Ex: Lucas Ferreira"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
               required
             />
           </div>
 
+          {/* Horário da Sessão */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                Equipe Desejada
+              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                Hora de Início *
               </label>
               <Input
-                value={team}
-                onChange={(e) => setTeam(e.target.value)}
-                placeholder="Ex: WolfByte"
+                type="time"
+                value={horaInicio}
+                onChange={(e) => setHoraInicio(e.target.value)}
+                required
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                Data da Entrevista
+              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                Hora de Término *
               </label>
               <Input
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                placeholder="Ex: Segunda-feira, 22/08"
+                type="time"
+                value={horaFim}
+                onChange={(e) => setHoraFim(e.target.value)}
+                required
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          {/* Local / Sala / Link e Modalidade */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                Horário da Sessão
+              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                Local / Sala / Link *
               </label>
               <Input
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                placeholder="Ex: 14:00 - 14:30"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                Local / Sala / Link
-              </label>
-              <Input
+                placeholder="Ex: Sala 02 ou Link Meet"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                placeholder="Ex: Sala 02 ou Google Meet"
+                required
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                Modalidade
+              </label>
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value)}
+                className="w-full rounded-xl border border-border bg-background p-2.5 text-xs text-text-primary focus:outline-none"
+              >
+                <option value="Presencial">Presencial</option>
+                <option value="Online (Remoto)">Online (Remoto)</option>
+              </select>
             </div>
           </div>
 
+          {/* Entrevistador Responsável */}
           <div>
-            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-              Entrevistador Responsável
+            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+              Entrevistador Responsável *
             </label>
-            <Input
-              value={interviewer}
-              onChange={(e) => setInterviewer(e.target.value)}
-              placeholder="Ex: Profa. Helena"
-            />
+            <select
+              value={selectedInterviewerId}
+              onChange={(e) => {
+                setSelectedInterviewerId(e.target.value);
+                if (e.target.value) setManualInterviewer("");
+              }}
+              className="w-full rounded-xl border border-border bg-background p-2.5 text-xs text-text-primary focus:outline-none"
+            >
+              <option value="">Selecione um membro/gestor ou digite abaixo</option>
+              {interviewers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.nome} ({u.cargo ?? "Membro"})
+                </option>
+              ))}
+            </select>
+
+            {!selectedInterviewerId && (
+              <Input
+                placeholder="Ou digite o nome do entrevistador (Ex: Prof. Ricardo)..."
+                value={manualInterviewer}
+                onChange={(e) => setManualInterviewer(e.target.value)}
+                className="mt-2 text-xs"
+              />
+            )}
           </div>
 
-          {/* Rodapé */}
+          {/* Rodapé com botões */}
           <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancelar
             </Button>
             <Button type="submit" variant="primary">
-              ✨ Criar Entrevista
+              ✨ Abrir Horário de Entrevista
             </Button>
           </div>
 
