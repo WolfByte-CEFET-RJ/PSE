@@ -65,9 +65,11 @@ export function TraineeStatusPage() {
     ? user.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
     : '??';
 
+  // DIDÁTICO: O candidato só vê a desclassificação quando ela for homologada oficialmente na virada de etapa (user.pseStatus).
+  // Durante a etapa em andamento, as avaliações permanecem em sigilo como "pendente".
   const status = (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu')
     ? user.pseStatus
-    : (application?.status ?? 'pendente');
+    : 'pendente';
   const etapaAtual = application?.etapaAtual ?? 'inscricao';
 
   const etapaLabels = {

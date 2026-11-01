@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { doc, getDoc, collection, query, where, getDocs, updateDoc, setDoc, onSnapshot } from "firebase/firestore";
+import { doc, getDoc, collection, query, where, getDocs, updateDoc, setDoc, onSnapshot, arrayUnion } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { getAttendance } from "../../../app/services/dynamicService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -138,12 +138,13 @@ export function DynamicExecutionPage() {
         // Buscar candidatos que agendaram para esta sessão
         const attendanceQ = query(collection(db, `dynamic_sessions/${id}/attendance`), where('tipo', '==', 'trainee'));
         const attSnap = await getDocs(attendanceQ);
-        
+
         const candidatesData = await Promise.all(
-          attSnap.docs.map(async (attDoc) => {
+          attSnap.docs.filter(d => d.data().statusRemarcacao !== 'remarcado').map(async (attDoc) => {
             const att = attDoc.data();
             let perfil = {};
             let application = {};
+            let applicationId = null;
 
             try {
               const userSnap = await getDoc(doc(db, 'users', att.userId));
@@ -153,6 +154,7 @@ export function DynamicExecutionPage() {
               const appsQ = query(collection(db, 'applications'), where('userId', '==', att.userId), where('edition', '==', String(activePse.edition)));
               const appsSnap = await getDocs(appsQ);
               if (!appsSnap.empty) {
+                applicationId = appsSnap.docs[0].id;
                 application = appsSnap.docs[0].data();
               }
             } catch (e) { /* ignore */ }
@@ -165,6 +167,7 @@ export function DynamicExecutionPage() {
 
             return {
               id: att.userId, // Usando userId como id do candidato para avaliações
+              applicationId,
               name: nome,
               email: perfil.email ?? '---',
               team: application.equipeDesejada ?? '---',
@@ -250,12 +253,19 @@ export function DynamicExecutionPage() {
     const newLeader = isCurrentlyLeader
       ? null
       : {
-          id: currentUserId || "leader-current",
-          name: user?.name || "Avaliador",
-          team: (user?.teams ?? [])[0] ?? "Ramo IEEE",
-        };
+        id: currentUserId || "leader-current",
+        name: user?.name || "Avaliador",
+        team: (user?.teams ?? [])[0] ?? "Ramo IEEE",
+      };
 
     setSessionLeader(newLeader);
+
+    // DIDÁTICO: Quando o avaliador assume a liderança, garante que ele próprio esteja marcado como Presente
+    if (newLeader) {
+      setEvaluators((prev) =>
+        prev.map((e) => (e.id === newLeader.id ? { ...e, isPresent: true } : e))
+      );
+    }
     try {
       await updateDoc(doc(db, 'dynamic_sessions', id), {
         liderBancaId: newLeader ? newLeader.id : null,
@@ -275,6 +285,11 @@ export function DynamicExecutionPage() {
 
   // Alterna presença dos avaliadores da banca na chamada
   const toggleEvaluatorPresence = (evaluatorId) => {
+    // DIDÁTICO: Impede que o Líder da Banca dê falta em si mesmo por engano
+    if (evaluatorId === sessionLeader?.id) {
+      alert("Você é o Líder da Banca ativo desta sessão e não pode ser marcado como ausente.");
+      return;
+    }
     setEvaluators((prev) =>
       prev.map((e) => (e.id === evaluatorId ? { ...e, isPresent: !e.isPresent } : e))
     );
@@ -283,27 +298,65 @@ export function DynamicExecutionPage() {
   // STEP 1: Finalizar Chamada e salvar tudo no Firestore
   const handleFinalizeAttendance = async () => {
     setCurrentStep("grupos");
-    
-    // Gera grupos aleatórios se ainda não existirem
-    const presentCandidates = candidates.filter((c) => c.isPresent);
-    let newGroups = groups;
-    const hasValidExisting = groups.some((g) => g.candidateIds && g.candidateIds.length > 0);
-    if (!hasValidExisting) {
-      const shuffled = [...presentCandidates].sort(() => 0.5 - Math.random());
-      const numGroups = Math.max(1, Math.ceil(shuffled.length / 3));
 
-      newGroups = Array.from({ length: numGroups }, (_, i) => ({
-        id: `group-${groupLetters[i].toLowerCase()}`,
-        name: `Grupo ${groupLetters[i]}`,
-        candidateIds: [],
-        status: "em_andamento",
+    // DIDÁTICO: Apenas candidatos PRESENTES podem permanecer nos grupos.
+    const presentCandidates = candidates.filter((c) => c.isPresent);
+    const presentIds = new Set(presentCandidates.map((c) => c.id));
+    const hasAnyEvaluation = Object.keys(evaluations).length > 0;
+
+    let newGroups = [];
+
+    // Se nenhuma avaliação foi salva ainda, refazemos a distribuição limpa com quem está presente:
+    if (!hasAnyEvaluation) {
+      if (presentCandidates.length === 0) {
+        // Se todos faltaram, deixa 1 grupo vazio
+        newGroups = [
+          {
+            id: `group-a`,
+            name: `Grupo A`,
+            candidateIds: [],
+            status: "em_andamento",
+          }
+        ];
+      } else {
+        const shuffled = [...presentCandidates].sort(() => 0.5 - Math.random());
+        const numGroups = Math.max(1, Math.ceil(shuffled.length / 3));
+
+        newGroups = Array.from({ length: numGroups }, (_, i) => ({
+          id: `group-${groupLetters[i].toLowerCase()}`,
+          name: `Grupo ${groupLetters[i]}`,
+          candidateIds: [],
+          status: "em_andamento",
+        }));
+
+        shuffled.forEach((c, i) => {
+          newGroups[i % numGroups].candidateIds.push(c.id);
+        });
+      }
+    } else {
+      // Se já houver avaliações salvas, mantemos os grupos mas removemos IMEDIATAMENTE quem tomou falta:
+      newGroups = groups.map((g) => ({
+        ...g,
+        candidateIds: (g.candidateIds || []).filter((cid) => presentIds.has(cid)),
       }));
 
-      shuffled.forEach((c, i) => {
-        newGroups[i % numGroups].candidateIds.push(c.id);
+      // E se algum candidato presente não estiver em nenhum grupo (chegou depois), adiciona no menor grupo:
+      const allocatedIds = new Set(newGroups.flatMap((g) => g.candidateIds));
+      const unallocated = presentCandidates.filter((c) => !allocatedIds.has(c.id));
+      unallocated.forEach((c) => {
+        let smallestGroup = newGroups[0];
+        newGroups.forEach((g) => {
+          if (g.candidateIds.length < smallestGroup.candidateIds.length) {
+            smallestGroup = g;
+          }
+        });
+        if (smallestGroup) {
+          smallestGroup.candidateIds.push(c.id);
+        }
       });
-      setGroups(newGroups);
     }
+
+    setGroups(newGroups);
     setEvaluatingGroupId(null);
     setCollapsedGroupIds(new Set());
 
@@ -490,6 +543,16 @@ export function DynamicExecutionPage() {
 
   // Finalizar avaliação de um grupo
   const handleFinalizeGroup = async (groupId) => {
+    const targetGroup = groups.find((g) => g.id === groupId);
+    const presentInGroup = (targetGroup?.candidateIds || []).filter((cId) => {
+      const c = candidates.find((cand) => cand.id === cId);
+      return c ? c.isPresent : false;
+    });
+
+    // DIDÁTICO: Exibe alerta caso o grupo esteja sem candidatos presentes ao ser finalizado
+    if (presentInGroup.length === 0) {
+      alert(`Atenção: O ${targetGroup?.name || "grupo"} está vazio (todos os candidatos ausentes) e será encerrado.`);
+    }
     const updatedGroups = groups.map((g) => (g.id === groupId ? { ...g, status: "finalizado" } : g));
     setGroups(updatedGroups);
     setEvaluatingGroupId(null);
@@ -509,13 +572,68 @@ export function DynamicExecutionPage() {
         currentStep: 'concluido',
         finalizadaEm: new Date(),
       });
+
+      // DIDÁTICO: Computa oficialmente a ausência apenas quando a sessão da dinâmica em grupo é finalizada
+      const absentCandidates = candidates.filter((c) => !c.isPresent);
+      const nowIso = new Date().toISOString();
+      await Promise.all([
+        // DIDÁTICO: Garante que todos os candidatos presentes tenham presente: true gravado no encerramento
+        ...candidates
+          .filter((c) => c.isPresent)
+          .map((c) =>
+            setDoc(
+              doc(db, `dynamic_sessions/${id}/attendance`, c.id),
+              {
+                userId: c.id,
+                tipo: "trainee",
+                presente: true,
+                participacaoConcluida: true,
+                concluidaEm: new Date(),
+              },
+              { merge: true }
+            )
+          ),
+        ...absentCandidates.map((c) =>
+          setDoc(
+            doc(db, `dynamic_sessions/${id}/attendance`, c.id),
+            {
+              userId: c.id,
+              tipo: "trainee",
+              presente: false,
+              faltaComputada: true,
+              faltaComputadaEm: new Date(),
+            },
+            { merge: true }
+          )
+        ),
+        ...absentCandidates
+          .filter((c) => Boolean(c.applicationId))
+          .map((c) =>
+            updateDoc(doc(db, 'applications', c.applicationId), {
+              faltasDinamica: arrayUnion({
+                sessionId: id,
+                sessionTitle: sessionInfo?.title || `Dinâmica ${sessionInfo?.date || ''}`,
+                sessionDate: sessionInfo?.date || '',
+                computadaEm: nowIso,
+              }),
+            })
+          ),
+      ]);
+      if (false) await updateDoc(doc(db, 'dynamic_sessions', id), {
+      });
     } catch (err) {
       console.error("[DynamicExecution] Erro ao finalizar dinâmica master:", err);
     }
   };
 
+  // DIDÁTICO: Um grupo só é considerado totalmente avaliado se todos os membros PRESENTES foram avaliados
   const isGroupFullyEvaluated = (group) => {
-    return group.candidateIds.length > 0 && group.candidateIds.every((id) => Boolean(evaluations[id]));
+    const presentMembers = group.candidateIds.filter((id) => {
+      const c = candidates.find((cand) => cand.id === id);
+      return c ? c.isPresent : false;
+    });
+    if (presentMembers.length === 0) return true;
+    return presentMembers.every((id) => Boolean(evaluations[id]));
   };
 
   const allGroupsFinalized = groups.length > 0 && groups.every((g) => g.status === "finalizado");
@@ -560,8 +678,8 @@ export function DynamicExecutionPage() {
               type="button"
               onClick={() => setCurrentStep("chamada")}
               className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${currentStep === 'chamada'
-                  ? 'bg-primary text-white shadow-xs'
-                  : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
                 }`}
             >
               1. Chamada
@@ -573,8 +691,8 @@ export function DynamicExecutionPage() {
               type="button"
               onClick={() => setCurrentStep("grupos")}
               className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${currentStep === 'grupos'
-                  ? 'bg-primary text-white shadow-xs'
-                  : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
                 }`}
             >
               2. Grupos & Avaliação
@@ -684,69 +802,88 @@ export function DynamicExecutionPage() {
                   </button>
                 </div>
 
-            {/* LISTA 1: CHAMADA DOS TRAINEES */}
-            {attendanceSubTab === "trainees" && (
-              <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
-                {candidates.map((c) => (
-                  <div
-                    key={c.id}
-                    onClick={() => toggleCandidatePresence(c.id)}
-                    className={`
+                {/* LISTA 1: CHAMADA DOS TRAINEES */}
+                {attendanceSubTab === "trainees" && (
+                  <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                    {candidates.map((c) => (
+                      <div
+                        key={c.id}
+                        onClick={() => toggleCandidatePresence(c.id)}
+                        className={`
                       flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all duration-200
                       ${c.isPresent ? 'border-success bg-success-light/30 shadow-xs' : 'border-danger/40 bg-danger-light/20 opacity-70'}
                     `}
-                  >
-                    <div className="flex items-center gap-3">
-                      <Avatar initials={c.initials} size="sm" />
-                      <div>
-                        <p className="font-bold text-text-primary text-sm">{c.name}</p>
-                        <p className="text-xs text-text-secondary">{c.team}</p>
+                      >
+                        <div className="flex items-center gap-3">
+                          <Avatar initials={c.initials} size="sm" />
+                          <div>
+                            <p className="font-bold text-text-primary text-sm">{c.name}</p>
+                            <p className="text-xs text-text-secondary">{c.team}</p>
+                          </div>
+                        </div>
+                        {c.isPresent ? (
+                          <Badge variant="success">Presente</Badge>
+                        ) : (
+                          <Badge variant="danger">Falta</Badge>
+                        )}
                       </div>
-                    </div>
-                    {c.isPresent ? (
-                      <Badge variant="success">Presente</Badge>
-                    ) : (
-                      <Badge variant="danger">Falta</Badge>
-                    )}
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
+                )}
 
-            {/* LISTA 2: CHAMADA DA BANCA / AVALIADORES */}
-            {attendanceSubTab === "evaluators" && (
-              <div className="space-y-3">
-                <div className="rounded-xl bg-slate-100 p-3 border border-slate-200 text-xs text-slate-700">
-                  <strong>Importante:</strong> Se algum avaliador faltar, marque <strong>Falta</strong>. O sistema removerá automaticamente as notas pendentes dele para que a dinâmica não fique travada.
-                </div>
+                {/* LISTA 2: CHAMADA DA BANCA / AVALIADORES */}
+                {attendanceSubTab === "evaluators" && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-slate-100 p-3 border border-slate-200 text-xs text-slate-700">
+                      <strong>Importante:</strong> Se algum avaliador faltar, marque <strong>Falta</strong>. O sistema removerá automaticamente as notas pendentes dele para que a dinâmica não fique travada.
+                    </div>
 
-                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
-                  {evaluators.map((e) => (
-                    <div
-                      key={e.id}
-                      onClick={() => toggleEvaluatorPresence(e.id)}
-                      className={`
+                    <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                      {[...evaluators]
+                        .sort((a, b) => {
+                          if (a.id === sessionLeader?.id) return -1;
+                          if (b.id === sessionLeader?.id) return 1;
+                          if (a.id === currentUserId) return -1;
+                          if (b.id === currentUserId) return 1;
+                          return 0;
+                        })
+                        .map((e) => (
+                        <div
+                          key={e.id}
+                          onClick={() => toggleEvaluatorPresence(e.id)}
+                          className={`
                         flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all duration-200
                         ${e.isPresent ? 'border-emerald-500 bg-emerald-50/60 shadow-xs' : 'border-danger/40 bg-danger-light/20 opacity-70'}
+                        ${e.id === sessionLeader?.id ? 'ring-2 ring-primary/50 !border-primary bg-primary-light/20' : ''}
                       `}
-                    >
-                      <div className="flex items-center gap-3">
-                        <Avatar initials={e.initials} size="sm" />
-                        <div>
-                          <p className="font-bold text-text-primary text-sm">{e.name}</p>
-                          <p className="text-xs text-text-secondary">Banca • {e.team}</p>
+                        >
+                          <div className="flex items-center gap-3">
+                            <Avatar initials={e.initials} size="sm" />
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="font-bold text-text-primary text-sm">{e.name}</p>
+                                {e.id === sessionLeader?.id && (
+                                  <Badge variant="primary">
+                                    {e.id === currentUserId ? "Líder (Você)" : "Líder"}
+                                  </Badge>
+                                )}
+                                {e.id !== sessionLeader?.id && e.id === currentUserId && (
+                                  <Badge variant="info">Você</Badge>
+                                )}
+                              </div>
+                              <p className="text-xs text-text-secondary">Banca • {e.team}</p>
+                            </div>
+                          </div>
+                          {e.isPresent ? (
+                            <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">Presente</Badge>
+                          ) : (
+                            <Badge variant="danger">Falta</Badge>
+                          )}
                         </div>
-                      </div>
-                      {e.isPresent ? (
-                        <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">Presente</Badge>
-                      ) : (
-                        <Badge variant="danger">Falta</Badge>
-                      )}
+                      ))}
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
+                  </div>
+                )}
               </>
             )}
           </Card>
@@ -807,183 +944,192 @@ export function DynamicExecutionPage() {
                 </div>
               </Card>
 
-            {/* Lista dos Grupos em destaque total na tela */}
-            <div className="space-y-4">
-              {groups.map((group) => {
-                const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id));
-                const isFinalized = group.status === "finalizado";
-                const isFullyEvaluated = isGroupFullyEvaluated(group);
-                const isEvaluatingThisGroup = evaluatingGroupId === group.id;
-                const isCollapsed = collapsedGroupIds.has(group.id);
-                const isDragTarget = dragOverGroupId === group.id;
-                const draggable = canDragFromGroup(group);
+              {/* Lista dos Grupos em destaque total na tela */}
+              <div className="space-y-4">
+                {groups.map((group) => {
+                  // DIDÁTICO: Apenas membros PRESENTES são exibidos como integrantes ativos do grupo
+                  const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id) && c.isPresent);
+                  const isFinalized = group.status === "finalizado";
+                  const isFullyEvaluated = isGroupFullyEvaluated(group);
+                  const isEvaluatingThisGroup = evaluatingGroupId === group.id;
+                  const isCollapsed = collapsedGroupIds.has(group.id);
+                  const isDragTarget = dragOverGroupId === group.id;
+                  const draggable = canDragFromGroup(group);
 
-                return (
-                  <Card
-                    key={group.id}
-                    className={`
+                  return (
+                    <Card
+                      key={group.id}
+                      className={`
                       transition-all duration-300 border-2
                       ${isFinalized
-                        ? "border-emerald-500 bg-emerald-50/50 shadow-sm"
-                        : isDragTarget
-                          ? "border-primary border-dashed bg-primary-light/10 shadow-lg"
-                          : isEvaluatingThisGroup
-                            ? "border-primary bg-white shadow-md"
-                            : "border-border/70 bg-white"}
+                          ? "border-emerald-500 bg-emerald-50/50 shadow-sm"
+                          : isDragTarget
+                            ? "border-primary border-dashed bg-primary-light/10 shadow-lg"
+                            : isEvaluatingThisGroup
+                              ? "border-primary bg-white shadow-md"
+                              : "border-border/70 bg-white"}
                     `}
-                    data-group-id={group.id}
-                  >
-                    {/* Cabeçalho do Card do Grupo */}
-                    <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-3 mb-3">
-                      <div className="flex items-center gap-2">
-                        {/* Chevron de expandir/colapsar */}
-                        <button
-                          type="button"
-                          onClick={() => toggleGroupCollapse(group.id)}
-                          className="p-1 rounded-lg hover:bg-surface-muted transition-colors cursor-pointer"
-                          title={isCollapsed ? "Expandir grupo" : "Recolher grupo"}
-                        >
-                          <svg
-                            viewBox="0 0 24 24"
-                            className={`h-5 w-5 text-primary transition-transform duration-200 ${isCollapsed ? '-rotate-90' : ''}`}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.5"
+                      data-group-id={group.id}
+                    >
+                      {/* Cabeçalho do Card do Grupo */}
+                      <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-3 mb-3">
+                        <div className="flex items-center gap-2">
+                          {/* Chevron de expandir/colapsar */}
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupCollapse(group.id)}
+                            className="p-1 rounded-lg hover:bg-surface-muted transition-colors cursor-pointer"
+                            title={isCollapsed ? "Expandir grupo" : "Recolher grupo"}
                           >
-                            <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        </button>
+                            <svg
+                              viewBox="0 0 24 24"
+                              className={`h-5 w-5 text-primary transition-transform duration-200 ${isCollapsed ? '-rotate-90' : ''}`}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                            >
+                              <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
 
-                        <h4 className="font-extrabold text-primary text-lg">{group.name}</h4>
-                        <Badge variant="primary">{groupMembers.length} Candidatos</Badge>
+                          <h4 className="font-extrabold text-primary text-lg">{group.name}</h4>
+                          <Badge variant="primary">{groupMembers.length} Candidatos</Badge>
 
+                          {isFinalized && (
+                            <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">
+                              Finalizado com Sucesso
+                            </Badge>
+                          )}
+                        </div>
+
+                        {/* Badge de status ao lado direito do header */}
                         {isFinalized && (
-                          <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">
-                            Finalizado com Sucesso
-                          </Badge>
+                          <Button
+                            variant="secondary"
+                            onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
+                            className="text-xs"
+                          >
+                            {isEvaluatingThisGroup ? "Fechar Notas" : "Ver / Editar Notas"}
+                          </Button>
                         )}
                       </div>
 
-                      {/* Badge de status ao lado direito do header */}
-                      {isFinalized && (
-                        <Button
-                          variant="secondary"
-                          onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
-                          className="text-xs"
-                        >
-                          {isEvaluatingThisGroup ? "Fechar Notas" : "Ver / Editar Notas"}
-                        </Button>
-                      )}
-                    </div>
+                      {/* Conteúdo do grupo (oculto quando colapsado) */}
+                      {!isCollapsed && (
+                        <div className="flex flex-col gap-3">
+                          {/* Lista de membros com drag-and-drop */}
+                          <div className="space-y-2">
+                            {/* DIDÁTICO: Alerta visual quando todos os candidatos do grupo faltaram */}
+                            {groupMembers.length === 0 && (
+                              <div className="rounded-xl border border-warning/50 bg-warning-light/30 p-4 text-center">
+                                <p className="text-xs font-bold text-warning-dark">
+                                  Este grupo está vazio (nenhum candidato presente) e será encerrado sem avaliações.
+                                </p>
+                              </div>
+                            )}
+                            {groupMembers.map((member) => {
+                              const evalData = evaluations[member.id];
+                              const isBeingDragged = draggedCandidateId === member.id;
 
-                    {/* Conteúdo do grupo (oculto quando colapsado) */}
-                    {!isCollapsed && (
-                      <div className="flex flex-col gap-3">
-                        {/* Lista de membros com drag-and-drop */}
-                        <div className="space-y-2">
-                          {groupMembers.map((member) => {
-                            const evalData = evaluations[member.id];
-                            const isBeingDragged = draggedCandidateId === member.id;
-
-                            return (
-                              <div
-                                key={member.id}
-                                className={`
+                              return (
+                                <div
+                                  key={member.id}
+                                  className={`
                                   flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-3
                                   transition-all duration-200
                                   ${isBeingDragged ? 'opacity-40 scale-95' : ''}
                                 `}
-                              >
-                                <div className="flex items-center gap-3">
-                                  {/* Grip handle de arrastar — apenas este elemento inicia o drag */}
-                                  {draggable && (
-                                    <span
-                                      className="text-text-secondary/60 text-lg select-none cursor-grab active:cursor-grabbing touch-none p-1"
-                                      title="Arraste para mover de grupo"
-                                      onPointerDown={(e) => handlePointerDown(e, member.id, draggable)}
-                                      onPointerMove={handlePointerMove}
-                                      onPointerUp={handlePointerUp}
-                                      onPointerCancel={handlePointerUp}
-                                    >⠿</span>
-                                  )}
-                                  <Avatar initials={member.initials} size="sm" />
-                                  <div>
-                                    <div className="flex items-center gap-2">
-                                      <p className="font-bold text-text-primary text-sm">{member.name}</p>
-                                      {evalData ? (
-                                        <Badge variant="success">Nota: {evalData.notaFinal ?? evalData.finalScore}</Badge>
-                                      ) : null}
+                                >
+                                  <div className="flex items-center gap-3">
+                                    {/* Grip handle de arrastar — apenas este elemento inicia o drag */}
+                                    {draggable && (
+                                      <span
+                                        className="text-text-secondary/60 text-lg select-none cursor-grab active:cursor-grabbing touch-none p-1"
+                                        title="Arraste para mover de grupo"
+                                        onPointerDown={(e) => handlePointerDown(e, member.id, draggable)}
+                                        onPointerMove={handlePointerMove}
+                                        onPointerUp={handlePointerUp}
+                                        onPointerCancel={handlePointerUp}
+                                      >⠿</span>
+                                    )}
+                                    <Avatar initials={member.initials} size="sm" />
+                                    <div>
+                                      <div className="flex items-center gap-2">
+                                        <p className="font-bold text-text-primary text-sm">{member.name}</p>
+                                        {evalData ? (
+                                          <Badge variant="success">Nota: {evalData.notaFinal ?? evalData.finalScore}</Badge>
+                                        ) : null}
+                                      </div>
+                                      <p className="text-xs text-text-secondary">{member.team}</p>
                                     </div>
-                                    <p className="text-xs text-text-secondary">{member.team}</p>
                                   </div>
+
+                                  {/* Botão de avaliar individual (aparece no modo avaliação) */}
+                                  {isEvaluatingThisGroup && (
+                                    <Button
+                                      variant={evalData ? "secondary" : "primary"}
+                                      onClick={() => setEvaluatingCandidate(member)}
+                                      className="shrink-0 text-xs"
+                                    >
+                                      {evalData ? "Editar Nota" : "Avaliar Candidato"}
+                                    </Button>
+                                  )}
                                 </div>
+                              );
+                            })}
+                          </div>
 
-                                {/* Botão de avaliar individual (aparece no modo avaliação) */}
-                                {isEvaluatingThisGroup && (
-                                  <Button
-                                    variant={evalData ? "secondary" : "primary"}
-                                    onClick={() => setEvaluatingCandidate(member)}
-                                    className="shrink-0 text-xs"
-                                  >
-                                    {evalData ? "Editar Nota" : "Avaliar Candidato"}
-                                  </Button>
-                                )}
-                              </div>
-                            );
-                          })}
+                          {/* Drop zone hint quando arrastando */}
+                          {isDragTarget && (
+                            <div className="flex items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary-light/10 py-4 text-xs font-bold text-primary animate-pulse">
+                              Solte aqui para mover para o {group.name}
+                            </div>
+                          )}
+
+                          {/* Footer do grupo: Avaliar + Finalizar */}
+                          {!isFinalized && (
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3 border-t border-border/60 mt-1">
+                              <Button
+                                variant={isEvaluatingThisGroup ? "secondary" : "primary"}
+                                onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
+                                className="text-xs flex-1"
+                              >
+                                {isEvaluatingThisGroup ? "Fechar Painel" : `Avaliar ${group.name}`}
+                              </Button>
+
+                              <Button
+                                variant="success"
+                                disabled={!isFullyEvaluated}
+                                onClick={() => handleFinalizeGroup(group.id)}
+                                className="text-xs flex-1"
+                              >
+                                Finalizar {group.name}
+                              </Button>
+                            </div>
+                          )}
                         </div>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
 
-                        {/* Drop zone hint quando arrastando */}
-                        {isDragTarget && (
-                          <div className="flex items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary-light/10 py-4 text-xs font-bold text-primary animate-pulse">
-                            Solte aqui para mover para o {group.name}
-                          </div>
-                        )}
+              {/* Botão Master quando TODOS os grupos foram finalizados */}
+              {allGroupsFinalized ? (
+                <Card className="border-2 border-emerald-500 bg-emerald-50 py-5 text-center shadow-md animate-fade-in mt-2">
+                  <h3 className="text-xl font-extrabold text-emerald-800 mb-1">
+                    Todos os grupos foram avaliados e finalizados com sucesso!
+                  </h3>
+                  <p className="text-xs text-emerald-700 mb-4 max-w-md mx-auto">
+                    As notas e presenças de toda a banca avaliadora estão prontas para serem consolidadas no sistema.
+                  </p>
+                  <Button variant="primary" className="mx-auto text-base px-6 py-3" onClick={handleFinalizeMasterDynamic}>
+                    Encerrar e Salvar Dinâmica do Dia
+                  </Button>
+                </Card>
+              ) : null}
 
-                        {/* Footer do grupo: Avaliar + Finalizar */}
-                        {!isFinalized && (
-                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3 border-t border-border/60 mt-1">
-                            <Button
-                              variant={isEvaluatingThisGroup ? "secondary" : "primary"}
-                              onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
-                              className="text-xs flex-1"
-                            >
-                              {isEvaluatingThisGroup ? "Fechar Painel" : `Avaliar ${group.name}`}
-                            </Button>
-
-                            <Button
-                              variant="success"
-                              disabled={!isFullyEvaluated}
-                              onClick={() => handleFinalizeGroup(group.id)}
-                              className="text-xs flex-1"
-                            >
-                              Finalizar {group.name}
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </Card>
-                );
-              })}
             </div>
-
-            {/* Botão Master quando TODOS os grupos foram finalizados */}
-            {allGroupsFinalized ? (
-              <Card className="border-2 border-emerald-500 bg-emerald-50 py-5 text-center shadow-md animate-fade-in mt-2">
-                <h3 className="text-xl font-extrabold text-emerald-800 mb-1">
-                  Todos os grupos foram avaliados e finalizados com sucesso!
-                </h3>
-                <p className="text-xs text-emerald-700 mb-4 max-w-md mx-auto">
-                  As notas e presenças de toda a banca avaliadora estão prontas para serem consolidadas no sistema.
-                </p>
-                <Button variant="primary" className="mx-auto text-base px-6 py-3" onClick={handleFinalizeMasterDynamic}>
-                  Encerrar e Salvar Dinâmica do Dia
-                </Button>
-              </Card>
-            ) : null}
-
-          </div>
           )
         )}
 
@@ -1007,9 +1153,9 @@ export function DynamicExecutionPage() {
           candidate={
             evaluatingCandidate
               ? {
-                  ...evaluatingCandidate,
-                  evaluation: evaluations[evaluatingCandidate.id] || null,
-                }
+                ...evaluatingCandidate,
+                evaluation: evaluations[evaluatingCandidate.id] || null,
+              }
               : null
           }
           key={evaluatingCandidate?.id || 'none'}

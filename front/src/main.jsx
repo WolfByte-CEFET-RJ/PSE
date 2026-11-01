@@ -56,9 +56,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="/admin/entrevistas/conduzir/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ConductInterviewPage /></ProtectedRoute>} />
             <Route path="/case" element={<ProtectedRoute><TraineeCasePage /></ProtectedRoute>} />
             <Route path="/admin/case" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerCasePage /></ProtectedRoute>} />
-            <Route path="/agenda" element={<ProtectedRoute><AgendaPage /></ProtectedRoute>} />
+            <Route path="/agenda" element={<ProtectedRoute permission={PERMISSIONS.VIEW_AGENDA}><AgendaPage /></ProtectedRoute>} />
             <Route path="/perfil" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
-            <Route path="/notificacoes" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
+            <Route path="/notificacoes" element={<ProtectedRoute permission={PERMISSIONS.VIEW_NOTIFICATIONS}><NotificationsPage /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminPage /></ProtectedRoute>} />
             <Route path="/admin/capacitacao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminTrainingFirestorePage /></ProtectedRoute>} />
             <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminEventsPage /></ProtectedRoute>} />

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs, writeBatch } from "firebase/firestore";
+import { collection, query, where, getDocs, writeBatch, doc, deleteField } from "firebase/firestore";
 import { db } from "../../../../app/services/firebase";
 import { Card } from "../../../../components/ui/Card/Card";
 import { Badge } from "../../../../components/ui/Badge/Badge";
@@ -145,8 +145,9 @@ export function PseScheduleCard() {
       // 2. TUDO LIMPO: avança a fase global do PSE no banco
       await updatePseConfig(activePse.id, { activeStageId: pendingStageId });
 
-      // 3. BATCH UPDATE: move todos os candidatos APROVADOS para a nova etapa
-      //    e reseta o status deles para 'pendente' (para avaliação na nova fase)
+      // 3. BATCH UPDATE ATÔMICO: 
+      //    A) Move candidatos APROVADOS para a nova etapa e limpa qualquer bloqueio residual em users (deleteField)
+      //    B) Oficializa os candidatos REPROVADOS / DESISTENTES no banco (users.pseStatus) com a virada de fase
       const aprovadosQ = query(
         collection(db, 'applications'),
         where('edition', '==', activePse.edition),
@@ -155,19 +156,50 @@ export function PseScheduleCard() {
       );
       const aprovadosSnap = await getDocs(aprovadosQ);
 
-      if (!aprovadosSnap.empty) {
-        aprovadosSnap.forEach((docSnap) => {
-          batch.update(docSnap.ref, {
-            etapaAtual: pendingStageId,
-            status: 'pendente',
-            [`historicoEtapas.${currentStageId}`]: {
-              status: 'aprovado',
-              avancouEm: new Date(),
-            }
-          });
+      const reprovadosQ = query(
+        collection(db, 'applications'),
+        where('edition', '==', activePse.edition),
+        where('etapaAtual', '==', currentStageId),
+        where('status', 'in', ['reprovado', 'desistiu'])
+      );
+      const reprovadosSnap = await getDocs(reprovadosQ);
+
+      const batch = writeBatch(db);
+
+      // A) Candidatos Aprovados avançam e têm acesso garantido:
+      aprovadosSnap.forEach((docSnap) => {
+        const appData = docSnap.data();
+        batch.update(docSnap.ref, {
+          etapaAtual: pendingStageId,
+          status: 'pendente',
+          [`historicoEtapas.${currentStageId}`]: {
+            status: 'aprovado',
+            avancouEm: new Date(),
+          }
         });
-        await batch.commit();
-      }
+
+        if (appData.userId) {
+          batch.update(doc(db, 'users', appData.userId), {
+            pseStatus: deleteField() // Remove qualquer bloqueio anterior
+          });
+        }
+      });
+
+      // B) Candidatos Reprovados/Desistentes têm seu resultado oficializado no usuário na virada da fase:
+      reprovadosSnap.forEach((docSnap) => {
+        const appData = docSnap.data();
+        batch.update(docSnap.ref, {
+          [`historicoEtapas.${currentStageId}.encerradoEm`]: new Date(),
+        });
+
+        if (appData.userId) {
+          batch.update(doc(db, 'users', appData.userId), {
+            pseStatus: appData.status // 'reprovado' ou 'desistiu'
+          });
+        }
+      });
+
+      await batch.commit();
 
       await reloadPse();
       const targetStage = activePse.schedule.find((s) => s.id === pendingStageId);

@@ -141,7 +141,8 @@ export function HomePage() {
           const app = appDoc.data();
           setLatestApp({ id: appDoc.id, ...app });
 
-          if (app.status === 'reprovado' || app.status === 'desistiu' || user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu') {
+          // DIDÁTICO: O encerramento oficial só ocorre quando user.pseStatus foi consolidado na virada de etapa
+          if (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu') {
             setProgressData(null);
             setNeedsEnrollment(false);
             setLoading(false);
@@ -197,28 +198,31 @@ export function HomePage() {
           </div>
         )}
 
-        <SegmentedFilter
-          items={filterItems}
-          activeItem={activeFilter}
-          onChange={setActiveFilter}
-        />
+        {/* DIDÁTICO: Oculta os filtros (Todos | PSE | Agenda) caso o trainee já esteja reprovado/desistente */}
+        {!(user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu') && (
+          <SegmentedFilter
+            items={filterItems}
+            activeItem={activeFilter}
+            onChange={setActiveFilter}
+          />
+        )}
 
         <section className="grid gap-6">
           {loading ? (
             <p className="text-sm text-text-secondary animate-pulse text-center py-8">Carregando seu progresso...</p>
-          ) : (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu' || latestApp?.status === 'reprovado' || latestApp?.status === 'desistiu') ? (
+          ) : (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu') ? (
             <div className="rounded-2xl border border-warning/30 bg-warning-light/20 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
               <span className="text-5xl mt-2">
-                {user?.pseStatus === 'desistiu' || latestApp?.status === 'desistiu' ? '👋' : '💪'}
+                {user?.pseStatus === 'desistiu' ? '👋' : '💪'}
               </span>
               <div>
                 <h3 className="text-2xl font-bold text-text-primary mt-1">
-                  {user?.pseStatus === 'desistiu' || latestApp?.status === 'desistiu'
+                  {user?.pseStatus === 'desistiu'
                     ? 'Desistência Registrada'
                     : 'Não foi dessa vez!'}
                 </h3>
                 <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
-                  {user?.pseStatus === 'desistiu' || latestApp?.status === 'desistiu'
+                  {user?.pseStatus === 'desistiu'
                     ? 'Sua desistência desta edição do Processo Seletivo foi registrada com sucesso. Esperamos contar com sua participação no próximo edital!'
                     : 'Você não avançou nesta etapa do PSE. Mas a sua jornada não acaba aqui, fique de olho no próximo edital e tente novamente!'}
                 </p>

@@ -28,6 +28,7 @@ import { auth, db } from '../services/firebase';
 
 import { getActivePse } from '../services/pseService';
 import { ROLES, ROLE_PERMISSIONS, ROLE_LABELS } from './roles';
+import { PERMISSIONS } from './permissions';
 
 const AuthContext = createContext(null);
 
@@ -155,8 +156,24 @@ export function AuthProvider({ children }) {
 
   // Calcula as permissões com base no cargo atual do usuário.
   const permissions = useMemo(() => {
-    return ROLE_PERMISSIONS[currentRole] ?? [];
-  }, [currentRole]);
+    const basePermissions = ROLE_PERMISSIONS[currentRole] ?? [];
+
+    // DIDÁTICO: Trainee reprovado/desistente (oficializado na virada de fase)
+    // perde o acesso às abas Agenda e Notificações. Home e Perfil continuam.
+    const isEliminatedTrainee =
+      currentRole === ROLES.TRAINEE &&
+      (user?.pseStatus === 'reprovado' || user?.pseStatus === 'desistiu');
+
+    if (isEliminatedTrainee) {
+      return basePermissions.filter(
+        (perm) =>
+          perm !== PERMISSIONS.VIEW_AGENDA &&
+          perm !== PERMISSIONS.VIEW_NOTIFICATIONS
+      );
+    }
+
+    return basePermissions;
+  }, [currentRole, user?.pseStatus]);
 
   // Verifica se o usuário tem UMA permissão específica
   const hasPermission = (permission) => {

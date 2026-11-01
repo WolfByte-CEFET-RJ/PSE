@@ -14,14 +14,16 @@ export function RescheduleModal({
 
   if (!isOpen) return null;
 
-  // Filtrar apenas slots que:
+  // DIDÁTICO: Filtrar apenas slots que:
   // 1. Não são o horário atual já agendado
   // 2. Não estão ocupados por outro candidato (se for entrevista individual)
-  // 3. Têm vagas restantes se for dinâmica com availableSeats
+  // 3. Têm vagas restantes se for dinâmica com controle de lotação
   const eligibleSlots = availableSlots.filter((slot) => {
     if (slot.id === currentSlotId) return false;
+    if (slot.status === "concluida" || slot.currentStep === "concluido") return false;
     if (slot.candidateId) return false;
-    if (slot.availableSeats !== undefined && slot.availableSeats <= 0) return false;
+    if (slot.isEsgotado) return false;
+    if (slot.vagasRestantes !== undefined && slot.vagasRestantes <= 0) return false;
     return true;
   });
 
@@ -75,7 +77,7 @@ export function RescheduleModal({
           {/* Mensagem de Erro se houver */}
           {error && (
             <div className="rounded-xl border border-danger/40 bg-danger-light p-3 text-xs font-bold text-danger">
-              ⚠️ {error}
+              {error}
             </div>
           )}
 
@@ -90,10 +92,19 @@ export function RescheduleModal({
                 {eligibleSlots.map((slot) => {
                   const slotDate = slot.data || slot.date || "Data a definir";
                   const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
-                  const slotLoc = slot.local || slot.location || "Local a definir";
-                  const slotDetail = slot.availableSeats !== undefined
-                    ? `${slot.availableSeats} vaga(s) restante(s)`
-                    : (slot.interviewer ? `Entrevistador: ${slot.interviewer}` : "Horário livre disponível");
+                  const rawSlotLoc = slot.local || slot.location || "Local a definir";
+                  // DIDÁTICO: Mascara links de videochamada em horários livres no modal de remarcação
+                  const isOnlineSlot =
+                    slot.hasPrivateLink ||
+                    slot.mode === "Online (Remoto)" ||
+                    /^https?:\/\//i.test(String(rawSlotLoc).trim()) ||
+                    /meet\.google\.com|zoom\.us|teams\.microsoft\.com/i.test(String(rawSlotLoc));
+                  const slotLoc = isOnlineSlot ? "Sala Virtual (Link liberado após aprovação)" : rawSlotLoc;
+                  const slotDetail = slot.vagasRestantes !== undefined
+                    ? `${slot.vagasRestantes} vaga(s) restante(s)`
+                    : (slot.availableSeats !== undefined
+                      ? `${slot.availableSeats} vaga(s) restante(s)`
+                      : (slot.interviewer ? `Entrevistador: ${slot.interviewer}` : "Horário livre disponível"));
 
                   return (
                     <label

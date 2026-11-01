@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { doc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, query, collection, where, limit, serverTimestamp } from "firebase/firestore";
 import { verifyBeforeUpdateEmail } from "firebase/auth";
 import { auth, db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -141,7 +141,7 @@ export function ApplicationSummaryPage() {
           const appDoc = snap.docs[0];
           setAppId(appDoc.id);
           const appData = appDoc.data();
-          
+
           if (appData.inscritoEm) {
             setApplicationDate(appData.inscritoEm);
           }
@@ -182,11 +182,12 @@ export function ApplicationSummaryPage() {
     setSaveError('');
 
     try {
-      // Verifica se a matrícula mudou e se a nova já existe no banco
-      if (data.matricula !== savedData.matricula) {
-        const q = query(collection(db, 'users'), where('matricula', '==', data.matricula));
-        const snapshot = await getDocs(q);
-        if (!snapshot.empty) {
+      // DIDÁTICO: Verifica se a matrícula mudou consultando a tabela espelho (/public_matriculas)
+      // em vez da coleção /users, pois /users é protegida pela LGPD contra leitura entre candidatos.
+      const matriculaChanged = data.matricula !== savedData.matricula;
+      if (matriculaChanged) {
+        const matSnap = await getDoc(doc(db, 'public_matriculas', data.matricula));
+        if (matSnap.exists() && matSnap.data()?.userId !== user.id) {
           setSaveError('Já existe um e-mail vinculado a essa matrícula.');
           setSaving(false);
           return;
@@ -201,9 +202,9 @@ export function ApplicationSummaryPage() {
 
       // Persiste no Firestore (NÃO atualiza o e-mail no Firestore ainda se mudou, aguarda verificação)
       const firestoreData = {
-        nome:       data.name,
-        matricula:  data.matricula,
-        telefone:   data.phone,
+        nome: data.name,
+        matricula: data.matricula,
+        telefone: data.phone,
       };
 
       if (!emailChanged) {
@@ -212,6 +213,25 @@ export function ApplicationSummaryPage() {
 
       // Atualiza coleção users
       await updateDoc(doc(db, 'users', user.id), firestoreData);
+
+      // DIDÁTICO: Mantém a tabela espelho /public_matriculas sincronizada caso o candidato troque a matrícula
+      if (matriculaChanged) {
+        await setDoc(doc(db, 'public_matriculas', data.matricula), {
+          userId: user.id,
+          criadoEm: serverTimestamp(),
+        });
+        if (savedData.matricula) {
+          try {
+            const oldMatRef = doc(db, 'public_matriculas', savedData.matricula);
+            const oldMatSnap = await getDoc(oldMatRef);
+            if (oldMatSnap.exists() && oldMatSnap.data()?.userId === user.id) {
+              await deleteDoc(oldMatRef);
+            }
+          } catch (_err) {
+            // Ignora caso a matrícula antiga não estivesse registrada no espelho
+          }
+        }
+      }
 
       // Atualiza coleção applications com a nova equipe e retorna o status para pendente
       if (appId) {
@@ -224,11 +244,11 @@ export function ApplicationSummaryPage() {
       // Atualiza o estado global do usuário (AuthContext)
       setUser((prev) => ({
         ...prev,
-        name:       data.name,
-        email:      emailChanged ? prev.email : data.email, // Mantém antigo até confirmar
-        matricula:  data.matricula,
-        teams:      [data.team],
-        telefone:   data.phone,
+        name: data.name,
+        email: emailChanged ? prev.email : data.email, // Mantém antigo até confirmar
+        matricula: data.matricula,
+        teams: [data.team],
+        telefone: data.phone,
       }));
 
       // Mantém o estado local sincronizado (reseta o input do email para o antigo se não confirmou ainda)
@@ -237,14 +257,14 @@ export function ApplicationSummaryPage() {
         updatedSavedData.email = savedData.email;
       }
       setSavedData(updatedSavedData);
-      
+
       setIsEditing(false);
       setSavedSuccess(true);
-      
+
       if (emailChanged) {
         setSavedSuccess('Dados salvos! Um link de verificação foi enviado para o novo e-mail (verifique também a sua caixa de SPAM). Seu e-mail será alterado no sistema apenas após a confirmação do link.');
       }
-      
+
       setTimeout(() => setSavedSuccess(false), 10000);
     } catch (err) {
       // console.error('[ApplicationSummary] Erro ao salvar:', err);
@@ -263,7 +283,7 @@ export function ApplicationSummaryPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho com botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -315,7 +335,7 @@ export function ApplicationSummaryPage() {
 
           <form onSubmit={handleSubmit(handleSaveEdit)} className="flex flex-col gap-6">
             <div className="grid gap-5 md:grid-cols-2">
-              
+
               {/* Nome Completo */}
               <div className="flex flex-col">
                 <span className="text-xs font-semibold uppercase text-text-secondary mb-1.5">Nome Completo</span>

@@ -4,7 +4,15 @@ import { db } from "../../../app/services/firebase";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
 
-export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
+export function CreateDynamicModal({
+  isOpen,
+  onClose,
+  onCreate,
+  editingSession = null,
+  onUpdate,
+}) {
+  const isEditing = Boolean(editingSession);
+
   const [date, setDate] = useState("");
   const [horaInicio, setHoraInicio] = useState("");
   const [horaFim, setHoraFim] = useState("");
@@ -33,13 +41,73 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
     fetchLeaders();
   }, [isOpen]);
 
+  // DIDÁTICO: Quando o modal abre em modo de edição, converte DD/MM/AAAA para AAAA-MM-DD
+  // (formato exigido pelo input HTML type="date") e pré-preenche os dados atuais da sessão.
+  // Quando abre em modo de criação (editingSession === null), limpa todos os campos.
+  useEffect(() => {
+    if (!isOpen) return;
+    setError("");
+
+    if (editingSession) {
+      let isoDate = "";
+      if (editingSession.date && editingSession.date.includes("/")) {
+        const [day, month, year] = editingSession.date.split("/");
+        isoDate = `${year}-${month}-${day}`;
+      } else if (editingSession.date) {
+        isoDate = editingSession.date;
+      }
+
+      const fallbackTimes = (editingSession.time || "").split(" - ");
+      setDate(isoDate);
+      setHoraInicio(editingSession.horaInicio || fallbackTimes[0]?.trim() || "");
+      setHoraFim(editingSession.horaFim || fallbackTimes[1]?.trim() || "");
+      setLocation(editingSession.local || editingSession.location || "");
+      setAvailableSeats(
+        String(
+          editingSession.maxLimit ??
+            editingSession.maxVagas ??
+            editingSession.availableSeats ??
+            10
+        )
+      );
+    } else {
+      setDate("");
+      setHoraInicio("");
+      setHoraFim("");
+      setLocation("");
+      setAvailableSeats("10");
+      setLiderBancaId("");
+    }
+  }, [isOpen, editingSession]);
+
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!date || !horaInicio || !horaFim || !location) {
       setError("Por favor, preencha todos os campos obrigatórios.");
+      return;
+    }
+
+    if (horaFim <= horaInicio) {
+      setError("A hora de término deve ser posterior à hora de início.");
+      return;
+    }
+
+    const parsedSeats = Number(availableSeats);
+    if (!parsedSeats || parsedSeats < 1) {
+      setError("Informe um limite válido de pelo menos 1 vaga.");
+      return;
+    }
+
+    // DIDÁTICO: Impede reduzir o limite de vagas abaixo do número de candidatos já inscritos na sessão
+    const currentEnrolled =
+      editingSession?.totalCandidates ?? editingSession?.inscritosCount ?? 0;
+    if (isEditing && parsedSeats < currentEnrolled) {
+      setError(
+        `Esta sessão já possui ${currentEnrolled} candidato(s) inscrito(s). O limite de vagas não pode ser menor que ${currentEnrolled}.`
+      );
       return;
     }
 
@@ -48,24 +116,40 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
     const [year, month, day] = date.split("-");
     const formattedDate = `${day}/${month}/${year}`;
 
-    onCreate({
-      date: formattedDate,
-      time: `${horaInicio} - ${horaFim}`,
-      horaInicio,
-      horaFim,
-      local: location,
-      location,
-      availableSeats: Number(availableSeats) || 10,
-      maxVagas: Number(availableSeats) || 10,
-      liderBancaId: null,
-      liderBancaName: null,
-      evaluatorIds: [],
-      inscritosCount: 0,
-      status: "agendada",
-      title: `Dinâmica ${formattedDate}`
-    });
+    if (isEditing && onUpdate) {
+      // DIDÁTICO: Na edição, enviamos APENAS os campos editáveis para preservar intactos
+      // o status atual, o líder da banca, os grupos sorteados e as presenças!
+      await onUpdate(editingSession.id, {
+        date: formattedDate,
+        time: `${horaInicio} - ${horaFim}`,
+        horaInicio,
+        horaFim,
+        local: location,
+        location,
+        availableSeats: parsedSeats,
+        maxVagas: parsedSeats,
+        title: `Dinâmica ${formattedDate}`,
+      });
+    } else {
+      onCreate({
+        date: formattedDate,
+        time: `${horaInicio} - ${horaFim}`,
+        horaInicio,
+        horaFim,
+        local: location,
+        location,
+        availableSeats: parsedSeats,
+        maxVagas: parsedSeats,
+        liderBancaId: null,
+        liderBancaName: null,
+        evaluatorIds: [],
+        inscritosCount: 0,
+        status: "agendada",
+        title: `Dinâmica ${formattedDate}`,
+      });
+    }
 
-    // Limpa o formulário
+    // Limpa o formulário e fecha o modal
     setDate("");
     setHoraInicio("");
     setHoraFim("");
@@ -74,6 +158,10 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
     onClose();
   };
 
+  const minAllowedSeats = isEditing
+    ? Math.max(1, editingSession?.totalCandidates ?? editingSession?.inscritosCount ?? 0)
+    : 1;
+
   return (
     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
       <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl">
@@ -81,9 +169,13 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
         {/* Cabeçalho do Modal */}
         <div className="flex items-center justify-between border-b border-border/60 pb-4">
           <div>
-            <h2 className="text-xl font-bold text-text-primary">Criar Nova Dinâmica</h2>
+            <h2 className="text-xl font-bold text-text-primary">
+              {isEditing ? "Editar Dinâmica" : "Criar Nova Dinâmica"}
+            </h2>
             <p className="text-xs text-text-secondary mt-0.5">
-              Cadastre um novo dia e horário de avaliação para o PSE.
+              {isEditing
+                ? "Atualize a data, horário, sala ou limite de vagas desta sessão."
+                : "Cadastre um novo dia e horário de avaliação para o PSE."}
             </p>
           </div>
           <button
@@ -98,8 +190,8 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
 
           {error ? (
-            <div className="rounded-xl border border-danger/40 bg-danger-light p-3 text-xs font-bold text-danger">
-              ⚠️ {error}
+            <div className="rounded-xl border border-error/40 bg-error-light p-3 text-xs font-bold text-error">
+              {error}
             </div>
           ) : null}
 
@@ -162,6 +254,7 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
             </label>
             <Input
               type="number"
+              min={minAllowedSeats}
               value={availableSeats}
               onChange={(e) => setAvailableSeats(e.target.value)}
               required
@@ -174,7 +267,7 @@ export function CreateDynamicModal({ isOpen, onClose, onCreate }) {
               Cancelar
             </Button>
             <Button type="submit" variant="primary">
-              ✨ Criar Sessão de Dinâmica
+              {isEditing ? "Salvar Alterações" : "✨ Criar Sessão de Dinâmica"}
             </Button>
           </div>
 

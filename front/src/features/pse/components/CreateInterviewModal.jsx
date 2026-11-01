@@ -156,32 +156,71 @@ export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
             </div>
           </div>
 
-          {/* Local / Sala / Link e Modalidade */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Local / Sala / Link *
-              </label>
-              <Input
-                placeholder="Ex: Sala 02 ou Link Meet"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Modalidade
-              </label>
-              <select
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
-                className="w-full rounded-xl border border-border bg-background p-2.5 text-xs text-text-primary focus:outline-none"
+          {/* Modalidade da Entrevista */}
+          <div>
+            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+              Modalidade da Entrevista *
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => { setMode("Presencial"); setLocation(""); }}
+                className={`p-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  mode === "Presencial"
+                    ? "border-primary bg-primary text-white shadow-xs"
+                    : "border-border bg-background text-text-secondary hover:bg-surface-muted"
+                }`}
               >
-                <option value="Presencial">Presencial</option>
-                <option value="Online (Remoto)">Online (Remoto)</option>
-              </select>
+                Presencial (Física)
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode("Online (Remoto)"); setLocation(""); }}
+                className={`p-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  mode === "Online (Remoto)"
+                    ? "border-primary bg-primary text-white shadow-xs"
+                    : "border-border bg-background text-text-secondary hover:bg-surface-muted"
+                }`}
+              >
+                Online (Remoto)
+              </button>
             </div>
+          </div>
+
+          {/* Campo Dinâmico conforme a Modalidade */}
+          <div>
+            {mode === "Presencial" ? (
+              <div>
+                <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                  Local / Sala Física *
+                </label>
+                <Input
+                  placeholder="Ex: Sala 02 ou Laboratório WolfByte (Bloco B)"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  required
+                />
+                <span className="text-[11px] text-text-muted mt-1 block">
+                  Informe o local físico no campus para o comparecimento do candidato.
+                </span>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                  Link da Videochamada (Google Meet / Zoom / Teams) *
+                </label>
+                <Input
+                  type="url"
+                  placeholder="https://meet.google.com/..."
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  required
+                />
+                <span className="text-[11px] text-text-muted mt-1 block">
+                  Informe o link da sala virtual para a entrevista remota.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Entrevistador Responsável */}

@@ -6,11 +6,13 @@ import {
   getInterviewSlotsByEdition,
   createInterviewSlot,
   deleteInterviewSlot,
+  sanitizeLegacySlot,
   getTemplates,
   createTemplateQuestion,
   updateTemplateQuestion,
   deleteTemplateQuestion,
 } from "../../../app/services/interviewService";
+import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -80,11 +82,24 @@ export function ManagerInterviewPage() {
       }
 
       // 1. Buscar slots de entrevista (isolado)
+      let slotsData = [];
       try {
-        const slotsData = await getInterviewSlotsByEdition(activePse.edition);
+        slotsData = await getInterviewSlotsByEdition(activePse.edition);
+        // DIDÁTICO: Se for Gestor, limpa slots antigos que ainda expõem nome/e-mail/link do candidato
+        if (isManager) {
+          slotsData = await Promise.all(
+            slotsData.map(async (slot) => {
+              try {
+                return await sanitizeLegacySlot(slot);
+              } catch (_e) {
+                return slot;
+              }
+            })
+          );
+        }
         setSlots(slotsData);
       } catch (err) {
-        // console.warn('[ManagerInterview] Erro ao carregar slots de entrevista:', err);
+        console.warn('[ManagerInterview] Erro ao carregar slots de entrevista:', err);
       }
 
       // 2. Buscar templates de perguntas (isolado)
@@ -136,6 +151,20 @@ export function ManagerInterviewPage() {
           return appStageIdx >= stageIdx || !!data.historicoEtapas?.entrevista;
         });
 
+        // DIDÁTICO: Mapeamos qual slot de entrevista cada candidato agendou e se ele foi concluído
+        const candidateSlotMap = {};
+        slotsData.forEach((slot) => {
+          if (slot.candidateId) {
+            candidateSlotMap[slot.candidateId] = {
+              slotId: slot.id,
+              date: slot.data || slot.date,
+              time: slot.time || `${slot.horaInicio || ''} - ${slot.horaFim || ''}`,
+              isConcluded: slot.status === "concluida",
+              status: slot.status,
+            };
+          }
+        });
+
         const enriched = await Promise.all(
           relevantDocs.map(async (appDoc) => {
             const app = appDoc.data();
@@ -147,6 +176,8 @@ export function ManagerInterviewPage() {
 
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+            // DIDÁTICO: Anotação interna vem da subcoleção privada (fallback para o campo legado)
+            const privateNotes = await getManagerNotes(appDoc.id);
 
             const appStageIdx = ETAPAS_ORDER.indexOf(app.etapaAtual ?? 'entrevista');
             const hasAdvanced = appStageIdx > stageIdx;
@@ -156,6 +187,12 @@ export function ManagerInterviewPage() {
             const candidateEvals = allEvals.filter(
               (ev) => ev.candidateId === appDoc.id || ev.candidateId === app.userId
             );
+
+            // DIDÁTICO: Trava de Segurança da Entrevista
+            // Só pode ser avaliado se o slot foi concluído OU se já foram gravadas notas/parecer pela banca
+            const slotInfo = candidateSlotMap[app.userId] || candidateSlotMap[appDoc.id] || null;
+            const hasEvaluations = candidateEvals.length > 0;
+            const canBeEvaluated = Boolean(slotInfo?.isConcluded || hasEvaluations);
 
             return {
               id: appDoc.id,
@@ -168,14 +205,17 @@ export function ManagerInterviewPage() {
               status: stageStatus,
               hasAdvanced,
               etapaAtual: app.etapaAtual ?? 'entrevista',
-              managerNote: app.observacaoGestor ?? '',
+              managerNote: privateNotes.entrevista ?? app.observacaoGestor ?? '',
               evaluations: candidateEvals,
+              // Campos didáticos da trava:
+              slotInfo,
+              canBeEvaluated,
             };
           })
         );
         setInterviewApplicants(enriched);
       } catch (err) {
-        // console.error('[ManagerInterview] Erro ao carregar candidatos da entrevista:', err);
+        console.error('[ManagerInterview] Erro ao carregar candidatos da entrevista:', err);
       } finally {
         setLoading(false);
       }
@@ -243,6 +283,26 @@ export function ManagerInterviewPage() {
   // ACEITAR REMARCAÇÃO (LIBERA HORÁRIO ANTIGO E OCUPA O NOVO)
   const handleAcceptReschedule = async (req) => {
     try {
+      // DIDÁTICO: Verifica em tempo real no Firestore se o horário solicitado já foi ocupado por outro candidato
+      if (req.requestedSlotId) {
+        const targetSlotSnap = await getDoc(doc(db, 'interview_slots', req.requestedSlotId));
+        if (targetSlotSnap.exists()) {
+          const targetData = targetSlotSnap.data();
+          if (targetData.status === "concluida") {
+            alert(
+              "Não é possível aprovar: o horário de entrevista solicitado já foi encerrado. Recuse a solicitação para que o candidato escolha outro horário futuro."
+            );
+            return;
+          }
+          if (targetData.candidateId && targetData.candidateId !== req.candidateId) {
+            alert(
+              `Conflito de horário: esta vaga já foi ocupada por "${interviewApplicants.find((a) => a.userId === targetData.candidateId)?.name || targetData.candidateName || 'outro candidato'}", que tem prioridade por ter agendado primeiro. Recuse a solicitação para que ${req.candidateName} escolha outro horário livre.`
+            );
+            return;
+          }
+        }
+      }
+
       // 1. Atualizar a solicitação no Firestore
       await updateDoc(doc(db, 'reschedule_requests', req.id), {
         status: "aprovado",
@@ -267,8 +327,8 @@ export function ManagerInterviewPage() {
       if (req.requestedSlotId) {
         await updateDoc(doc(db, 'interview_slots', req.requestedSlotId), {
           candidateId: req.candidateId,
-          candidateName: req.candidateName || "Candidato",
-          candidateEmail: req.candidateEmail || "",
+          candidateName: null, // DIDÁTICO: dados pessoais não ficam no slot público
+          candidateEmail: null,
           status: "agendada"
         });
       }
@@ -286,8 +346,8 @@ export function ManagerInterviewPage() {
             return {
               ...s,
               candidateId: req.candidateId,
-              candidateName: req.candidateName || "Candidato",
-              candidateEmail: req.candidateEmail || "",
+              candidateName: null, // DIDÁTICO: dados pessoais não ficam no slot público
+              candidateEmail: null,
               status: "agendada"
             };
           }
@@ -430,13 +490,8 @@ export function ManagerInterviewPage() {
       };
       await updateDoc(doc(db, 'applications', id), updates);
 
-      if (applicant?.userId) {
-        if (newStatus === 'reprovado' || newStatus === 'desistiu') {
-          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: newStatus });
-        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
-          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: null });
-        }
-      }
+      // DIDÁTICO: A decisão fica salva apenas em applications e só é oficializada em users.pseStatus
+      // na virada de fase (PseScheduleCard), evitando "spoiler" antes do fim das entrevistas.
 
       setInterviewApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
@@ -449,7 +504,7 @@ export function ManagerInterviewPage() {
       };
       showToast(labels[newStatus] || "Status atualizado!");
     } catch (err) {
-      // console.error('[ManagerInterview] Erro ao salvar status:', err);
+      console.error('[ManagerInterview] Erro ao salvar status:', err);
       showToast("❌ Erro ao salvar decisão no banco de dados.");
     }
   };
@@ -460,7 +515,7 @@ export function ManagerInterviewPage() {
       prev.map((a) => (a.id === id ? { ...a, managerNote: noteText } : a))
     );
     try {
-      await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
+      await saveManagerNote(id, 'entrevista', noteText);
     } catch (err) {
       // console.warn('[ManagerInterview] Erro ao salvar observação:', err);
     }
@@ -652,38 +707,50 @@ export function ManagerInterviewPage() {
                   const isOccupied = Boolean(slot.candidateId);
                   const slotDate = slot.data || slot.date || "Data a definir";
                   const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
-                  const slotLoc = slot.local || slot.location || "Local a definir";
+                  const slotLoc = slot.meetingLink || slot.local || slot.location || "Local a definir";
+                  const isSlotLocUrl = /^https?:\/\//i.test(String(slotLoc).trim());
+                  // DIDÁTICO: Nome e e-mail vêm do perfil do candidato (via candidateId), e não mais do slot público
+                  const bookedApplicant = isOccupied
+                    ? interviewApplicants.find((a) => a.userId === slot.candidateId || a.id === slot.candidateId)
+                    : null;
+                  const bookedName = bookedApplicant?.name || slot.legacyCandidateName || slot.candidateName || "Trainee Agendado";
+                  const bookedEmail = (bookedApplicant?.email && bookedApplicant.email !== "---")
+                    ? bookedApplicant.email
+                    : (slot.legacyCandidateEmail || slot.candidateEmail || null);
                   const slotInterviewer = slot.entrevistador || slot.interviewer || "A definir";
 
                   return (
                     <Card
                       key={slot.id}
-                      className={`flex flex-col justify-between gap-4 p-5 transition-all ${
-                        isCompleted
-                          ? "border-success/40 bg-success-light/10"
-                          : isOccupied
-                            ? "border-primary/40 bg-primary-light/10"
-                            : "border-border/70"
-                      }`}
+                      className={`flex flex-col justify-between gap-4 p-5 transition-all ${isCompleted
+                        ? "border-success/40 bg-success-light/10"
+                        : isOccupied
+                          ? "border-primary/40 bg-primary-light/10"
+                          : "border-border/70"
+                        }`}
                     >
                       <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between">
                           <h3 className="font-bold text-text-primary text-base">
-                            {isOccupied ? (slot.candidateName || "Trainee Agendado") : "Horário Disponível (Vago)"}
+                            {isOccupied ? bookedName : "Horário Disponível (Vago)"}
                           </h3>
                           <Badge variant={isCompleted ? "success" : isOccupied ? "primary" : "info"}>
                             {isCompleted ? "Concluída ✅" : isOccupied ? "Agendada ⏳" : "Disponível"}
                           </Badge>
                         </div>
                         <p className="text-xs text-text-secondary">
-                          <strong className="text-text-primary">{slotDate}</strong> às <strong className="text-text-primary">{slotTime}</strong> • {slotLoc}
+                          <strong className="text-text-primary">{slotDate}</strong> às <strong className="text-text-primary">{slotTime}</strong> • {isSlotLocUrl ? (
+                            <a href={slotLoc} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline break-all">
+                              Link da videochamada ↗
+                            </a>
+                          ) : slotLoc}
                         </p>
                         <p className="text-xs text-text-secondary">
                           Entrevistador Responsável: <strong className="text-text-primary">{slotInterviewer}</strong>
                         </p>
-                        {isOccupied && slot.candidateEmail && (
+                        {isOccupied && bookedEmail && (
                           <p className="text-[11px] text-text-secondary">
-                            Contato: <span className="font-medium text-text-primary">{slot.candidateEmail}</span>
+                            Contato: <span className="font-medium text-text-primary">{bookedEmail}</span>
                           </p>
                         )}
                       </div>
@@ -1129,40 +1196,64 @@ export function ManagerInterviewPage() {
                         </Button>
 
                         <div className="flex items-center gap-1">
+                          {/* DIDÁTICO: Aviso discreto se a entrevista ainda não foi realizada */}
+                          {!applicant.canBeEvaluated && !applicant.hasAdvanced && (
+                            <span className="text-[11px] font-semibold text-text-muted bg-surface-muted px-2.5 py-1 rounded-lg border border-border/60">
+                              {applicant.slotInfo ? "Aguardando realização da entrevista" : "Sem entrevista agendada"}
+                            </span>
+                          )}
+
+                          {/* Botão Aprovar: liberado apenas após a entrevista ter sido realizada/concluída */}
                           {applicant.status !== "aprovado" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-success font-bold"
+                              disabled={!applicant.canBeEvaluated}
+                              className={`text-xs py-1 px-2 min-h-0 font-bold ${applicant.canBeEvaluated
+                                ? "text-success hover:bg-success-light"
+                                : "opacity-40 cursor-not-allowed text-text-muted"
+                                }`}
                               onClick={() => handleApplicantStatusChange(applicant.id, "aprovado")}
+                              title={!applicant.canBeEvaluated ? "Aguarde a realização da entrevista para aprovar." : ""}
                             >
-                              Aprovar ✅
+                              Aprovar
                             </Button>
                           )}
+
+                          {/* Botão Reprovar: liberado após a entrevista ter sido realizada */}
                           {applicant.status !== "reprovado" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-error font-bold"
+                              disabled={!applicant.canBeEvaluated}
+                              className={`text-xs py-1 px-2 min-h-0 font-bold ${applicant.canBeEvaluated
+                                ? "text-error hover:bg-danger-light"
+                                : "opacity-40 cursor-not-allowed text-text-muted"
+                                }`}
                               onClick={() => handleApplicantStatusChange(applicant.id, "reprovado")}
+                              title={!applicant.canBeEvaluated ? "Aguarde a realização da entrevista para reprovar." : ""}
                             >
-                              Reprovar ❌
+                              Reprovar
                             </Button>
                           )}
+
+                          {/* Botão Desistiu: sempre liberado */}
                           {applicant.status !== "desistiu" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-text-secondary font-bold"
+                              className="text-xs py-1 px-2 min-h-0 text-text-secondary font-bold hover:bg-surface-muted"
                               onClick={() => handleApplicantStatusChange(applicant.id, "desistiu")}
                             >
-                              Desistiu ⚪
+                              Desistiu
                             </Button>
                           )}
+
+                          {/* Botão Desfazer */}
                           {applicant.status !== "pendente" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-text-muted font-bold"
+                              className="text-xs py-1 px-2 min-h-0 text-text-muted font-bold hover:bg-surface-muted"
                               onClick={() => handleApplicantStatusChange(applicant.id, "pendente")}
                             >
-                              ↺ Desfazer
+                              Desfazer
                             </Button>
                           )}
                         </div>
@@ -1310,13 +1401,12 @@ export function ManagerInterviewPage() {
                                         Resposta Objetiva:
                                       </span>
                                       <span
-                                        className={`inline-flex items-center gap-1 font-bold text-xs px-2.5 py-0.5 rounded-lg border ${
-                                          directChoice === "Sim"
-                                            ? "bg-success-light text-success-dark border-success/30"
-                                            : directChoice === "Não"
-                                              ? "bg-danger-light text-danger border-danger/30"
-                                              : "bg-surface-muted text-text-secondary border-border"
-                                        }`}
+                                        className={`inline-flex items-center gap-1 font-bold text-xs px-2.5 py-0.5 rounded-lg border ${directChoice === "Sim"
+                                          ? "bg-success-light text-success-dark border-success/30"
+                                          : directChoice === "Não"
+                                            ? "bg-danger-light text-danger border-danger/30"
+                                            : "bg-surface-muted text-text-secondary border-border"
+                                          }`}
                                       >
                                         {directChoice === "Sim" ? "✅ Sim" : directChoice === "Não" ? "❌ Não" : (directChoice || "Não especificado")}
                                       </span>

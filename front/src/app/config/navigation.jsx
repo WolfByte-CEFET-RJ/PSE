@@ -19,6 +19,7 @@ export const navigationItems = [
     label: "Agenda",
     value: "agenda",
     route: "/agenda",
+    permission: PERMISSIONS.VIEW_AGENDA, // oculta a aba se não tiver permissão
     icon: <CalendarIcon />,
   },
   { label: "Admin", value: "admin", route: "/admin", permission: PERMISSIONS.VIEW_ADMIN, icon: <AdminIcon /> },
@@ -26,6 +27,7 @@ export const navigationItems = [
     label: "Notif.",
     value: "notificações",
     route: "/notificacoes",
+    permission: PERMISSIONS.VIEW_NOTIFICATIONS, // oculta a aba se não tiver permissão
     icon: <NotificationIcon />,
   },
   {
