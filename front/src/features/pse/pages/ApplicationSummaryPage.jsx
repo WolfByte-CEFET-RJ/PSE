@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, query, collection, where, limit, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
 import { verifyBeforeUpdateEmail } from "firebase/auth";
 import { auth, db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -26,13 +26,7 @@ const applicationSchema = z.object({
       /^[a-zA-Z]+(\.[a-zA-Z]+)+(\.\d+)?@aluno\.cefet-rj\.br$/,
       'Use seu e-mail institucional (ex: nome.sobrenome@aluno.cefet-rj.br).'
     ),
-  matricula: z
-    .string()
-    .min(1, 'A matrícula é obrigatória.')
-    .regex(
-      /^\d{7}[A-Za-z]{3,4}$/,
-      'Formato inválido. (ex: 1234567BCC).'
-    ),
+  matricula: z.string().optional(),
   team: z.string().min(1, 'Selecione uma equipe.'),
   phone: z
     .string()
@@ -182,28 +176,16 @@ export function ApplicationSummaryPage() {
     setSaveError('');
 
     try {
-      // DIDÁTICO: Verifica se a matrícula mudou consultando a tabela espelho (/public_matriculas)
-      // em vez da coleção /users, pois /users é protegida pela LGPD contra leitura entre candidatos.
-      const matriculaChanged = data.matricula !== savedData.matricula;
-      if (matriculaChanged) {
-        const matSnap = await getDoc(doc(db, 'public_matriculas', data.matricula));
-        if (matSnap.exists() && matSnap.data()?.userId !== user.id) {
-          setSaveError('Já existe um e-mail vinculado a essa matrícula.');
-          setSaving(false);
-          return;
-        }
-      }
-
       // Se o e-mail mudou, envia verificação para o novo e-mail
       const emailChanged = data.email !== savedData.email;
       if (emailChanged && auth.currentUser) {
         await verifyBeforeUpdateEmail(auth.currentUser, data.email);
       }
 
-      // Persiste no Firestore (NÃO atualiza o e-mail no Firestore ainda se mudou, aguarda verificação)
+      // DIDÁTICO: A matrícula é imutável pelas regras de negócio e de segurança.
+      // O usuário atualiza apenas nome, telefone e e-mail.
       const firestoreData = {
         nome: data.name,
-        matricula: data.matricula,
         telefone: data.phone,
       };
 
@@ -214,30 +196,10 @@ export function ApplicationSummaryPage() {
       // Atualiza coleção users
       await updateDoc(doc(db, 'users', user.id), firestoreData);
 
-      // DIDÁTICO: Mantém a tabela espelho /public_matriculas sincronizada caso o candidato troque a matrícula
-      if (matriculaChanged) {
-        await setDoc(doc(db, 'public_matriculas', data.matricula), {
-          userId: user.id,
-          criadoEm: serverTimestamp(),
-        });
-        if (savedData.matricula) {
-          try {
-            const oldMatRef = doc(db, 'public_matriculas', savedData.matricula);
-            const oldMatSnap = await getDoc(oldMatRef);
-            if (oldMatSnap.exists() && oldMatSnap.data()?.userId === user.id) {
-              await deleteDoc(oldMatRef);
-            }
-          } catch (_err) {
-            // Ignora caso a matrícula antiga não estivesse registrada no espelho
-          }
-        }
-      }
-
-      // Atualiza coleção applications com a nova equipe e retorna o status para pendente
+      // DIDÁTICO [BLINDAGEM VULN-02]: Candidato altera apenas a equipe desejada; não altera status
       if (appId) {
         await updateDoc(doc(db, 'applications', appId), {
           equipeDesejada: data.team,
-          status: 'pendente'
         });
       }
 
@@ -246,13 +208,12 @@ export function ApplicationSummaryPage() {
         ...prev,
         name: data.name,
         email: emailChanged ? prev.email : data.email, // Mantém antigo até confirmar
-        matricula: data.matricula,
         teams: [data.team],
         telefone: data.phone,
       }));
 
       // Mantém o estado local sincronizado (reseta o input do email para o antigo se não confirmou ainda)
-      const updatedSavedData = { ...data };
+      const updatedSavedData = { ...data, matricula: savedData.matricula };
       if (emailChanged) {
         updatedSavedData.email = savedData.email;
       }
@@ -371,15 +332,19 @@ export function ApplicationSummaryPage() {
                 )}
               </div>
 
-              {/* Matrícula */}
+              {/* Matrícula (Imutável no Perfil) */}
               <div className="flex flex-col">
                 <span className="text-xs font-semibold uppercase text-text-secondary mb-1.5">Matrícula / Registro</span>
                 {isEditing ? (
                   <>
                     <Input
-                      {...register("matricula")}
+                      value={savedData.matricula}
+                      disabled
+                      className="opacity-70 cursor-not-allowed bg-card-secondary/40 font-bold"
                     />
-                    {errors.matricula && <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>}
+                    <span className="text-[11px] text-text-secondary mt-1">
+                      A matrícula institucional não pode ser alterada. Contate a gestão em caso de erro.
+                    </span>
                   </>
                 ) : (
                   <div className="rounded-xl border border-border/60 bg-background/60 p-3.5 font-bold text-text-primary text-base">
@@ -481,4 +446,3 @@ export function ApplicationSummaryPage() {
     </main>
   );
 }
-

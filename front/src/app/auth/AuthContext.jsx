@@ -64,84 +64,81 @@ export function AuthProvider({ children }) {
     // onAuthStateChanged retorna uma função de "cancelamento" (unsubscribe).
     // Guardamos ela para cancelar o listener quando o componente for destruído.
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        // ✅ TEM alguém logado!
-        // Busca o perfil completo no Firestore usando o UID do usuário.
-        // doc(db, 'users', firebaseUser.uid) = "na coleção users, o documento cujo
-        //   ID é o UID do usuário logado"
-        const docRef = doc(db, 'users', firebaseUser.uid);
-        const docSnap = await getDoc(docRef);
+      try {
+        if (firebaseUser) {
+          // ✅ TEM alguém logado!
+          // Busca o perfil completo no Firestore usando o UID do usuário.
+          // doc(db, 'users', firebaseUser.uid) = "na coleção users, o documento cujo
+          //   ID é o UID do usuário logado"
+          const docRef = doc(db, 'users', firebaseUser.uid);
+          const docSnap = await getDoc(docRef);
 
-        if (docSnap.exists()) {
-          // Perfil encontrado no banco! Pega os dados.
-          let perfil = docSnap.data();
+          if (docSnap.exists()) {
+            // Perfil encontrado no banco! Pega os dados.
+            let perfil = docSnap.data();
 
-          // NOVO: A Trava de Bloqueio!
-          if (perfil.pseStatus === 'bloqueado') {
-            // Só deixamos passar se DUAS condições forem verdadeiras ao mesmo tempo:
-            //   1. A flag 'isReenrolling' existe no sessionStorage
-            //   2. O usuário está LITERALMENTE na tela de /signup (não em /login ou /home)
-            //
-            // Se alguém forjar a flag no console e tentar entrar por /login,
-            // a condição abaixo falhará na parte do pathname e ele será expulso.
-            const isNaTelaDeCadastro = window.location.pathname === '/signup';
-            const flagAtiva = sessionStorage.getItem('isReenrolling') === 'true';
+            // NOVO: A Trava de Bloqueio!
+            if (perfil.pseStatus === 'bloqueado') {
+              // Só deixamos passar se DUAS condições forem verdadeiras ao mesmo tempo:
+              //   1. A flag 'isReenrolling' existe no sessionStorage
+              //   2. O usuário está LITERALMENTE na tela de /signup (não em /login ou /home)
+              const isNaTelaDeCadastro = window.location.pathname === '/signup';
+              const flagAtiva = sessionStorage.getItem('isReenrolling') === 'true';
 
-            if (!(flagAtiva && isNaTelaDeCadastro)) {
-              await signOut(auth); // Desloga o usuário a força
-              return; // Interrompe o resto do código
+              if (!(flagAtiva && isNaTelaDeCadastro)) {
+                await signOut(auth); // Desloga o usuário a força
+                return; // Interrompe o resto do código
+              }
             }
+
+            // Sincroniza o e-mail: se o usuário confirmou a alteração de e-mail no Firebase Auth,
+            // atualiza no Firestore para manter a consistência.
+            if (firebaseUser.email && firebaseUser.email !== perfil.email) {
+              const updateDoc = (await import('firebase/firestore')).updateDoc;
+              await updateDoc(docRef, { email: firebaseUser.email });
+              perfil.email = firebaseUser.email;
+            }
+
+            // Atualiza o estado global com os dados REAIS do usuário
+            setUser({
+              id: firebaseUser.uid,
+              name: perfil.nome,
+              pseStatus: perfil.pseStatus ?? null,
+              email: perfil.email,
+              matricula: perfil.matricula,
+              telefone: perfil.telefone,
+              teams: perfil.equipes ?? [],
+              genero: perfil.genero,
+              pcd: perfil.pcd,
+              neurodivergente: perfil.neurodivergente,
+              cargo: perfil.cargo,
+              status: perfil.status,
+              photoURL: perfil.photoURL ?? null,
+              criadoEm: perfil.criadoEm ?? null,
+            });
+
+            // Define o cargo real do usuário no sistema RBAC
+            // (trainee, gestor, admin etc. → vem do banco, não é fixo!)
+            setCurrentRole(perfil.cargo ?? ROLES.TRAINEE);
+          } else {
+            // UID existe no Auth mas não tem perfil no Firestore.
+            // Aguardamos sem fazer nada — o onAuthStateChanged vai disparar
+            // novamente assim que o perfil for criado.
           }
-
-          // Sincroniza o e-mail: se o usuário confirmou a alteração de e-mail no Firebase Auth,
-          // atualiza no Firestore para manter a consistência.
-          if (firebaseUser.email && firebaseUser.email !== perfil.email) {
-            const updateDoc = (await import('firebase/firestore')).updateDoc;
-            await updateDoc(docRef, { email: firebaseUser.email });
-            perfil.email = firebaseUser.email;
-          }
-
-          // Atualiza o estado global com os dados REAIS do usuário
-          setUser({
-            id: firebaseUser.uid,
-            name: perfil.nome,
-            pseStatus: perfil.pseStatus ?? null,
-            email: perfil.email,
-            matricula: perfil.matricula,
-            telefone: perfil.telefone,
-            teams: perfil.equipes ?? [],
-            genero: perfil.genero,
-            pcd: perfil.pcd,
-            neurodivergente: perfil.neurodivergente,
-            cargo: perfil.cargo,
-            status: perfil.status,
-            photoURL: perfil.photoURL ?? null,
-            criadoEm: perfil.criadoEm ?? null,
-          });
-
-          // Define o cargo real do usuário no sistema RBAC
-          // (trainee, gestor, admin etc. → vem do banco, não é fixo!)
-          setCurrentRole(perfil.cargo ?? ROLES.TRAINEE);
         } else {
-          // UID existe no Auth mas não tem perfil no Firestore.
-          // Isso é NORMAL durante o cadastro! O Firebase Auth cria o login
-          // instantaneamente, mas o setDoc(users) ainda está sendo escrito.
-          // Aguardamos sem fazer nada — o onAuthStateChanged vai disparar
-          // novamente assim que o perfil for criado.
-          // console.warn('[AuthContext] Perfil ainda não existe no Firestore. Aguardando criação...');
-          // NÃO limpamos o user aqui para não interromper o fluxo de cadastro.
+          // 🔴 Ninguém logado (ou acabou de fazer logout)
+          // Limpa todos os dados do usuário no estado global
+          setUser(null);
+          setCurrentRole(ROLES.TRAINEE);
         }
-      } else {
-        // 🔴 Ninguém logado (ou acabou de fazer logout)
-        // Limpa todos os dados do usuário no estado global
-        setUser(null);
-        setCurrentRole(ROLES.TRAINEE);
+      } catch (err) {
+        // console.error('[AuthContext] Erro na verificação de sessão:', err);
+      } finally {
+        // DIDÁTICO [BLINDAGEM VULN-16]: Sempre carrega o PSE e desativa o carregando
+        // mesmo se houver erro transitório de rede, evitando tela branca travada
+        await reloadPse();
+        setCarregando(false);
       }
-
-      // Firebase terminou de verificar o usuário
-      // Agora carrega o processo seletivo global
-      await reloadPse();
-      setCarregando(false);
     });
 
     // Função de limpeza: cancela o listener quando o AuthProvider
@@ -187,18 +184,10 @@ export function AuthProvider({ children }) {
     return permissionArray.some((perm) => permissions.includes(perm));
   };
 
-  // Permite trocar o cargo manualmente (usado no seletor de perfil do Admin)
-  const switchRole = (newRole) => {
-    if (ROLES[newRole.toUpperCase()] || Object.values(ROLES).includes(newRole)) {
-      setCurrentRole(newRole);
-      // console.log(`[RBAC] Perfil alterado com sucesso para: ${newRole}`);
-    } else {
-      // console.warn(`[RBAC] Cargo inválido tentado: ${newRole}`);
-    }
-  };
-
   // ─── Valor do Contexto ───────────────────────────────────────
-  // Tudo que fica disponível para qualquer tela do app via useAuth()
+  // DIDÁTICO [BLINDAGEM VULN-03]: Removida a função 'switchRole' global.
+  // O cargo do usuário agora é estritamente derivado do banco de dados (Firestore)
+  // e não pode ser manipulado client-side via DevTools.
   const contextValue = useMemo(() => ({
     user: user
       ? { ...user, role: currentRole, roleLabel: ROLE_LABELS[currentRole] }
@@ -210,7 +199,6 @@ export function AuthProvider({ children }) {
     permissions,
     hasPermission,
     hasAnyPermission,
-    switchRole,
   }), [user, currentRole, activePse, permissions]);
 
   // ─── Tela de Carregamento ────────────────────────────────────
@@ -243,4 +231,3 @@ export function useAuth() {
 
   return context;
 }
-
