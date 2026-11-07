@@ -6,6 +6,7 @@ import { Card } from "../../../../components/ui/Card/Card";
 import { Badge } from "../../../../components/ui/Badge/Badge";
 import { Button } from "../../../../components/ui/Button/Button";
 import { useAuth } from "../../../../app/auth/AuthContext";
+import { ROLES } from "../../../../app/auth/roles";
 import { startPse, updatePseConfig, closePse, formatPseEdition } from "../../../../app/services/pseService";
 
 // DIDÁTICO: Mapeamento da rota da sub-área de avaliação de cada etapa do PSE
@@ -17,7 +18,8 @@ const STAGE_EVALUATION_ROUTES = {
 };
 
 export function PseScheduleCard() {
-  const { activePse, reloadPse } = useAuth();
+  const { activePse, reloadPse, activeSemester, currentRole } = useAuth();
+  const isAdmin = currentRole === ROLES.ADMIN;
   const navigate = useNavigate();
 
   // Estado de feedback visual
@@ -60,18 +62,23 @@ export function PseScheduleCard() {
   };
 
   const handleOpenStartModal = () => {
+    if (!isAdmin) return;
     const today = new Date();
-    // DIDÁTICO: Padroniza o identificador da edição em 4 dígitos ("2026.1"),
-    // preparando integração direta com o Semestre Global do aplicativo.
     const fullYear = today.getFullYear();
     const month = today.getMonth() + 1; // 1 a 12
-    const semester = month >= 7 ? "2" : "1";
-    setNewPseEdition(`${fullYear}.${semester}`);
-    setNewPseName(`PSE IEEE CEFET ${fullYear}.${semester}`);
+    const fallbackSemester = `${fullYear}.${month >= 7 ? "2" : "1"}`;
+
+    // DIDÁTICO: Prioriza o Semestre Global oficial do aplicativo (/config/system),
+    // usando o relógio do computador apenas como fallback caso não esteja disponível.
+    const suggestedEdition = activeSemester || fallbackSemester;
+
+    setNewPseEdition(suggestedEdition);
+    setNewPseName(`PSE IEEE CEFET ${suggestedEdition}`);
     setIsStartModalOpen(true);
   };
 
   const handleStartPse = async () => {
+    if (!isAdmin) return;
     if (!newPseName || !newPseEdition) {
       alert("Preencha o nome e a edição do PSE.");
       return;
@@ -91,6 +98,7 @@ export function PseScheduleCard() {
   };
 
   const handleSaveTitleEdit = async () => {
+    if (!isAdmin) return;
     if (!editPseName || !editPseEdition) return;
     setIsSavingTitle(true);
     try {
@@ -111,6 +119,7 @@ export function PseScheduleCard() {
 
   // Solicitou alteração de etapa no modo manual -> Abre Modal de Confirmação
   const handleRequestStageChange = (stageId) => {
+    if (!isAdmin) return;
     if (stageId === activePse?.activeStageId) return;
     setPendingStageId(stageId);
     setIsConfirmOpen(true);
@@ -118,7 +127,7 @@ export function PseScheduleCard() {
 
   // Confirmou alteração no modal — com Trava de Segurança (Gate) + Batch Update
   const handleConfirmStageChange = async () => {
-    if (!pendingStageId || !activePse) return;
+    if (!isAdmin || !pendingStageId || !activePse) return;
 
     setIsCheckingGate(true);
     setIsConfirmOpen(false);
@@ -220,7 +229,7 @@ export function PseScheduleCard() {
   // 1. A etapa ativa for a última do processo seletivo ('case')
   // 2. Todos os candidatos do Case estiverem avaliados (0 com status 'pendente')
   const handleRequestClosePse = async () => {
-    if (!activePse) return;
+    if (!isAdmin || !activePse) return;
 
     // REGRA 1: Verificar se a etapa ativa é o Case (a última do cronograma)
     const lastStageId = activePse.schedule?.[activePse.schedule.length - 1]?.id || 'case';
@@ -270,6 +279,7 @@ export function PseScheduleCard() {
   };
 
   const handleClosePse = async () => {
+    if (!isAdmin) return;
     setIsClosing(true);
     try {
       // 1. Marca a edição como fechada na coleção pse_editions
@@ -291,7 +301,43 @@ export function PseScheduleCard() {
   };
 
   // ----------------------------------------------------
-  // ESTADO VAZIO: NENHUM PSE ATIVO
+  // VISÃO GESTOR (NÃO-ADMIN): APENAS MARCADOR DE STATUS
+  // Oculta todo o painel administrativo e exibe somente
+  // se o PSE está em andamento e em qual etapa se encontra.
+  // ----------------------------------------------------
+  if (!isAdmin) {
+    if (!activePse) {
+      return (
+        <div className="flex items-center gap-2.5 rounded-2xl border border-border/80 bg-white px-4 py-3 shadow-xs">
+          <span className="h-2.5 w-2.5 rounded-full bg-slate-400 shrink-0" />
+          <span className="text-sm font-semibold text-text-secondary">
+            Nenhum PSE em andamento no momento
+          </span>
+        </div>
+      );
+    }
+
+    const activeStageObj = activePse.schedule?.find((s) => s.id === activePse.activeStageId);
+    const activeStageTitle = activeStageObj?.title ?? activePse.activeStageId;
+
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-white px-4 py-3 shadow-xs">
+        <div className="flex items-center gap-2.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <span className="text-sm font-bold text-text-primary">
+            PSE {formatPseEdition(activePse.edition)} em andamento
+          </span>
+        </div>
+
+        <Badge variant="primary">
+          Etapa atual: {activeStageTitle}
+        </Badge>
+      </div>
+    );
+  }
+
+  // ----------------------------------------------------
+  // ESTADO VAZIO (ADMIN): NENHUM PSE ATIVO
   // ----------------------------------------------------
   if (!activePse) {
     return (
@@ -302,7 +348,7 @@ export function PseScheduleCard() {
         </p>
 
         {!isStartModalOpen ? (
-          <Button onClick={handleOpenStartModal}>🚀 Iniciar Novo PSE</Button>
+          <Button onClick={handleOpenStartModal}>Iniciar Novo PSE</Button>
         ) : (
           <div className="flex flex-col gap-3 items-center bg-white p-6 rounded-xl border border-border/80 shadow-xs w-full max-w-sm text-left">
             <span className="text-sm font-bold text-text-primary uppercase w-full">Configurações do Novo PSE</span>
