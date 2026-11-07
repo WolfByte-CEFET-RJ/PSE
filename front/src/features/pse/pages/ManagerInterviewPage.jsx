@@ -13,6 +13,7 @@ import {
   deleteTemplateQuestion,
 } from "../../../app/services/interviewService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
+import { formatPseEdition } from "../../../app/services/pseService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -576,7 +577,7 @@ export function ManagerInterviewPage() {
         {/* Banner de Métrica com Botão de Adicionar Integrado */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE 20{activePse?.edition} • Etapa 3</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-primary">PSE {formatPseEdition(activePse?.edition)} • Etapa 3</span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">Entrevistas Individuais</h2>
             <p className="text-xs text-text-secondary mt-0.5">Conduza entrevistas, gerencie perguntas oficiais e defina aprovações da etapa.</p>
 

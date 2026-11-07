@@ -16,6 +16,7 @@ import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
+import { formatPseEdition } from "../../../app/services/pseService";
 
 function BackArrowIcon() {
   return (
@@ -211,7 +212,7 @@ export function ManagerCasePage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              PSE 20{activePse?.edition} • Etapa 4 (Final)
+              PSE {formatPseEdition(activePse?.edition)} • Etapa 4 (Final)
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
               Case Prático & Admissão Final

@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, arrayUnion, deleteField } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { getSessionsByEdition, createSession, updateSession } from "../../../app/services/dynamicService";
+import { formatPseEdition } from "../../../app/services/pseService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
@@ -695,7 +696,7 @@ export function ManagerDynamicPage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              {isManager ? `PSE 20${activePse?.edition} • Painel do Gestor` : `PSE 20${activePse?.edition} • Painel do Avaliador`}
+              {isManager ? `PSE ${formatPseEdition(activePse?.edition)} • Painel do Gestor` : `PSE ${formatPseEdition(activePse?.edition)} • Painel do Avaliador`}
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
               {isManager ? "Dinâmicas em Grupo Organizadas" : "Sua Agenda de Avaliações"}

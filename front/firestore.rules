@@ -9,11 +9,14 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin'];
     }
 
+    // DIDÁTICO [BLINDAGEM LGPD]: Apenas quem realmente avalia candidatos faz parte da Banca.
+    // O 'membro' comum NÃO entra aqui para não poder listar perfis sensíveis (/users com PcD/neurodivergência)
+    // nem ler notas e pareceres confidenciais (/evaluations e /applications).
     function isBanca() {
       return request.auth != null && 
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'membro', 'avaliador'];
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador'];
     }
 
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
@@ -28,12 +31,16 @@ service cloud.firestore {
     }
 
     // ─── Função auxiliar: Bloqueio de Agenda e Notificações para Trainees Eliminados ───
-    // Quando um candidato (não-banca) tem seu pseStatus oficializado como 'reprovado' ou 'desistiu'
+    // Quando um candidato ('trainee') tem seu pseStatus oficializado como 'reprovado' ou 'desistiu'
     // na virada de etapa, ele permanece apenas com Home e Perfil até o encerramento do PSE.
+    // DIDÁTICO: Checamos explicitamente se o cargo é 'trainee' (ou ausente) para que um 'membro'
+    // promovido manualmente nunca perca acesso à Agenda/Notificações por resquício antigo de pseStatus.
     function isTraineeEliminado() {
       return request.auth != null &&
         !isBanca() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (!('cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'trainee') &&
         'pseStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseStatus in ['reprovado', 'desistiu'];
     }
@@ -256,8 +263,10 @@ service cloud.firestore {
     }
 
     match /pse_editions/{editionId} {
-      // DIDÁTICO [BLINDAGEM VULN-06]: Exige usuário autenticado para ler as configurações e cronogramas do PSE
-      allow read: if request.auth != null;
+      // DIDÁTICO: Leitura pública liberada APENAS em pse_editions (contém somente nome do edital,
+      // código da edição, fase ativa e datas do cronograma — zero dados pessoais), permitindo que
+      // as telas públicas /login e /signup exibam o banner de "Inscrições Abertas" antes do login.
+      allow read: if true;
       allow write: if isStaff();
     }
   }
