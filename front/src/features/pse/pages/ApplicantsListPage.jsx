@@ -124,14 +124,7 @@ export function ApplicantsListPage() {
       };
       await updateDoc(doc(db, 'applications', appId), updates);
 
-      if (applicant?.userId) {
-        if (newStatus === 'reprovado' || newStatus === 'desistiu') {
-          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: newStatus });
-        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
-          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: null });
-        }
-      }
-
+      // DIDÁTICO: A decisão fica salva na inscrição (applications) e só é oficializada no usuário na virada da etapa
       setApplicants((prev) =>
         prev.map((a) => (a.id === appId ? { ...a, status: newStatus } : a))
       );

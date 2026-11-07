@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, arrayUnion, deleteField } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getSessionsByEdition, createSession } from "../../../app/services/dynamicService";
+import { getSessionsByEdition, createSession, updateSession } from "../../../app/services/dynamicService";
+import { formatPseEdition } from "../../../app/services/pseService";
+import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -63,6 +65,7 @@ export function ManagerDynamicPage() {
   const [selectedApplicantForDetails, setSelectedApplicantForDetails] = useState(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingSession, setEditingSession] = useState(null);
   const [toastMessage, setToastMessage] = useState("");
 
   // Buscar dados reais do Firestore com isolamento de falhas por bloco (didático)
@@ -74,6 +77,9 @@ export function ManagerDynamicPage() {
       }
 
       // 1. Buscar sessões de dinâmica (isolado) e enriquecer com inscritos reais da subcoleção attendance
+      // DIDÁTICO: Mapeamos também qual sessão cada candidato pertence e se ela foi oficialmente concluída
+      const candidateSessionMap = {};
+      const candidateMissedHistoryMap = {};
       try {
         const sessionsData = await getSessionsByEdition(String(activePse.edition));
         const enrichedSessions = await Promise.all(
@@ -82,7 +88,34 @@ export function ManagerDynamicPage() {
             try {
               const attQ = query(collection(db, `dynamic_sessions/${sess.id}/attendance`), where('tipo', '==', 'trainee'));
               const attSnap = await getDocs(attQ);
-              count = attSnap.size;
+              const activeAttDocs = attSnap.docs.filter((d) => d.data().statusRemarcacao !== 'remarcado');
+              count = activeAttDocs.length;
+
+              // Registra histórico de faltas computadas (mesmo quando remarcadas para outro dia)
+              attSnap.docs.forEach((d) => {
+                const attData = d.data();
+                const cId = attData.userId || d.id;
+                if (attData.statusRemarcacao === 'remarcado' || (sess.status === 'concluida' && attData.presente !== true)) {
+                  if (!candidateMissedHistoryMap[cId]) candidateMissedHistoryMap[cId] = [];
+                  candidateMissedHistoryMap[cId].push({
+                    sessionId: sess.id,
+                    sessionDate: sess.date || sess.title || 'Sessão anterior',
+                  });
+                }
+              });
+
+              // MAPEAMENTO DIDÁTICO: Mapeia presença e status da sessão para cada candidato
+              activeAttDocs.forEach((d) => {
+                const attData = d.data();
+                const candidateId = attData.userId || d.id;
+                candidateSessionMap[candidateId] = {
+                  sessionId: sess.id,
+                  sessionTitle: sess.title || `Dinâmica ${sess.date || ''}`,
+                  sessionDate: sess.date,
+                  isConcluded: sess.status === 'concluida', // True apenas quando encerrada oficialmente
+                  isPresent: attData.presente === true,     // True se o candidato constou como presente
+                };
+              });
             } catch (e) { /* fallback para o campo salvo */ }
 
             return {
@@ -205,6 +238,8 @@ export function ManagerDynamicPage() {
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
             const candidateEvals = evalsByCandidate[app.userId] || [];
+            // DIDÁTICO: Anotação interna lida da subcoleção privada (fallback para os campos legados)
+            const privateNotes = await getManagerNotes(appDoc.id);
 
             // Determinar o status deste candidato especificamente na Etapa de Dinâmica:
             const appStageIdx = STAGES_ORDER.indexOf(app.etapaAtual || 'inscricao');
@@ -218,6 +253,13 @@ export function ManagerDynamicPage() {
               stageStatus = app.status ?? 'pendente';
             }
 
+            // DIDÁTICO: Cruzamos o candidato com a sessão dele para o bloqueio de segurança
+            const sessInfo = candidateSessionMap[app.userId] || null;
+            // Só pode ser avaliado se a sessão foi concluída oficialmente e o candidato esteve presente
+            const canBeEvaluated = Boolean(sessInfo?.isConcluded && sessInfo?.isPresent);
+            // Identifica se o candidato faltou a uma sessão que já terminou
+            const hasMissed = Boolean(sessInfo?.isConcluded && !sessInfo?.isPresent);
+
             return {
               id: appDoc.id,
               userId: app.userId,
@@ -229,8 +271,14 @@ export function ManagerDynamicPage() {
               status: stageStatus,
               etapaAtual: app.etapaAtual ?? 'dinamica',
               hasAdvanced: appStageIdx > stageIdx,
-              managerNote: app.historicoEtapas?.dinamica?.observacaoGestor ?? app.observacaoGestor ?? '',
+              managerNote: privateNotes.dinamica ?? app.historicoEtapas?.dinamica?.observacaoGestor ?? app.observacaoGestor ?? '',
               evaluations: candidateEvals,
+              sessionInfo: sessInfo,
+              canBeEvaluated,
+              hasMissed,
+              missedHistory: Array.isArray(app.faltasDinamica) && app.faltasDinamica.length > 0
+                ? app.faltasDinamica
+                : (candidateMissedHistoryMap[app.userId] || []),
             };
           })
         );
@@ -270,20 +318,151 @@ export function ManagerDynamicPage() {
     }
   };
 
+  // DIDÁTICO: Atualiza uma sessão existente no Firestore e reflete imediatamente nos cards e na aba de aprovação
+  const handleUpdateSession = async (sessionId, updatedFields) => {
+    try {
+      const snap = await getDoc(doc(db, "dynamic_sessions", sessionId));
+      if (snap.exists() && snap.data().status === "concluida") {
+        showToast("Não é possível editar uma dinâmica que já foi concluída.");
+        return;
+      }
+
+      await updateSession(sessionId, updatedFields);
+
+      setSessions((prev) =>
+        prev.map((sess) =>
+          sess.id === sessionId
+            ? {
+                ...sess,
+                ...updatedFields,
+                maxLimit: updatedFields.maxVagas,
+              }
+            : sess
+        )
+      );
+
+      setDynamicApplicants((prev) =>
+        prev.map((app) =>
+          app.sessionInfo?.sessionId === sessionId
+            ? {
+                ...app,
+                sessionInfo: {
+                  ...app.sessionInfo,
+                  sessionTitle: updatedFields.title,
+                  sessionDate: updatedFields.date,
+                },
+              }
+            : app
+        )
+      );
+
+      showToast(`Sessão atualizada para "${updatedFields.date}" com sucesso!`);
+    } catch (err) {
+      showToast("❌ Erro ao atualizar as informações da sessão.");
+    }
+  };
+
   const handleAcceptReschedule = async (req) => {
+    if (req?.requestedSlotId && req?.currentSlotId && req?.candidateId) {
+      try {
+        // DIDÁTICO: 1) Impede aprovar remarcação para uma dinâmica que já foi encerrada pela banca
+        const checkTargetSnap = await getDoc(doc(db, 'dynamic_sessions', req.requestedSlotId));
+        if (
+          checkTargetSnap.exists() &&
+          (checkTargetSnap.data().status === "concluida" || checkTargetSnap.data().currentStep === "concluido")
+        ) {
+          alert(
+            "Não é possível aprovar: a dinâmica solicitada pelo candidato já foi encerrada pela banca. Recuse a solicitação para que ele possa escolher outra sessão futura."
+          );
+          return;
+        }
+
+        // DIDÁTICO: 2) Impede aprovar remarcação caso o candidato já tenha comparecido e concluído a sessão original
+        const checkCurrentSnap = await getDoc(doc(db, 'dynamic_sessions', req.currentSlotId));
+        const checkCurrentAttSnap = await getDoc(
+          doc(db, 'dynamic_sessions', req.currentSlotId, 'attendance', req.candidateId)
+        );
+        if (
+          checkCurrentSnap.exists() &&
+          (checkCurrentSnap.data().status === "concluida" || checkCurrentSnap.data().currentStep === "concluido") &&
+          checkCurrentAttSnap.exists() &&
+          checkCurrentAttSnap.data().presente === true
+        ) {
+          alert(
+            "Não é possível aprovar: este candidato compareceu e já concluiu sua participação na sessão original."
+          );
+          return;
+        }
+      } catch (preCheckErr) {
+        console.warn("[ManagerDynamic] Aviso ao validar status da sessão:", preCheckErr);
+      }
+    }
     if (!req?.id || !req?.currentSlotId || !req?.requestedSlotId || !req?.candidateId) {
       // console.error("Dados incompletos no objeto req:", req);
       alert("Erro: Dados do pedido incompletos.");
       return;
     }
     try {
+      // DIDÁTICO: Verifica em tempo real no Firestore se a sessão solicitada ainda possui vagas disponíveis
+      const targetSessionSnap = await getDoc(doc(db, 'dynamic_sessions', req.requestedSlotId));
+      const targetAttSnap = await getDocs(
+        query(collection(db, `dynamic_sessions/${req.requestedSlotId}/attendance`), where('tipo', '==', 'trainee'))
+      );
+      const activeEnrolled = targetAttSnap.docs.filter(
+        (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== req.candidateId
+      ).length;
+      const maxLimit = targetSessionSnap.exists()
+        ? (targetSessionSnap.data().maxVagas || targetSessionSnap.data().availableSeats || 10)
+        : 10;
+
+      if (activeEnrolled >= maxLimit) {
+        alert(
+          "Conflito de vagas: a sessão solicitada já atingiu o limite máximo de vagas. Recuse a solicitação para que o candidato escolha outro dia com vagas."
+        );
+        return;
+      }
+
       // 1. Atualiza a solicitação no Firestore
       await updateDoc(doc(db, 'reschedule_requests', req.id), {
         status: "aprovado"
       });
 
       // 2. Remove da sessão antiga e insere na nova
-      await deleteDoc(doc(db, 'dynamic_sessions', req.currentSlotId, 'attendance', req.candidateId));
+      const oldSession = sessions.find((s) => s.id === req.currentSlotId);
+      const newSession = sessions.find((s) => s.id === req.requestedSlotId);
+      const wasAbsenceReschedule = Boolean(req.motivoFalta || oldSession?.status === "concluida");
+
+      if (wasAbsenceReschedule) {
+        // DIDÁTICO: Preserva o registro histórico de que o candidato faltou naquela dinâmica
+        await setDoc(
+          doc(db, 'dynamic_sessions', req.currentSlotId, 'attendance', req.candidateId),
+          {
+            userId: req.candidateId,
+            tipo: "trainee",
+            presente: false,
+            faltaComputada: true,
+            statusRemarcacao: "remarcado",
+            remarcadoPara: req.requestedSlotId,
+            justificativaFalta: req.justificativa || "",
+          },
+          { merge: true }
+        );
+
+        const targetApplicant = dynamicApplicants.find((a) => a.userId === req.candidateId);
+        if (targetApplicant?.id) {
+          await updateDoc(doc(db, 'applications', targetApplicant.id), {
+            faltasDinamica: arrayUnion({
+              sessionId: req.currentSlotId,
+              sessionTitle: oldSession?.title || `Dinâmica ${req.currentSlot || ''}`,
+              sessionDate: req.currentSlot || oldSession?.date || '',
+              justificativa: req.justificativa || '',
+              computadaEm: new Date().toISOString(),
+            }),
+          });
+        }
+      } else {
+        await deleteDoc(doc(db, 'dynamic_sessions', req.currentSlotId, 'attendance', req.candidateId));
+      }
       await setDoc(doc(db, 'dynamic_sessions', req.requestedSlotId, 'attendance', req.candidateId), {
         userId: req.candidateId,
         tipo: "trainee",
@@ -296,6 +475,57 @@ export function ManagerDynamicPage() {
         prev.map((r) => (r.id === req.id ? { ...r, status: "aprovado" } : r))
       );
 
+      // 3. Atualiza os estados locais (remarcações, sessões e candidatos) imediatamente sem precisar de F5
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id === req.currentSlotId) {
+            return { ...s, totalCandidates: Math.max(0, (s.totalCandidates || 1) - 1) };
+          }
+          if (s.id === req.requestedSlotId) {
+            return { ...s, totalCandidates: (s.totalCandidates || 0) + 1 };
+          }
+          return s;
+        })
+      );
+
+      setDynamicApplicants((prev) =>
+        prev.map((a) => {
+          if (a.userId !== req.candidateId) return a;
+          const updatedSessionInfo = newSession
+            ? {
+                sessionId: newSession.id,
+                sessionTitle: newSession.title || `Dinâmica ${newSession.date || ''}`,
+                sessionDate: newSession.date || req.requestedSlot,
+                isConcluded: newSession.status === 'concluida',
+                isPresent: false,
+              }
+            : {
+                sessionId: req.requestedSlotId,
+                sessionTitle: `Dinâmica ${req.requestedSlot || ''}`,
+                sessionDate: req.requestedSlot || '',
+                isConcluded: false,
+                isPresent: false,
+              };
+          const updatedMissedHistory = wasAbsenceReschedule
+            ? [
+                ...(a.missedHistory || []).filter((m) => m.sessionId !== req.currentSlotId),
+                {
+                  sessionId: req.currentSlotId,
+                  sessionDate: req.currentSlot || oldSession?.date || 'Sessão anterior',
+                  justificativa: req.justificativa || '',
+                },
+              ]
+            : (a.missedHistory || []);
+          return {
+            ...a,
+            sessionInfo: updatedSessionInfo,
+            canBeEvaluated: false,
+            hasMissed: false,
+            missedHistory: updatedMissedHistory,
+          };
+        })
+      );
+
       showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
     } catch (error) {
       // console.error("Erro ao aprovar:", error);
@@ -305,6 +535,37 @@ export function ManagerDynamicPage() {
 
   const handleRejectReschedule = async (req) => {
     try {
+      await updateDoc(doc(db, 'reschedule_requests', req.id), {
+        status: "recusado"
+      });
+      setReschedules((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: "recusado" } : r))
+      );
+      showToast("❌ Solicitação de remarcação recusada.");
+    } catch (error) {
+      showToast("❌ Erro ao atualizar o banco de dados.");
+    }
+    return;
+    try {
+      // DIDÁTICO: Verifica em tempo real no Firestore se a sessão solicitada ainda possui vagas disponíveis
+      const targetSessionSnap = await getDoc(doc(db, 'dynamic_sessions', req.requestedSlotId));
+      const targetAttSnap = await getDocs(
+        query(collection(db, `dynamic_sessions/${req.requestedSlotId}/attendance`), where('tipo', '==', 'trainee'))
+      );
+      const activeEnrolled = targetAttSnap.docs.filter(
+        (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== req.candidateId
+      ).length;
+      const maxLimit = targetSessionSnap.exists()
+        ? (targetSessionSnap.data().maxVagas || targetSessionSnap.data().availableSeats || 10)
+        : 10;
+
+      if (activeEnrolled >= maxLimit) {
+        alert(
+          "Conflito de vagas: a sessão solicitada já atingiu o limite máximo de vagas. Recuse a solicitação para que o candidato escolha outro dia com vagas."
+        );
+        return;
+      }
+
       // 1. Atualiza a solicitação no Firestore
       await updateDoc(doc(db, 'reschedule_requests', req.id), {
         status: "recusado"
@@ -338,23 +599,14 @@ export function ManagerDynamicPage() {
         }
       });
 
-      if (applicantUserId) {
-        if (newStatus === 'reprovado') {
-          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'reprovado' });
-        } else if (newStatus === 'desistiu') {
-          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: 'desistiu' });
-        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
-          await updateDoc(doc(db, 'users', applicantUserId), { pseStatus: null });
-        }
-      }
-
+      // DIDÁTICO: A decisão fica salva na inscrição (applications) e só é oficializada no usuário na virada da etapa
       setDynamicApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
       const labels = {
-        aprovado: "🟢 Candidato APROVADO para a próxima etapa!",
-        reprovado: "🔴 Candidato marcado como REPROVADO (acesso ao PSE revogado).",
-        desistiu: "⚪ Desistência registrada (acesso ao PSE revogado).",
+        aprovado: "🟢 Candidato marcado como APROVADO na Dinâmica!",
+        reprovado: "🔴 Candidato marcado como REPROVADO na Dinâmica.",
+        desistiu: "⚪ Desistência registrada.",
         pendente: "↺ Status retornado para Pendente.",
       };
       showToast(labels[newStatus] || "Status atualizado!");
@@ -366,13 +618,16 @@ export function ManagerDynamicPage() {
 
   // DIDÁTICO: Atualiza a observação interna exclusiva do Gestor/Admin no Firestore
   const handleManagerNoteChange = async (id, noteText) => {
+    // DIDÁTICO: A anotação agora é gravada na subcoleção privada da banca (applications/{id}/private/notes),
+    // porque o candidato tem permissão de ler o documento principal da própria inscrição.
+    saveManagerNote(id, 'dinamica', noteText).catch(() => {});
     setDynamicApplicants((prev) =>
       prev.map((a) => (a.id === id ? { ...a, managerNote: noteText } : a))
     );
     try {
       await updateDoc(doc(db, 'applications', id), {
-        observacaoGestor: noteText,
-        [`historicoEtapas.dinamica.observacaoGestor`]: noteText,
+        observacaoGestor: deleteField(), // DIDÁTICO: remove o campo legado visível ao candidato
+        [`historicoEtapas.dinamica.observacaoGestor`]: deleteField(),
       });
     } catch (err) {
       // console.warn('[ManagerDynamic] Erro ao salvar observação:', err);
@@ -441,7 +696,7 @@ export function ManagerDynamicPage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              {isManager ? `PSE 20${activePse?.edition} • Painel do Gestor` : `PSE 20${activePse?.edition} • Painel do Avaliador`}
+              {isManager ? `PSE ${formatPseEdition(activePse?.edition)} • Painel do Gestor` : `PSE ${formatPseEdition(activePse?.edition)} • Painel do Avaliador`}
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
               {isManager ? "Dinâmicas em Grupo Organizadas" : "Sua Agenda de Avaliações"}
@@ -457,7 +712,10 @@ export function ManagerDynamicPage() {
           {canManage && (
             <Button
               variant="primary"
-              onClick={() => setIsModalOpen(true)}
+              onClick={() => {
+                setEditingSession(null);
+                setIsModalOpen(true);
+              }}
               className="shrink-0 flex items-center gap-2 shadow-sm"
             >
               <PlusIcon />
@@ -605,6 +863,24 @@ export function ManagerDynamicPage() {
                 </div>
 
                 <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
+                  {canManage && (
+                    <Button
+                      variant="secondary"
+                      disabled={session.status === "concluida"}
+                      title={
+                        session.status === "concluida"
+                          ? "Sessões concluídas não podem ser editadas"
+                          : "Editar informações da sessão"
+                      }
+                      className="text-xs py-2 px-3 shrink-0"
+                      onClick={() => {
+                        setEditingSession(session);
+                        setIsModalOpen(true);
+                      }}
+                    >
+                      Editar
+                    </Button>
+                  )}
                   <Button
                     variant="primary"
                     className="w-full text-xs py-2"
@@ -638,6 +914,10 @@ export function ManagerDynamicPage() {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-text-primary text-base">{req.candidateName}</span>
+                        {req.motivoFalta && <Badge variant="danger">Falta na Dinâmica</Badge>}
+                        {sessions.find((s) => s.id === req.requestedSlotId)?.status === "concluida" && (
+                          <Badge variant="warning">Sessão Solicitada já Encerrada</Badge>
+                        )}
                         <Badge
                           variant={
                             req.status === "aprovado"
@@ -677,6 +957,12 @@ export function ManagerDynamicPage() {
                         <Button
                           variant="success"
                           onClick={() => handleAcceptReschedule(req)}
+                          disabled={sessions.find((s) => s.id === req.requestedSlotId)?.status === "concluida"}
+                          title={
+                            sessions.find((s) => s.id === req.requestedSlotId)?.status === "concluida"
+                              ? "A sessão solicitada já foi encerrada. Recuse o pedido."
+                              : ""
+                          }
                           className="text-xs px-3"
                         >
                           Aceitar Remarcação
@@ -803,6 +1089,7 @@ export function ManagerDynamicPage() {
                       ${applicant.status === "reprovado" ? "opacity-80 hover:border-error/40" : ""}
                       ${applicant.status === "desistiu" ? "opacity-60 bg-surface-muted/50" : ""}
                       ${applicant.status === "pendente" ? "border-warning/40 hover:border-warning" : ""}
+                      ${applicant.hasMissed && applicant.status === "pendente" ? "border-2 !border-warning bg-warning-light/15 ring-2 ring-warning/30" : ""}
                     `}
                   >
                     <div className="flex items-start gap-3.5">
@@ -845,7 +1132,21 @@ export function ManagerDynamicPage() {
 
                     {/* Botões de Ação de Aprovação + Ver Pareceres da Banca */}
                     <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
-                      <div className="flex items-center justify-between">
+                        {/* DIDÁTICO: Histórico de faltas computadas em sessões anteriores */}
+                        {applicant.missedHistory && applicant.missedHistory.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {applicant.missedHistory.map((m, idx) => (
+                              <span
+                                key={`${m.sessionId || idx}`}
+                                className="text-[11px] font-semibold text-danger bg-danger-light/40 px-2 py-0.5 rounded-lg border border-danger/30"
+                                title={m.justificativa ? `Justificativa: ${m.justificativa}` : "Ausência computada"}
+                              >
+                                Falta registrada em: {m.sessionDate || m.sessionTitle}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Button
                             variant="ghost"
@@ -865,40 +1166,73 @@ export function ManagerDynamicPage() {
                         </div>
 
                         <div className="flex items-center gap-1">
+                          {/* DIDÁTICO: Aviso discreto se a dinâmica ainda não foi concluída */}
+                          {!applicant.canBeEvaluated && !applicant.hasMissed && !applicant.hasAdvanced && (
+                            <span className="text-[11px] font-semibold text-text-muted bg-surface-muted px-2.5 py-1 rounded-lg border border-border/60">
+                              {applicant.sessionInfo ? `Agendado (${applicant.sessionInfo.sessionDate || applicant.sessionInfo.sessionTitle})` : "Sem dinâmica agendada"}
+                            </span>
+                          )}
+
+                          {/* DIDÁTICO: Aviso se o candidato constou como ausente */}
+                          {applicant.hasMissed && applicant.status === "pendente" && (
+                            <span className="text-[11px] font-semibold text-danger bg-danger-light px-2.5 py-1 rounded-lg border border-danger/40">
+                              Ausente na sessão
+                            </span>
+                          )}
+
+                          {/* Botão Aprovar: liberado apenas após conclusão da dinâmica com presença */}
                           {applicant.status !== "aprovado" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-success font-bold"
+                              disabled={!applicant.canBeEvaluated}
+                              className={`text-xs py-1 px-2 min-h-0 font-bold ${
+                                applicant.canBeEvaluated
+                                  ? "text-success hover:bg-success-light"
+                                  : "opacity-40 cursor-not-allowed text-text-muted"
+                              }`}
                               onClick={() => handleApplicantStatusChange(applicant.id, "aprovado")}
+                              title={!applicant.canBeEvaluated ? "Aguarde a finalização oficial da dinâmica pela banca para aprovar." : ""}
                             >
-                              Aprovar ✅
+                              Aprovar
                             </Button>
                           )}
+
+                          {/* Botão Reprovar: liberado se avaliado OU se faltou à sessão encerrada */}
                           {applicant.status !== "reprovado" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-error font-bold"
+                              disabled={!applicant.canBeEvaluated && !applicant.hasMissed}
+                              className={`text-xs py-1 px-2 min-h-0 font-bold ${
+                                applicant.canBeEvaluated || applicant.hasMissed
+                                  ? "text-error hover:bg-danger-light"
+                                  : "opacity-40 cursor-not-allowed text-text-muted"
+                              }`}
                               onClick={() => handleApplicantStatusChange(applicant.id, "reprovado")}
+                              title={!applicant.canBeEvaluated && !applicant.hasMissed ? "Aguarde a finalização oficial da dinâmica para reprovar." : ""}
                             >
-                              Reprovar ❌
+                              Reprovar
                             </Button>
                           )}
+
+                          {/* Botão Desistiu: sempre liberado */}
                           {applicant.status !== "desistiu" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-text-secondary font-bold"
+                              className="text-xs py-1 px-2 min-h-0 text-text-secondary font-bold hover:bg-surface-muted"
                               onClick={() => handleApplicantStatusChange(applicant.id, "desistiu")}
                             >
-                              Desistiu ⚪
+                              Desistiu
                             </Button>
                           )}
+
+                          {/* Botão Desfazer */}
                           {applicant.status !== "pendente" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-text-muted font-bold"
+                              className="text-xs py-1 px-2 min-h-0 text-text-muted font-bold hover:bg-surface-muted"
                               onClick={() => handleApplicantStatusChange(applicant.id, "pendente")}
                             >
-                              ↺ Desfazer
+                              Desfazer
                             </Button>
                           )}
                         </div>
@@ -977,7 +1311,10 @@ export function ManagerDynamicPage() {
       <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
         <button
           type="button"
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => {
+            setEditingSession(null);
+            setIsModalOpen(true);
+          }}
           className="fixed bottom-20 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 sm:hidden"
           aria-label="Criar nova dinâmica"
         >
@@ -988,8 +1325,13 @@ export function ManagerDynamicPage() {
       {/* Modal de Criação de Dinâmica */}
       <CreateDynamicModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => {
+          setIsModalOpen(false);
+          setEditingSession(null);
+        }}
+        editingSession={editingSession}
         onCreate={handleCreateSession}
+        onUpdate={handleUpdateSession}
       />
 
 

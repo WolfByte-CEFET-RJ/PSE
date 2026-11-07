@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { doc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
+import { doc, getDoc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
 import { verifyBeforeUpdateEmail } from "firebase/auth";
 import { auth, db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -26,13 +26,7 @@ const applicationSchema = z.object({
       /^[a-zA-Z]+(\.[a-zA-Z]+)+(\.\d+)?@aluno\.cefet-rj\.br$/,
       'Use seu e-mail institucional (ex: nome.sobrenome@aluno.cefet-rj.br).'
     ),
-  matricula: z
-    .string()
-    .min(1, 'A matrícula é obrigatória.')
-    .regex(
-      /^\d{7}[A-Za-z]{3,4}$/,
-      'Formato inválido. (ex: 1234567BCC).'
-    ),
+  matricula: z.string().optional(),
   team: z.string().min(1, 'Selecione uma equipe.'),
   phone: z
     .string()
@@ -141,7 +135,7 @@ export function ApplicationSummaryPage() {
           const appDoc = snap.docs[0];
           setAppId(appDoc.id);
           const appData = appDoc.data();
-          
+
           if (appData.inscritoEm) {
             setApplicationDate(appData.inscritoEm);
           }
@@ -182,28 +176,17 @@ export function ApplicationSummaryPage() {
     setSaveError('');
 
     try {
-      // Verifica se a matrícula mudou e se a nova já existe no banco
-      if (data.matricula !== savedData.matricula) {
-        const q = query(collection(db, 'users'), where('matricula', '==', data.matricula));
-        const snapshot = await getDocs(q);
-        if (!snapshot.empty) {
-          setSaveError('Já existe um e-mail vinculado a essa matrícula.');
-          setSaving(false);
-          return;
-        }
-      }
-
       // Se o e-mail mudou, envia verificação para o novo e-mail
       const emailChanged = data.email !== savedData.email;
       if (emailChanged && auth.currentUser) {
         await verifyBeforeUpdateEmail(auth.currentUser, data.email);
       }
 
-      // Persiste no Firestore (NÃO atualiza o e-mail no Firestore ainda se mudou, aguarda verificação)
+      // DIDÁTICO: A matrícula é imutável pelas regras de negócio e de segurança.
+      // O usuário atualiza apenas nome, telefone e e-mail.
       const firestoreData = {
-        nome:       data.name,
-        matricula:  data.matricula,
-        telefone:   data.phone,
+        nome: data.name,
+        telefone: data.phone,
       };
 
       if (!emailChanged) {
@@ -213,38 +196,36 @@ export function ApplicationSummaryPage() {
       // Atualiza coleção users
       await updateDoc(doc(db, 'users', user.id), firestoreData);
 
-      // Atualiza coleção applications com a nova equipe e retorna o status para pendente
+      // DIDÁTICO [BLINDAGEM VULN-02]: Candidato altera apenas a equipe desejada; não altera status
       if (appId) {
         await updateDoc(doc(db, 'applications', appId), {
           equipeDesejada: data.team,
-          status: 'pendente'
         });
       }
 
       // Atualiza o estado global do usuário (AuthContext)
       setUser((prev) => ({
         ...prev,
-        name:       data.name,
-        email:      emailChanged ? prev.email : data.email, // Mantém antigo até confirmar
-        matricula:  data.matricula,
-        teams:      [data.team],
-        telefone:   data.phone,
+        name: data.name,
+        email: emailChanged ? prev.email : data.email, // Mantém antigo até confirmar
+        teams: [data.team],
+        telefone: data.phone,
       }));
 
       // Mantém o estado local sincronizado (reseta o input do email para o antigo se não confirmou ainda)
-      const updatedSavedData = { ...data };
+      const updatedSavedData = { ...data, matricula: savedData.matricula };
       if (emailChanged) {
         updatedSavedData.email = savedData.email;
       }
       setSavedData(updatedSavedData);
-      
+
       setIsEditing(false);
       setSavedSuccess(true);
-      
+
       if (emailChanged) {
         setSavedSuccess('Dados salvos! Um link de verificação foi enviado para o novo e-mail (verifique também a sua caixa de SPAM). Seu e-mail será alterado no sistema apenas após a confirmação do link.');
       }
-      
+
       setTimeout(() => setSavedSuccess(false), 10000);
     } catch (err) {
       // console.error('[ApplicationSummary] Erro ao salvar:', err);
@@ -263,7 +244,7 @@ export function ApplicationSummaryPage() {
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
-        
+
         {/* Cabeçalho com botão de Voltar */}
         <div className="flex items-center gap-3">
           <IconButton
@@ -315,7 +296,7 @@ export function ApplicationSummaryPage() {
 
           <form onSubmit={handleSubmit(handleSaveEdit)} className="flex flex-col gap-6">
             <div className="grid gap-5 md:grid-cols-2">
-              
+
               {/* Nome Completo */}
               <div className="flex flex-col">
                 <span className="text-xs font-semibold uppercase text-text-secondary mb-1.5">Nome Completo</span>
@@ -351,15 +332,19 @@ export function ApplicationSummaryPage() {
                 )}
               </div>
 
-              {/* Matrícula */}
+              {/* Matrícula (Imutável no Perfil) */}
               <div className="flex flex-col">
                 <span className="text-xs font-semibold uppercase text-text-secondary mb-1.5">Matrícula / Registro</span>
                 {isEditing ? (
                   <>
                     <Input
-                      {...register("matricula")}
+                      value={savedData.matricula}
+                      disabled
+                      className="opacity-70 cursor-not-allowed bg-card-secondary/40 font-bold"
                     />
-                    {errors.matricula && <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>}
+                    <span className="text-[11px] text-text-secondary mt-1">
+                      A matrícula institucional não pode ser alterada. Contate a gestão em caso de erro.
+                    </span>
                   </>
                 ) : (
                   <div className="rounded-xl border border-border/60 bg-background/60 p-3.5 font-bold text-text-primary text-base">
@@ -461,4 +446,3 @@ export function ApplicationSummaryPage() {
     </main>
   );
 }
-

@@ -68,7 +68,8 @@ export function TraineeCasePage() {
     );
   }
 
-  const effectiveStatus = user?.pseStatus || application?.status;
+  // DIDÁTICO: O encerramento oficial só ocorre quando user.pseStatus foi consolidado no encerramento do PSE
+  const effectiveStatus = user?.pseStatus;
   if (effectiveStatus === 'reprovado' || effectiveStatus === 'desistiu') {
     return (
       <main className="min-h-screen bg-background pb-28 flex items-center justify-center p-4">

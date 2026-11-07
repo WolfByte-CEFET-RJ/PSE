@@ -8,6 +8,7 @@ import { PasswordInput } from '../../../components/ui/Input/PasswordInput'
 import { Button } from '../../../components/ui/Button/Button'
 // Importa a função de login real e o dicionário de erros do Firebase
 import { fazerLogin, ERROS_FIREBASE } from '../../../app/services/authService'
+import { formatPseEdition } from '../../../app/services/pseService'
 import { useAuth } from '../../../app/auth/AuthContext'
 import { loginSchema } from '../schemas/loginSchema'
 import logo from '../../../assets/logo.svg'
@@ -20,7 +21,7 @@ export function Login() {
 
   const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
   // Puxa o nome direto do banco (ex: "PSE 2026.2"). Se não houver nenhum rodando, fica vazio.
-  const currentEditionName = activePse?.nome ? `${activePse?.nome} • Edição ${activePse?.edition}` : '';
+  const currentEditionName = activePse?.nome ? `${activePse?.nome} • Edição ${formatPseEdition(activePse?.edition)}` : '';
 
 
   const {

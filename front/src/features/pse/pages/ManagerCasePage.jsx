@@ -15,6 +15,8 @@ import { navigationItems } from "../../../app/config/navigation";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
+import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
+import { formatPseEdition } from "../../../app/services/pseService";
 
 function BackArrowIcon() {
   return (
@@ -76,6 +78,8 @@ export function ManagerCasePage() {
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
             const stageStatus = app.historicoEtapas?.case?.status ?? (app.status ?? 'pendente');
+            // DIDÁTICO: Anotação interna lida da subcoleção privada (fallback para o campo legado)
+            const privateNotes = await getManagerNotes(appDoc.id);
 
             return {
               id: appDoc.id,
@@ -86,7 +90,7 @@ export function ManagerCasePage() {
               team: app.equipeDesejada ?? '---',
               initials,
               status: stageStatus,
-              managerNote: app.observacaoGestor ?? '',
+              managerNote: privateNotes.case ?? app.observacaoGestor ?? '',
               deliveryLink: app.caseDeliveryLink ?? '',
             };
           })
@@ -123,19 +127,12 @@ export function ManagerCasePage() {
       };
       await updateDoc(doc(db, 'applications', id), updates);
 
-      if (applicant?.userId) {
-        if (newStatus === 'reprovado' || newStatus === 'desistiu') {
-          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: newStatus });
-        } else if (newStatus === 'aprovado' || newStatus === 'pendente') {
-          await updateDoc(doc(db, 'users', applicant.userId), { pseStatus: null });
-        }
-      }
-
+      // DIDÁTICO: A decisão fica salva na inscrição (applications) e só é oficializada no fechamento do PSE
       setCaseApplicants((prev) =>
         prev.map((a) => (a.id === id ? { ...a, status: newStatus } : a))
       );
       const labels = {
-        aprovado: "🟢 Trainee APROVADO! Tornou-se Membro Oficial da equipe.",
+        aprovado: "🟢 Trainee marcado como APROVADO no Case!",
         reprovado: "🔴 Trainee marcado como REPROVADO no Case.",
         desistiu: "⚪ Desistência registrada.",
         pendente: "↺ Status retornado para Pendente.",
@@ -153,7 +150,7 @@ export function ManagerCasePage() {
       prev.map((a) => (a.id === id ? { ...a, managerNote: noteText } : a))
     );
     try {
-      await updateDoc(doc(db, 'applications', id), { observacaoGestor: noteText });
+      await saveManagerNote(id, 'case', noteText);
     } catch (err) {
       // console.warn('[ManagerCase] Erro ao salvar observação:', err);
     }
@@ -215,7 +212,7 @@ export function ManagerCasePage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              PSE 20{activePse?.edition} • Etapa 4 (Final)
+              PSE {formatPseEdition(activePse?.edition)} • Etapa 4 (Final)
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
               Case Prático & Admissão Final

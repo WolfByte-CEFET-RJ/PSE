@@ -9,11 +9,14 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin'];
     }
 
+    // DIDÁTICO [BLINDAGEM LGPD]: Apenas quem realmente avalia candidatos faz parte da Banca.
+    // O 'membro' comum NÃO entra aqui para não poder listar perfis sensíveis (/users com PcD/neurodivergência)
+    // nem ler notas e pareceres confidenciais (/evaluations e /applications).
     function isBanca() {
       return request.auth != null && 
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'membro', 'avaliador'];
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador'];
     }
 
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
@@ -27,51 +30,70 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseStatus == 'bloqueado';
     }
 
-    // ─── 0. Tabela Espelho de Matrículas (Pública e Inofensiva) ───
+    // ─── Função auxiliar: Bloqueio de Agenda e Notificações para Trainees Eliminados ───
+    // Quando um candidato ('trainee') tem seu pseStatus oficializado como 'reprovado' ou 'desistiu'
+    // na virada de etapa, ele permanece apenas com Home e Perfil até o encerramento do PSE.
+    // DIDÁTICO: Checamos explicitamente se o cargo é 'trainee' (ou ausente) para que um 'membro'
+    // promovido manualmente nunca perca acesso à Agenda/Notificações por resquício antigo de pseStatus.
+    function isTraineeEliminado() {
+      return request.auth != null &&
+        !isBanca() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (!('cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'trainee') &&
+        'pseStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pseStatus in ['reprovado', 'desistiu'];
+    }
+
+    // ─── 0. Tabela Espelho de Matrículas (Higienizada / Apenas Flag de Ocupação) ───
     match /public_matriculas/{matricula} {
-      // Bloqueia listagem em massa (list) e permite apenas a checagem individual (get)
+      // DIDÁTICO [OPÇÃO A]: Leitura individual liberada para validação no formulário de cadastro (/signup)
       allow get: if true;
-      allow list: if false;
-      allow write: if request.auth != null;
+      allow list: if false; // Bloqueia listagem em massa (anti-scraping)
+      // Qualquer usuário recém-autenticado pode registrar sua matrícula no cadastro
+      allow create: if request.auth != null;
+      // Matrículas registradas não podem ser alteradas ou deletadas por trainees
+      allow update, delete: if isStaff();
     }
 
     // ─── 1. Coleção de Usuários (/users) ───
     match /users/{userId} {
-      // ATENÇÃO: Proteção LGPD ativada. Ninguém pode ler sem estar logado.
-      // A checagem de matrícula agora é feita na coleção /public_matriculas.
-      allow read: if request.auth != null;
+      // ATENÇÃO: Proteção LGPD ativada.
+      // Cada usuário só pode ler seu próprio documento de perfil, exceto membros da Banca Avaliadora/Gestão
+      // que precisam visualizar os inscritos nas chamadas e nas telas de aprovação.
+      allow read: if request.auth != null && (request.auth.uid == userId || isBanca());
 
       // Qualquer um logado pode criar seu perfil no momento do Cadastro (Signup)
       allow create: if request.auth != null && request.auth.uid == userId;
 
       // Admins/Gestores podem alterar qualquer campo.
-      // O próprio usuário só pode atualizar se NÃO alterar campos sensíveis ('cargo' e 'pseStatus').
+      // DIDÁTICO: O próprio usuário só pode atualizar se NÃO alterar campos sensíveis ('cargo', 'pseStatus' e 'matricula').
       allow update: if request.auth != null && (
         isStaff() ||
         (
           request.auth.uid == userId &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus'])
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus', 'matricula'])
         )
       );
 
       // Apenas Admins podem deletar contas
       allow delete: if isStaff();
 
-      // Subcoleção de Notificações: Cada usuário só lê a sua caixa postal
+      // Subcoleção de Notificações: Cada usuário só lê a sua caixa postal (exceto se já eliminado/bloqueado)
       match /notifications/{notifId} {
-        allow read: if request.auth != null && request.auth.uid == userId;
-        allow write: if request.auth != null;
+        allow read: if request.auth != null && request.auth.uid == userId && !isBloqueado() && !isTraineeEliminado();
+        allow write: if request.auth != null && (isStaff() || request.auth.uid == userId);
       }
     }
 
     // ─── 2. Coleções Administrativas (Capacitações e Eventos) ───
     match /trainings/{trainingId} {
-      allow read: if request.auth != null && !isBloqueado();
+      allow read: if request.auth != null && !isBloqueado() && !isTraineeEliminado();
       allow write: if isStaff();
     }
 
     match /events/{eventId} {
-      allow read: if request.auth != null && !isBloqueado();
+      allow read: if request.auth != null && !isBloqueado() && !isTraineeEliminado();
       allow write: if isStaff();
     }
 
@@ -87,16 +109,47 @@ service cloud.firestore {
     }
 
     match /applications/{appId} {
-      // Um usuário bloqueado SÓ pode criar/ler sua própria inscrição durante a re-inscrição.
-      // O authService.js limpa o 'bloqueado' antes de criar a nova application, mas
-      // por segurança extra, um admin (isStaff) sempre tem acesso independente do status.
-      allow read: if request.auth != null && (!isBloqueado() || isStaff() || resource.data.userId == request.auth.uid);
-      allow create: if request.auth != null;
-      allow update: if request.auth != null && (resource.data.userId == request.auth.uid || isStaff());
+      // Leitura: apenas o próprio candidato (não-bloqueado) ou a Banca Avaliadora/Gestão.
+      // Impede que um candidato liste ou inspecione inscrições de concorrentes.
+      allow read: if request.auth != null && (
+        isBanca() ||
+        (!isBloqueado() && resource.data.userId == request.auth.uid)
+      );
+
+      // Criação: no cadastro inicial ou re-inscrição
+      // DIDÁTICO: Na etapa 'inscricao', todo candidato nasce com status 'aprovado' para a Dinâmica.
+      // A regra garante que ele NUNCA consiga criar inscrições direto em etapas avançadas (entrevista/case).
+      allow create: if request.auth != null && (
+        isStaff() ||
+        (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.etapaAtual == 'inscricao' &&
+          request.resource.data.status == 'aprovado'
+        )
+      );
+
+      // Atualização: Banca pode alterar status/etapas; o candidato só pode alterar sua equipe desejada ou link do case
+      // DIDÁTICO [BLINDAGEM VULN-02]: Candidato NÃO PODE alterar o campo 'status'
+      allow update: if request.auth != null && (
+        isBanca() ||
+        (
+          !isBloqueado() &&
+          resource.data.userId == request.auth.uid &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['equipeDesejada', 'caseDeliveryLink']) &&
+          request.resource.data.status == resource.data.status &&
+          request.resource.data.etapaAtual == resource.data.etapaAtual
+        )
+      );
+
       allow delete: if isStaff();
+
+      // Subcoleção de anotações internas exclusivas da Banca (pareceres/notas confidenciais)
+      match /private/{docId} {
+        allow read, write: if isBanca();
+      }
     }
 
-    //  AVALIAÇÕES (Notas da Banca): Trainee é 100% BLOQUEADO!
     //  AVALIAÇÕES (Notas da Banca): Trainee é 100% BLOQUEADO!
     match /evaluations/{evalId} {
       allow read, write: if isBanca();
@@ -104,39 +157,115 @@ service cloud.firestore {
 
     // --- REGRAS NOVAS REFATORAÇÃO NOSQL ---
     match /agenda_events/{eventId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && !isBloqueado() && !isTraineeEliminado();
       allow write: if isStaff();
     }
+
     match /dynamic_sessions/{sessionId} {
       allow read: if request.auth != null && !isBloqueado();
       allow write: if isBanca();
+
+      // Subcoleção de Grupos: trainees nunca leem ou alteram; apenas a Banca
       match /groups/{groupId} {
-        allow read, write: if request.auth != null && !isBloqueado();
+        allow read, write: if isBanca();
       }
+
+      // Subcoleção de Presença: leitura aberta para contagem de vagas em tempo real; escrita protegida
       match /attendance/{attId} {
-        allow read, write: if request.auth != null && !isBloqueado();
+        allow read: if request.auth != null && !isBloqueado();
+
+        // Trainee só registra seu próprio agendamento (presente == false)
+        allow create: if isBanca() || (
+          request.auth != null &&
+          !isBloqueado() &&
+          request.auth.uid == attId &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.tipo == 'trainee' &&
+          request.resource.data.presente == false
+        );
+
+        // Trainee só atualiza seu registro caso seja uma remarcação
+        allow update: if isBanca() || (
+          request.auth != null &&
+          !isBloqueado() &&
+          request.auth.uid == attId &&
+          resource.data.statusRemarcacao == 'remarcado' &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.tipo == 'trainee' &&
+          request.resource.data.presente == false
+        );
+
+        allow delete: if isBanca();
       }
     }
+
     match /dynamic_evaluations/{evalId} {
       allow read, write: if isBanca();
     }
-    // Solicitações de Remarcação de Dinâmica e Entrevista
+
+    // Solicitações de Remarcação de Dinâmica e Entrevista:
+    // Trainee só lê e cria suas próprias solicitações; Banca avalia e responde.
     match /reschedule_requests/{reqId} {
-      allow read, write: if request.auth != null && !isBloqueado();
+      allow read: if isBanca() || (request.auth != null && resource.data.candidateId == request.auth.uid);
+      allow create: if request.auth != null &&
+        !isBloqueado() &&
+        request.resource.data.candidateId == request.auth.uid &&
+        request.resource.data.status == 'pendente';
+      allow update: if request.auth != null && (
+        isStaff() ||
+        (
+          !isBloqueado() &&
+          resource.data.candidateId == request.auth.uid &&
+          request.resource.data.candidateId == resource.data.candidateId &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ciente'])
+        )
+      );
+      allow delete: if isStaff();
     }
+
     match /interview_slots/{slotId} {
       allow read: if request.auth != null && !isBloqueado();
       allow create, delete: if isStaff();
-      allow update: if request.auth != null && !isBloqueado();
+
+      // Trainee só pode agendar horário vago (disponivel), gravando apenas candidateId e status: 'agendada'.
+      // Impede sobrescrever horários alheios, alterar datas, horários ou locais.
+      allow update: if request.auth != null && (
+        isBanca() ||
+        (
+          !isBloqueado() &&
+          resource.data.candidateId == null &&
+          (resource.data.status == 'disponivel' || !('status' in resource.data)) &&
+          request.resource.data.candidateId == request.auth.uid &&
+          request.resource.data.status == 'agendada' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['candidateId', 'status'])
+        )
+      );
+
+      // Subcoleção Privada de Acesso (Link da Videochamada):
+      // Apenas a Banca e o candidato titular deste slot podem ler a URL real da reunião.
+      match /private/{docId} {
+        allow read: if isBanca() || (
+          request.auth != null &&
+          !isBloqueado() &&
+          get(/databases/$(database)/documents/interview_slots/$(slotId)).data.candidateId == request.auth.uid
+        );
+        allow write: if isStaff();
+      }
     }
+
     match /interview_evaluations/{evalId} {
       allow read, write: if isBanca();
     }
+
     match /interview_templates/{templateId} {
       allow read: if request.auth != null && !isBloqueado();
       allow write: if isStaff();
     }
+
     match /pse_editions/{editionId} {
+      // DIDÁTICO: Leitura pública liberada APENAS em pse_editions (contém somente nome do edital,
+      // código da edição, fase ativa e datas do cronograma — zero dados pessoais), permitindo que
+      // as telas públicas /login e /signup exibam o banner de "Inscrições Abertas" antes do login.
       allow read: if true;
       allow write: if isStaff();
     }

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs, writeBatch } from "firebase/firestore";
+import { collection, query, where, getDocs, writeBatch, doc, deleteField } from "firebase/firestore";
 import { db } from "../../../../app/services/firebase";
 import { Card } from "../../../../components/ui/Card/Card";
 import { Badge } from "../../../../components/ui/Badge/Badge";
 import { Button } from "../../../../components/ui/Button/Button";
 import { useAuth } from "../../../../app/auth/AuthContext";
-import { startPse, updatePseConfig, closePse } from "../../../../app/services/pseService";
+import { startPse, updatePseConfig, closePse, formatPseEdition } from "../../../../app/services/pseService";
 
 // DIDÁTICO: Mapeamento da rota da sub-área de avaliação de cada etapa do PSE
 const STAGE_EVALUATION_ROUTES = {
@@ -61,11 +61,13 @@ export function PseScheduleCard() {
 
   const handleOpenStartModal = () => {
     const today = new Date();
-    const year = String(today.getFullYear()).slice(2);
+    // DIDÁTICO: Padroniza o identificador da edição em 4 dígitos ("2026.1"),
+    // preparando integração direta com o Semestre Global do aplicativo.
+    const fullYear = today.getFullYear();
     const month = today.getMonth() + 1; // 1 a 12
-    const semester = month >= 6 ? "2" : "1";
-    setNewPseEdition(`${year}.${semester}`);
-    setNewPseName(`PSE IEEE CEFET ${today.getFullYear()}`);
+    const semester = month >= 7 ? "2" : "1";
+    setNewPseEdition(`${fullYear}.${semester}`);
+    setNewPseName(`PSE IEEE CEFET ${fullYear}.${semester}`);
     setIsStartModalOpen(true);
   };
 
@@ -145,8 +147,9 @@ export function PseScheduleCard() {
       // 2. TUDO LIMPO: avança a fase global do PSE no banco
       await updatePseConfig(activePse.id, { activeStageId: pendingStageId });
 
-      // 3. BATCH UPDATE: move todos os candidatos APROVADOS para a nova etapa
-      //    e reseta o status deles para 'pendente' (para avaliação na nova fase)
+      // 3. BATCH UPDATE ATÔMICO: 
+      //    A) Move candidatos APROVADOS para a nova etapa e limpa qualquer bloqueio residual em users (deleteField)
+      //    B) Oficializa os candidatos REPROVADOS / DESISTENTES no banco (users.pseStatus) com a virada de fase
       const aprovadosQ = query(
         collection(db, 'applications'),
         where('edition', '==', activePse.edition),
@@ -155,19 +158,50 @@ export function PseScheduleCard() {
       );
       const aprovadosSnap = await getDocs(aprovadosQ);
 
-      if (!aprovadosSnap.empty) {
-        aprovadosSnap.forEach((docSnap) => {
-          batch.update(docSnap.ref, {
-            etapaAtual: pendingStageId,
-            status: 'pendente',
-            [`historicoEtapas.${currentStageId}`]: {
-              status: 'aprovado',
-              avancouEm: new Date(),
-            }
-          });
+      const reprovadosQ = query(
+        collection(db, 'applications'),
+        where('edition', '==', activePse.edition),
+        where('etapaAtual', '==', currentStageId),
+        where('status', 'in', ['reprovado', 'desistiu'])
+      );
+      const reprovadosSnap = await getDocs(reprovadosQ);
+
+      const batch = writeBatch(db);
+
+      // A) Candidatos Aprovados avançam e têm acesso garantido:
+      aprovadosSnap.forEach((docSnap) => {
+        const appData = docSnap.data();
+        batch.update(docSnap.ref, {
+          etapaAtual: pendingStageId,
+          status: 'pendente',
+          [`historicoEtapas.${currentStageId}`]: {
+            status: 'aprovado',
+            avancouEm: new Date(),
+          }
         });
-        await batch.commit();
-      }
+
+        if (appData.userId) {
+          batch.update(doc(db, 'users', appData.userId), {
+            pseStatus: deleteField() // Remove qualquer bloqueio anterior
+          });
+        }
+      });
+
+      // B) Candidatos Reprovados/Desistentes têm seu resultado oficializado no usuário na virada da fase:
+      reprovadosSnap.forEach((docSnap) => {
+        const appData = docSnap.data();
+        batch.update(docSnap.ref, {
+          [`historicoEtapas.${currentStageId}.encerradoEm`]: new Date(),
+        });
+
+        if (appData.userId) {
+          batch.update(doc(db, 'users', appData.userId), {
+            pseStatus: appData.status // 'reprovado' ou 'desistiu'
+          });
+        }
+      });
+
+      await batch.commit();
 
       await reloadPse();
       const targetStage = activePse.schedule.find((s) => s.id === pendingStageId);
@@ -284,11 +318,12 @@ export function PseScheduleCard() {
             </div>
 
             <div className="w-full flex flex-col gap-1 mb-2">
-              <label className="text-[10px] font-bold text-text-secondary uppercase">Edição</label>
+              <label className="text-[10px] font-bold text-text-secondary uppercase">Edição (Semestre)</label>
               <input
                 className="w-full rounded-xl border border-border/60 bg-surface px-3 py-2 text-sm text-text-primary"
                 value={newPseEdition}
                 onChange={(e) => setNewPseEdition(e.target.value)}
+                placeholder="Ex: 2026.1"
               />
             </div>
 
@@ -326,7 +361,7 @@ export function PseScheduleCard() {
               </div>
               <div className="flex items-center gap-2 group mt-2">
                 <h3 className="font-headline text-lg font-bold text-text-primary">
-                  {activePse.nome ?? "Processo Seletivo"} <span className="text-primary">• Edição {activePse.edition}</span>
+                  {activePse.nome ?? "Processo Seletivo"} <span className="text-primary">• Edição {formatPseEdition(activePse.edition)}</span>
                 </h3>
                 <button
                   onClick={() => {
@@ -522,7 +557,7 @@ export function PseScheduleCard() {
           <div className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl flex flex-col gap-4 text-center">
             <h3 className="text-xl font-bold text-text-primary">Encerrar Definitivamente?</h3>
             <p className="text-sm text-text-secondary">
-              Você tem certeza de que deseja encerrar o <strong className="text-red-500">PSE {activePse.edition}</strong>?
+              Você tem certeza de que deseja encerrar o <strong className="text-red-500">PSE {formatPseEdition(activePse.edition)}</strong>?
             </p>
             <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 text-left">
               <strong>Atenção:</strong> Isso removerá a visualização do processo da tela de todos os candidatos e moverá os dados para o Histórico. Esta ação não pode ser desfeita.

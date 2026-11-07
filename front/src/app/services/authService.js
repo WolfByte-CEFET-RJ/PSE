@@ -115,7 +115,8 @@ export async function cadastrarUsuario(dados) {
   }
 
   // Passo 4: Cria a inscrição (application) para o PSE atual.
-  // Válido para ambos os fluxos: novo cadastro e re-inscrição.
+  // DIDÁTICO: Na etapa de inscrição, todo candidato nasce com status 'aprovado'
+  // para estar confirmado e apto a avançar automaticamente para a Dinâmica de Grupo.
   const appRef = doc(collection(db, 'applications'));
   await setDoc(appRef, {
     userId: uid,
@@ -140,8 +141,9 @@ export async function cadastrarUsuario(dados) {
   });
 
   // Passo 6: Registra a matrícula na tabela espelho para evitar cadastros duplicados.
+  // DIDÁTICO [OPÇÃO A]: Registra apenas a flag de ocupação, eliminando o vazamento do UID
   await setDoc(doc(db, 'public_matriculas', dados.matricula), {
-    userId: uid,
+    emUso: true,
     criadoEm: serverTimestamp()
   });
 

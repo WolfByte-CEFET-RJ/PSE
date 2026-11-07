@@ -9,6 +9,7 @@ import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
 import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
+import { formatPseEdition } from "../../../app/services/pseService";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { signupSchema } from "../schemas/signupSchema";
 
@@ -19,7 +20,7 @@ export function Signup() {
   const [loading, setLoading] = useState(false);
 
   const isPseOpen = activePse && activePse.activeStageId === 'inscricao';
-  const currentEdition = activePse?.edition || "0.0";
+  const currentEdition = activePse?.edition ? formatPseEdition(activePse.edition) : "0.0";
   const pseName = activePse?.nome || `Processo Seletivo Estudantil (Edição ${currentEdition})`;
 
   const {

@@ -1,16 +1,34 @@
-import { collection, query, where, getDocs, addDoc, updateDoc, doc, serverTimestamp, getDoc, writeBatch } from "firebase/firestore";
+import { collection, query, where, getDocs, updateDoc, doc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
+
+// DIDÁTICO: Formata o identificador da edição no padrão oficial de 4 dígitos (ex: "2026.1").
+// Se receber uma edição legada de 2 dígitos ("26.1"), completa para "2026.1".
+// Se já estiver com 4 dígitos ("2026.1"), mantém intacto sem duplicar o prefixo ("202026.1").
+export function formatPseEdition(edition) {
+  if (!edition) return "---";
+  const raw = String(edition).trim();
+  return /^\d{2}\.\d+$/.test(raw) ? `20${raw}` : raw;
+}
 
 // Busca o processo seletivo atualmente ativo (se houver)
 export async function getActivePse() {
   const q = query(collection(db, "pse_editions"), where("status", "==", "active"));
   const snap = await getDocs(q);
   if (snap.empty) return null;
-  const docRef = snap.docs[0];
+
+  // DIDÁTICO: Caso existam documentos "active" antigos de testes anteriores no banco,
+  // ordenamos em memória pela data de início (mais recente primeiro) sem exigir índice composto no Firestore.
+  const sortedDocs = [...snap.docs].sort((a, b) => {
+    const timeA = a.data().startedAt?.toMillis?.() ?? 0;
+    const timeB = b.data().startedAt?.toMillis?.() ?? 0;
+    return timeB - timeA;
+  });
+
+  const docRef = sortedDocs[0];
   return { id: docRef.id, ...docRef.data() };
 }
 
-// Inicia um novo processo seletivo
+// Inicia um novo processo seletivo garantindo que nenhum PSE antigo continue "active"
 export async function startPse(nome, edition) {
   const today = new Date();
 
@@ -38,8 +56,27 @@ export async function startPse(nome, edition) {
     startedAt: serverTimestamp(),
   };
 
-  const docRef = await addDoc(collection(db, "pse_editions"), payload);
-  return { id: docRef.id, ...payload };
+  // DIDÁTICO [TRANSAÇÃO EM LOTE ATÔMICO]:
+  // 1. Buscamos qualquer edição anterior que tenha ficado "active" por acidente/teste;
+  // 2. Fechamos todas elas (status: "closed") e criamos a nova edição no MESMO writeBatch.
+  // Assim, nunca existirão dois PSEs ativos concorrendo no banco!
+  const batch = writeBatch(db);
+
+  const activeQuery = query(collection(db, "pse_editions"), where("status", "==", "active"));
+  const activeSnap = await getDocs(activeQuery);
+  activeSnap.forEach((staleDoc) => {
+    batch.update(staleDoc.ref, {
+      status: "closed",
+      closedAt: serverTimestamp(),
+    });
+  });
+
+  // Gera um ID novo na coleção pse_editions e agenda a gravação no mesmo lote
+  const newPseRef = doc(collection(db, "pse_editions"));
+  batch.set(newPseRef, payload);
+
+  await batch.commit();
+  return { id: newPseRef.id, ...payload };
 }
 
 // Atualiza configurações do processo atual (cronograma, fase manual, modo)

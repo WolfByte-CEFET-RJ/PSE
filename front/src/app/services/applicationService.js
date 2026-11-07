@@ -2,10 +2,12 @@ import {
   collection,
   doc,
   addDoc,
+  setDoc,
   getDocs,
   getDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   query,
   where,
   writeBatch,
@@ -26,7 +28,58 @@ export async function getApplicationsByEdition(edition) {
 
 export async function updateApplicationStatus(appId, status, observacaoGestor = '') {
   const ref = doc(db, APPS_COL, appId);
-  await updateDoc(ref, { status, observacaoGestor });
+  // DIDÁTICO: Remove observacaoGestor do documento principal (visível ao próprio candidato)
+  // e salva anotações internas exclusivamente na subcoleção privada da banca (/private/notes).
+  await updateDoc(ref, { status, observacaoGestor: deleteField() });
+  if (observacaoGestor) {
+    await setDoc(
+      doc(db, APPS_COL, appId, 'private', 'notes'),
+      { geral: observacaoGestor, atualizadoEm: serverTimestamp() },
+      { merge: true }
+    );
+  }
+}
+
+// --- Anotações Internas da Banca (privadas) ---
+// DIDÁTICO: O candidato tem permissão de LER a própria inscrição (applications/{appId}).
+// Por isso, anotações internas da gestão NÃO podem ficar no documento principal: qualquer
+// candidato veria a observação pela aba Network (F12). Guardamos em applications/{appId}/private/notes,
+// que pelas Security Rules só a Banca consegue ler.
+
+/**
+ * Busca as anotações privadas de uma inscrição. Retorna {} se não existir ou sem permissão.
+ */
+export async function getManagerNotes(appId) {
+  if (!appId) return {};
+  try {
+    const snap = await getDoc(doc(db, APPS_COL, appId, 'private', 'notes'));
+    return snap.exists() ? snap.data() : {};
+  } catch (_err) {
+    return {};
+  }
+}
+
+/**
+ * Salva a anotação de uma etapa ('dinamica' | 'entrevista' | 'case') e remove a versão
+ * antiga (legada) que ficava exposta no documento principal da inscrição.
+ */
+export async function saveManagerNote(appId, stage, text) {
+  await setDoc(
+    doc(db, APPS_COL, appId, 'private', 'notes'),
+    { [stage]: text, atualizadoEm: serverTimestamp() },
+    { merge: true }
+  );
+
+  // DIDÁTICO: Migração automática — apaga o campo legado visível ao candidato
+  try {
+    await updateDoc(doc(db, APPS_COL, appId), { observacaoGestor: deleteField() });
+  } catch (_err) { /* ignora se não existir */ }
+
+  if (stage === 'dinamica') {
+    try {
+      await updateDoc(doc(db, APPS_COL, appId), { 'historicoEtapas.dinamica.observacaoGestor': deleteField() });
+    } catch (_err) { /* ignora se não existir */ }
+  }
 }
 
 // --- Funções Especiais ---
@@ -111,7 +164,8 @@ export async function fecharPSE(edition) {
       // console.warn(`[fecharPSE] Usuário não encontrado para a inscrição ${applicationDoc.id}. Pulando.`);
     }
 
-    // Marca a inscrição para deletar
+    // Marca a inscrição e suas anotações privadas da banca para deletar
+    batch.delete(doc(db, APPS_COL, applicationDoc.id, 'private', 'notes'));
     batch.delete(applicationDoc.ref);
   }
 
@@ -139,13 +193,16 @@ export async function fecharPSE(edition) {
     batch.delete(sessionDoc.ref);
   }
 
-  // 4. Limpar Slots de Entrevista
+  // 4. Limpar Slots de Entrevista (incluindo links privados de videochamada)
   const intSessQ = query(collection(db, 'interview_slots'), where('edition', '==', edition));
   const intSessSnap = await getDocs(intSessQ);
   // (Nota: as interview_evaluations precisariam ser apagadas. 
   // No modelo não tem edition nela explicitamente, então buscaríamos por slotId.
   // Fica como tarefa avançada caso existam muitos dados).
-  intSessSnap.forEach(d => batch.delete(d.ref));
+  intSessSnap.forEach((d) => {
+    batch.delete(doc(db, 'interview_slots', d.id, 'private', 'access'));
+    batch.delete(d.ref);
+  });
 
   // 5. Commit de todas as exclusões e atualizações
   await batch.commit();

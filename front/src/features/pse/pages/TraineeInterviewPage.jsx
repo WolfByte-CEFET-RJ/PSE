@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs, doc, updateDoc, addDoc, serverTimestamp } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc, addDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
+import { isOnlineInterviewSlot, getSlotPrivateAccess } from "../../../app/services/interviewService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -54,6 +55,7 @@ export function TraineeInterviewPage() {
   const [pendingReschedule, setPendingReschedule] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [candidateStatus, setCandidateStatus] = useState(null);
+  const [myMeetingLink, setMyMeetingLink] = useState(null);
 
   // Buscar slots de entrevista reais do Firestore
   useEffect(() => {
@@ -87,6 +89,12 @@ export function TraineeInterviewPage() {
         setSlots(data);
         
         const mySlot = data.find(s => s.candidateId === user.id);
+        if (mySlot && (mySlot.hasPrivateLink || isOnlineInterviewSlot(mySlot.local || mySlot.location, mySlot.mode))) {
+          const privateLink = await getSlotPrivateAccess(mySlot.id);
+          setMyMeetingLink(privateLink);
+        } else {
+          setMyMeetingLink(null);
+        }
         
         // Verificar se este candidato já teve a entrevista concluída ou avaliada pela banca
         let isEvaluated = false;
@@ -145,12 +153,18 @@ export function TraineeInterviewPage() {
   const handleConfirmBooking = async (slotId) => {
     try {
       const slotRef = doc(db, 'interview_slots', slotId);
-      const candidateName = user.nome || user.name || "Candidato";
-      const candidateEmail = user.email || "";
+
+      // DIDÁTICO: Checa no banco em tempo real se outro candidato agendou este horário sem que a tela tenha sido recarregada
+      const freshSnap = await getDoc(slotRef);
+      if (freshSnap.exists() && freshSnap.data().candidateId && freshSnap.data().candidateId !== user.id) {
+        alert("Este horário acabou de ser preenchido por outro candidato! Escolha outro horário disponível.");
+        setSlots((prev) => prev.map((s) => (s.id === slotId ? { ...s, ...freshSnap.data() } : s)));
+        return;
+      }
+      // DIDÁTICO: Gravamos APENAS candidateId e status no documento público do slot.
+      // Nome e e-mail nunca são salvos aqui para impedir vazamento de dados pessoais a outros candidatos.
       await updateDoc(slotRef, {
         candidateId: user.id,
-        candidateName,
-        candidateEmail,
         status: "agendada"
       });
       setConfirmedSlotId(slotId);
@@ -158,10 +172,18 @@ export function TraineeInterviewPage() {
       setSlots(prev =>
         prev.map(s =>
           s.id === slotId
-            ? { ...s, candidateId: user.id, candidateName, candidateEmail, status: "agendada" }
+            ? { ...s, candidateId: user.id, status: "agendada" }
             : s
         )
       );
+
+      // DIDÁTICO: Após gravar o agendamento no banco, o candidato passa a ser o titular do slot
+      // e ganha permissão nas Security Rules para buscar o link privado da videochamada (se online).
+      const bookedData = freshSnap.exists() ? freshSnap.data() : slots.find((s) => s.id === slotId);
+      if (bookedData?.hasPrivateLink || isOnlineInterviewSlot(bookedData?.local || bookedData?.location, bookedData?.mode)) {
+        const privateLink = await getSlotPrivateAccess(slotId);
+        setMyMeetingLink(privateLink);
+      }
     } catch(e) {
       console.error(e);
       alert("Erro ao agendar horário.");
@@ -175,6 +197,14 @@ export function TraineeInterviewPage() {
     }
     try {
       const curSlot = slots.find((s) => s.id === confirmedSlotId);
+
+      // DIDÁTICO: Verifica se o novo horário escolhido ainda está livre antes de enviar o pedido
+      const targetSnap = await getDoc(doc(db, 'interview_slots', newSlot.id));
+      if (targetSnap.exists() && targetSnap.data().candidateId && targetSnap.data().candidateId !== user.id) {
+        alert("O horário selecionado acabou de ser ocupado por outro candidato. Por favor, escolha outro horário.");
+        setSlots((prev) => prev.map((s) => (s.id === newSlot.id ? { ...s, ...targetSnap.data() } : s)));
+        return;
+      }
       const curDate = curSlot?.data || curSlot?.date || "Data atual";
       const curTime = curSlot?.time || (curSlot?.horaInicio ? `${curSlot.horaInicio} - ${curSlot.horaFim}` : "");
       const newDate = newSlot?.data || newSlot?.date || "Nova data";
@@ -203,6 +233,8 @@ export function TraineeInterviewPage() {
   };
 
   const activeSlot = slots.find((s) => s.id === confirmedSlotId);
+  const myConfirmedLocation = myMeetingLink || activeSlot?.local || activeSlot?.location || "Local confirmado";
+  const isMyLocationUrl = /^https?:\/\//i.test(String(myConfirmedLocation || "").trim());
 
   if (loading) {
     return (
@@ -212,8 +244,8 @@ export function TraineeInterviewPage() {
     );
   }
 
-  // Se o candidato foi reprovado ou desistiu, perde o acesso às entrevistas do PSE
-  const effectiveStatus = user?.pseStatus || candidateStatus;
+  // DIDÁTICO: O encerramento oficial só ocorre quando user.pseStatus foi consolidado na virada de etapa
+  const effectiveStatus = user?.pseStatus;
   if (effectiveStatus === 'reprovado' || effectiveStatus === 'desistiu') {
     return (
       <main className="min-h-screen bg-background pb-28 flex items-center justify-center p-4">
@@ -285,11 +317,28 @@ export function TraineeInterviewPage() {
 
         {bookingStatus === "confirmado" && !hasCompletedInterview && (
           <Card className="border-success/30 bg-success-light/30 py-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-text-primary text-base">Entrevista Agendada 🎉</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Sua entrevista será em <strong className="text-text-primary">{activeSlot?.data} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong> no <strong className="text-text-primary">{activeSlot?.local}</strong>.
+                  Sua entrevista será em <strong className="text-text-primary">{activeSlot?.data || activeSlot?.date} às {activeSlot?.horaInicio} - {activeSlot?.horaFim}</strong>{" "}
+                  {isMyLocationUrl ? (
+                    <>
+                      online:{" "}
+                      <a
+                        href={myConfirmedLocation}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-primary underline break-all"
+                      >
+                        Acessar sala da videochamada ↗
+                      </a>
+                    </>
+                  ) : (
+                    <>
+                      no <strong className="text-text-primary">{myConfirmedLocation}</strong>.
+                    </>
+                  )}
                 </p>
               </div>
               <Badge variant="success">Confirmado</Badge>
@@ -332,8 +381,20 @@ export function TraineeInterviewPage() {
 
               const slotDate = slot.data || slot.date || "Data a definir";
               const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
-              const slotLoc = slot.local || slot.location || "Local a definir";
-              const slotInterviewer = slot.entrevistador || slot.interviewer;
+              const rawSlotLoc = slot.local || slot.location || "Local a definir";
+              const isSlotOnline = Boolean(slot.hasPrivateLink || isOnlineInterviewSlot(rawSlotLoc, slot.mode));
+
+              // DIDÁTICO: Oculta sala/link e entrevistador de horários ocupados por outros candidatos,
+              // e mascara links de videochamada em horários vagos até o candidato confirmar o seu.
+              const slotLoc = isOccupiedByOther
+                ? "Horário reservado"
+                : isCurrentConfirmed
+                  ? (myMeetingLink || rawSlotLoc)
+                  : isSlotOnline
+                    ? "Sala Virtual (Link liberado ao agendar)"
+                    : rawSlotLoc;
+              const isCardLocUrl = isCurrentConfirmed && !hasCompletedInterview && /^https?:\/\//i.test(String(slotLoc || "").trim());
+              const slotInterviewer = isOccupiedByOther ? null : (slot.entrevistador || slot.interviewer);
 
               return (
                 <Card
@@ -367,12 +428,29 @@ export function TraineeInterviewPage() {
                       <p className="text-lg font-bold font-headline text-primary">{slotTime}</p>
                       <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-1">
                         <LocationIcon />
-                        <span>{slotLoc}</span>
+                        {isCardLocUrl ? (
+                          <a
+                            href={slotLoc}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-primary underline break-all"
+                          >
+                            Acessar sala virtual ↗
+                          </a>
+                        ) : (
+                          <span>{slotLoc}</span>
+                        )}
                       </div>
                     </div>
 
                     <div className="text-xs text-text-secondary">
-                      <span>{slotInterviewer ? `Entrevistador: ${slotInterviewer}` : "Entrevista Individual"}</span>
+                      <span>
+                        {isOccupiedByOther
+                          ? "Indisponível para agendamento"
+                          : slotInterviewer
+                            ? `Entrevistador: ${slotInterviewer}`
+                            : "Entrevista Individual"}
+                      </span>
                     </div>
                   </div>
 

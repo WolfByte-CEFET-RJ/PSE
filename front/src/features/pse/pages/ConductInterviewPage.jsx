@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { doc, getDoc, collection, query, where, getDocs, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getTemplates, createInterviewEvaluation, updateInterviewSlot } from "../../../app/services/interviewService";
+import { getTemplates, createInterviewEvaluation, updateInterviewSlot, getSlotPrivateAccess, isOnlineInterviewSlot } from "../../../app/services/interviewService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -45,6 +45,11 @@ export function ConductInterviewPage() {
 
         if (slotSnap.exists()) {
           slotData = { id: slotSnap.id, ...slotSnap.data() };
+          // DIDÁTICO: O link real da videochamada fica em /private/access (só a Banca e o candidato agendado leem)
+          if (slotData.hasPrivateLink || isOnlineInterviewSlot(slotData.local || slotData.location, slotData.mode)) {
+            const meetingLink = await getSlotPrivateAccess(id);
+            if (meetingLink) slotData.meetingLink = meetingLink;
+          }
           setSlot(slotData);
 
           // 2. Verificar se esta entrevista já foi concluída/avaliada anteriormente
@@ -261,7 +266,8 @@ export function ConductInterviewPage() {
   const displayInitials = candidate?.initials ?? "??";
   const slotDate = slot?.data ?? slot?.date ?? "Data a definir";
   const slotTime = slot?.time ?? (slot?.horaInicio ? `${slot?.horaInicio} - ${slot?.horaFim}` : "Horário a definir");
-  const slotLocation = slot?.local ?? slot?.location ?? "Local a definir";
+  const slotLocation = slot?.meetingLink ?? slot?.local ?? slot?.location ?? "Local a definir";
+  const isSlotLocationUrl = /^https?:\/\//i.test(String(slotLocation).trim());
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -295,7 +301,11 @@ export function ConductInterviewPage() {
                 Matrícula: {candidate?.matricula ?? "---"} • {candidate?.email ?? "---"}
               </p>
               <p className="text-xs font-semibold text-primary mt-1">
-                📍 {slotDate} • {slotTime} • {slotLocation}
+                📍 {slotDate} • {slotTime} • {isSlotLocationUrl ? (
+                  <a href={slotLocation} target="_blank" rel="noopener noreferrer" className="underline break-all">
+                    Abrir videochamada ↗
+                  </a>
+                ) : slotLocation}
               </p>
             </div>
           </div>
