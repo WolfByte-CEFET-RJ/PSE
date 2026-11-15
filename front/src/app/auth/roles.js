@@ -29,7 +29,8 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.VIEW_CASE,
   ],
 
-  // Nas próximas etapas lapidaremos permissões específicas 
+  // Líder: vê a aba Admin em modo enxuto (Semestre leitura, barrinha PSE e card Usuários)
+  // e atua na banca avaliadora (Dinâmica, Entrevista, Case)
   [ROLES.LIDER]: [
     PERMISSIONS.VIEW_HOME,
     PERMISSIONS.VIEW_AGENDA,
@@ -40,6 +41,8 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.EVALUATE_INTERVIEW,
     PERMISSIONS.VIEW_CASE,
     PERMISSIONS.EVALUATE_CANDIDATE,
+    PERMISSIONS.VIEW_ADMIN, // Mostra a aba Admin no menu e abre /admin
+    PERMISSIONS.VIEW_USERS, // Exibe apenas o card "Usuários" dentro de /admin
   ],
 
   [ROLES.MEMBRO]: [
@@ -61,6 +64,8 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.EVALUATE_CANDIDATE,
   ],
 
+  // Gestor: acima do Líder (gerencia dinâmicas/entrevistas/cases e vê /pse/inscritos),
+  // mas ainda restrito em /admin (Semestre leitura, barrinha PSE e Usuários; demais cards ocultos)
   [ROLES.GESTOR]: [
     PERMISSIONS.VIEW_HOME,
     PERMISSIONS.VIEW_AGENDA,
@@ -75,7 +80,9 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.MANAGE_CASE,
     PERMISSIONS.EVALUATE_CANDIDATE,
     PERMISSIONS.VIEW_METRICS,
-    PERMISSIONS.VIEW_ADMIN,
+    PERMISSIONS.VIEW_APPLICANTS, // Mantém acesso à tela /pse/inscritos
+    PERMISSIONS.VIEW_ADMIN,      // Mostra a aba Admin no menu e abre /admin
+    PERMISSIONS.VIEW_USERS,      // Exibe o card "Usuários" (remova esta linha se quiser ocultar do Gestor também)
   ],
 
   [ROLES.ADMIN]: Object.values(PERMISSIONS),

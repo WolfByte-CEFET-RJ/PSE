@@ -4,6 +4,7 @@ import { BottomNavigation } from "../../../../components/ui/BottomNavigation/Bot
 import { navigationItems } from "../../../../app/config/navigation";
 import { useAuth } from "../../../../app/auth/AuthContext";
 import { ROLES } from "../../../../app/auth/roles";
+import { PERMISSIONS } from "../../../../app/auth/permissions";
 import { AdminShortcutCard } from "../components/AdminShortcutCard";
 import { PseScheduleCard } from "../components/PseScheduleCard";
 import { SemesterControlCard } from "../components/SemesterControlCard";
@@ -72,6 +73,8 @@ function HistoryIcon() {
   );
 }
 
+// Cada card de atalho recebe sua permissão específica.
+// Quem não tiver a permissão correspondente não verá o card na tela.
 const adminSections = [
   {
     title: "Histórico de PSEs",
@@ -79,6 +82,7 @@ const adminSections = [
       "Acesse o arquivo de processos seletivos anteriores, relatórios de conversão e trainees aprovados.",
     actionLabel: "Abrir histórico",
     route: "/admin/historico",
+    permission: PERMISSIONS.VIEW_PSE_HISTORY,
     icon: <HistoryIcon />,
   },
   {
@@ -87,6 +91,7 @@ const adminSections = [
       "Planeje turmas, ministrantes, equipes participantes e a logística de cada capacitação.",
     actionLabel: "Abrir capacitação",
     route: "/admin/capacitacao",
+    permission: PERMISSIONS.VIEW_TRAINING,
     icon: <TrainingIcon />,
   },
   {
@@ -95,6 +100,7 @@ const adminSections = [
       "Crie eventos e formulários compartilháveis, adaptados a cada necessidade.",
     actionLabel: "Abrir eventos",
     route: "/admin/eventos",
+    permission: PERMISSIONS.VIEW_EVENTS,
     icon: <EventIcon />,
   },
   {
@@ -103,14 +109,21 @@ const adminSections = [
       "Visualize usuários, perfis e futuras ações administrativas relacionadas a acesso.",
     actionLabel: "Abrir usuários",
     route: "/admin/usuarios",
+    permission: PERMISSIONS.VIEW_USERS,
     icon: <UsersIcon />,
   },
 ];
 
 export function AdminPage() {
   const navigate = useNavigate();
-  const { currentRole } = useAuth();
+  const { currentRole, hasPermission } = useAuth();
   const isAdmin = currentRole === ROLES.ADMIN;
+
+  // Filtra os cards mantendo apenas os que o usuário logado tem permissão para acessar;
+  // os demais ficam completamente ocultos na tela.
+  const visibleSections = adminSections.filter(
+    (section) => !section.permission || hasPermission(section.permission)
+  );
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -129,20 +142,23 @@ export function AdminPage() {
           </div>
         )}
 
-        {/* Semestre Global: com botões de edição para Admin e visualização limpa para Gestor */}
+        {/* Semestre Global: Admin edita; Gestor e Líder apenas visualizam */}
         <SemesterControlCard />
 
-        {/* PSE: painel completo para Admin e marcador enxuto de etapa para Gestor */}
+        {/* PSE: Admin gerencia; Gestor e Líder veem apenas a barrinha de status */}
         <PseScheduleCard />
-        <section className="grid gap-4 md:grid-cols-2">
-          {adminSections.map((section) => (
-            <AdminShortcutCard
-              key={section.title}
-              {...section}
-              onAction={() => navigate(section.route)}
-            />
-          ))}
-        </section>
+
+        {visibleSections.length > 0 && (
+          <section className="grid gap-4 md:grid-cols-2">
+            {visibleSections.map((section) => (
+              <AdminShortcutCard
+                key={section.title}
+                {...section}
+                onAction={() => navigate(section.route)}
+              />
+            ))}
+          </section>
+        )}
       </div>
       <BottomNavigation items={navigationItems} />
     </main>
