@@ -27,6 +27,7 @@ import { auth, db } from '../services/firebase';
 // auth e db: os dois serviços do Firebase configurados em firebase.js
 
 import { getActivePse } from '../services/pseService';
+import { getSystemConfig, buildFallbackSystemConfig } from '../services/systemService';
 import { ROLES, ROLE_PERMISSIONS, ROLE_LABELS } from './roles';
 import { PERMISSIONS } from './permissions';
 
@@ -44,6 +45,9 @@ export function AuthProvider({ children }) {
   // PSE Oficial atualmente em andamento (vem do Firestore)
   const [activePse, setActivePse] = useState(null);
 
+  // Configuração Global do Ramo IEEE (/config/system -> semestreAtivo, pchObrigatorio, etc.)
+  const [systemConfig, setSystemConfig] = useState(() => buildFallbackSystemConfig());
+
   // Controla se o Firebase ainda está verificando a sessão e carregando o PSE.
   const [carregando, setCarregando] = useState(true);
 
@@ -54,6 +58,21 @@ export function AuthProvider({ children }) {
       setActivePse(pse);
     } catch (err) {
       // console.error("[AuthContext] Erro ao carregar PSE:", err);
+    }
+  };
+
+  // Função para recarregar manualmente o Semestre Global (/config/system).
+  // DIDÁTICO: Só consulta o Firestore se houver usuário autenticado (regra request.auth != null).
+  const reloadSystemConfig = async () => {
+    if (!auth.currentUser) {
+      setSystemConfig(buildFallbackSystemConfig());
+      return;
+    }
+    try {
+      const cfg = await getSystemConfig();
+      setSystemConfig(cfg);
+    } catch (err) {
+      // Mantém o fallback seguro caso haja falha transitória de rede
     }
   };
 
@@ -134,9 +153,9 @@ export function AuthProvider({ children }) {
       } catch (err) {
         // console.error('[AuthContext] Erro na verificação de sessão:', err);
       } finally {
-        // DIDÁTICO [BLINDAGEM VULN-16]: Sempre carrega o PSE e desativa o carregando
-        // mesmo se houver erro transitório de rede, evitando tela branca travada
-        await reloadPse();
+        // DIDÁTICO [BLINDAGEM VULN-16]: Carrega em paralelo o PSE ativo e o Semestre Global,
+        // desativando o 'carregando' mesmo se houver erro transitório de rede.
+        await Promise.all([reloadPse(), reloadSystemConfig()]);
         setCarregando(false);
       }
     });
@@ -196,10 +215,13 @@ export function AuthProvider({ children }) {
     currentRole,
     activePse,
     reloadPse,
+    systemConfig,
+    activeSemester: systemConfig?.semestreAtivo ?? buildFallbackSystemConfig().semestreAtivo,
+    reloadSystemConfig,
     permissions,
     hasPermission,
     hasAnyPermission,
-  }), [user, currentRole, activePse, permissions]);
+  }), [user, currentRole, activePse, systemConfig, permissions]);
 
   // ─── Tela de Carregamento ────────────────────────────────────
   // Só AGORA (depois de todos os hooks) podemos fazer o return antecipado.

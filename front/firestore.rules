@@ -9,6 +9,23 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin'];
     }
 
+    // DIDÁTICO: Apenas o Administrador Geral ('admin') pode alterar configurações
+    // globais críticas do Ramo (como virar o Semestre Global em /config/system).
+    function isAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'admin';
+    }
+
+    // DIDÁTICO: Identifica se o usuário possui perfil de Líder de Equipe / Área ('lider').
+    function isLider() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'lider';
+    }
+
     // DIDÁTICO [BLINDAGEM LGPD]: Apenas quem realmente avalia candidatos faz parte da Banca.
     // O 'membro' comum NÃO entra aqui para não poder listar perfis sensíveis (/users com PcD/neurodivergência)
     // nem ler notas e pareceres confidenciais (/evaluations e /applications).
@@ -16,7 +33,7 @@ service cloud.firestore {
       return request.auth != null && 
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador'];
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador', 'lider'];
     }
 
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
@@ -50,8 +67,10 @@ service cloud.firestore {
       // DIDÁTICO [OPÇÃO A]: Leitura individual liberada para validação no formulário de cadastro (/signup)
       allow get: if true;
       allow list: if false; // Bloqueia listagem em massa (anti-scraping)
-      // Qualquer usuário recém-autenticado pode registrar sua matrícula no cadastro
-      allow create: if request.auth != null;
+      // Qualquer usuário recém-autenticado pode registrar apenas a sua própria matrícula vinculada ao seu perfil
+      allow create: if request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        matricula == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.matricula;
       // Matrículas registradas não podem ser alteradas ou deletadas por trainees
       allow update, delete: if isStaff();
     }
@@ -63,21 +82,42 @@ service cloud.firestore {
       // que precisam visualizar os inscritos nas chamadas e nas telas de aprovação.
       allow read: if request.auth != null && (request.auth.uid == userId || isBanca());
 
-      // Qualquer um logado pode criar seu perfil no momento do Cadastro (Signup)
-      allow create: if request.auth != null && request.auth.uid == userId;
+      // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS]:
+      // Todo novo perfil criado DEVE nascer obrigatoriamente como 'trainee'
+      // e sem status privilegiados (pseStatus/status), impedindo que atacantes
+      // forjem contas 'admin' ou 'gestor' diretamente via API do Firebase Auth.
+      allow create: if request.auth != null &&
+        request.auth.uid == userId &&
+        request.resource.data.cargo == 'trainee' &&
+        !('pseStatus' in request.resource.data) &&
+        !('status' in request.resource.data);
 
-      // Admins/Gestores podem alterar qualquer campo.
-      // DIDÁTICO: O próprio usuário só pode atualizar se NÃO alterar campos sensíveis ('cargo', 'pseStatus' e 'matricula').
+      // DIDÁTICO:
+      // 1. Apenas o Administrador Geral ('admin') pode alterar qualquer campo (incluindo 'cargo').
+      // 2. Gestores ('isStaff') podem editar dados de equipe/gestão, mas NUNCA o campo 'cargo' (evita auto-promoção).
+      // 3. O próprio usuário só edita dados cadastrais permitidos, bloqueando campos sensíveis.
+      //    (Permite apenas a re-inscrição legítima limpando 'pseStatus' de 'bloqueado' para null).
       allow update: if request.auth != null && (
-        isStaff() ||
+        isAdmin() ||
+        (
+          isStaff() &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
+        ) ||
         (
           request.auth.uid == userId &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus', 'matricula'])
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus', 'matricula', 'status', 'equipes', 'semestreIngresso', 'semestreIngressoIndex']) ||
+            (
+              resource.data.pseStatus == 'bloqueado' &&
+              request.resource.data.pseStatus == null &&
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'matricula', 'status', 'equipes', 'semestreIngresso', 'semestreIngressoIndex'])
+            )
+          )
         )
       );
 
-      // Apenas Admins podem deletar contas
-      allow delete: if isStaff();
+      // Apenas Administradores Gerais podem deletar contas
+      allow delete: if isAdmin();
 
       // Subcoleção de Notificações: Cada usuário só lê a sua caixa postal (exceto se já eliminado/bloqueado)
       match /notifications/{notifId} {
@@ -128,10 +168,16 @@ service cloud.firestore {
         )
       );
 
-      // Atualização: Banca pode alterar status/etapas; o candidato só pode alterar sua equipe desejada ou link do case
-      // DIDÁTICO [BLINDAGEM VULN-02]: Candidato NÃO PODE alterar o campo 'status'
+      // Atualização:
+      // - Admin controla o avanço de fase ('etapaAtual');
+      // - Banca (avaliadores/gestores) altera apenas avaliações/status dentro da etapa atual;
+      // - Candidato só pode alterar sua equipe desejada ou link do case mantendo status e etapa travados.
       allow update: if request.auth != null && (
-        isBanca() ||
+        isAdmin() ||
+        (
+          isBanca() &&
+          request.resource.data.etapaAtual == resource.data.etapaAtual
+        ) ||
         (
           !isBloqueado() &&
           resource.data.userId == request.auth.uid &&
@@ -142,7 +188,7 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isStaff();
+      allow delete: if isAdmin();
 
       // Subcoleção de anotações internas exclusivas da Banca (pareceres/notas confidenciais)
       match /private/{docId} {
@@ -266,8 +312,46 @@ service cloud.firestore {
       // DIDÁTICO: Leitura pública liberada APENAS em pse_editions (contém somente nome do edital,
       // código da edição, fase ativa e datas do cronograma — zero dados pessoais), permitindo que
       // as telas públicas /login e /signup exibam o banner de "Inscrições Abertas" antes do login.
+      // Escrita restrita exclusivamente ao Administrador Geral ('admin').
       allow read: if true;
-      allow write: if isStaff();
+      allow write: if isAdmin();
+    }
+
+        // ─── Configuração Global do Sistema (/config/system) ───
+    // Relógio oficial do Ramo IEEE CEFET/RJ: guarda o Semestre Global Ativo ("2026.1"),
+    // o contador sequencial semestreIndex (ano * 2 + (periodo - 1)) e a chave pchObrigatorio.
+    match /config/system {
+      // Todo integrante autenticado (não bloqueado) lê o semestre ativo da organização
+      allow read: if request.auth != null && !isBloqueado();
+
+      // Apenas Administrador Geral ('admin') pode virar o semestre ou alterar pchObrigatorio,
+      // com validação matemática dos campos diretamente nos servidores da Google.
+      allow create, update: if isAdmin() &&
+        request.resource.data.semestreAtivo is string &&
+        request.resource.data.semestreAtivo.matches('^20[0-9]{2}\\.[12]$') &&
+        request.resource.data.ano is int &&
+        request.resource.data.periodo in [1, 2] &&
+        request.resource.data.semestreIndex is int &&
+        request.resource.data.semestreIndex == (request.resource.data.ano * 2 + (request.resource.data.periodo - 1)) &&
+        request.resource.data.pchObrigatorio is bool;
+
+      // Impede deleção acidental do documento global de configuração
+      allow delete: if false;
+    }
+
+    // ─── Catálogo Institucional de Cargos (/config/cargos) ───
+    // Guarda a estrutura de equipes e cargos (iniciando com RAS/WolfBotz e CS/WolfByte) no servidor.
+    match /config/cargos {
+      // BLOQUEADO PARA TRAINEES: Apenas Gestão (Admin/Gestor) e Liderança podem ler a estrutura de cargos
+      allow read: if isStaff() || isLider();
+
+      // Apenas Administrador Geral ('admin') pode gravar/atualizar o catálogo de cargos
+      allow create, update: if isAdmin() &&
+        request.resource.data.equipes is list &&
+        request.resource.data.cargos is list;
+
+      // Impede deleção acidental do catálogo de cargos
+      allow delete: if false;
     }
   }
 }
