@@ -18,6 +18,14 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'admin';
     }
 
+    // DIDÁTICO: Identifica se o usuário possui perfil de Líder de Equipe / Área ('lider').
+    function isLider() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'lider';
+    }
+
     // DIDÁTICO [BLINDAGEM LGPD]: Apenas quem realmente avalia candidatos faz parte da Banca.
     // O 'membro' comum NÃO entra aqui para não poder listar perfis sensíveis (/users com PcD/neurodivergência)
     // nem ler notas e pareceres confidenciais (/evaluations e /applications).
@@ -25,7 +33,7 @@ service cloud.firestore {
       return request.auth != null && 
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador'];
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador', 'lider'];
     }
 
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
@@ -309,17 +317,16 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // ─── Configuração Global do Sistema (/config/system) ───
+        // ─── Configuração Global do Sistema (/config/system) ───
     // Relógio oficial do Ramo IEEE CEFET/RJ: guarda o Semestre Global Ativo ("2026.1"),
     // o contador sequencial semestreIndex (ano * 2 + (periodo - 1)) e a chave pchObrigatorio.
-    match /config/{docId} {
+    match /config/system {
       // Todo integrante autenticado (não bloqueado) lê o semestre ativo da organização
-      allow read: if docId == 'system' && request.auth != null && !isBloqueado();
+      allow read: if request.auth != null && !isBloqueado();
 
       // Apenas Administrador Geral ('admin') pode virar o semestre ou alterar pchObrigatorio,
       // com validação matemática dos campos diretamente nos servidores da Google.
-      allow create, update: if docId == 'system' &&
-        isAdmin() &&
+      allow create, update: if isAdmin() &&
         request.resource.data.semestreAtivo is string &&
         request.resource.data.semestreAtivo.matches('^20[0-9]{2}\\.[12]$') &&
         request.resource.data.ano is int &&
@@ -329,6 +336,21 @@ service cloud.firestore {
         request.resource.data.pchObrigatorio is bool;
 
       // Impede deleção acidental do documento global de configuração
+      allow delete: if false;
+    }
+
+    // ─── Catálogo Institucional de Cargos (/config/cargos) ───
+    // Guarda a estrutura de equipes e cargos (iniciando com RAS/WolfBotz e CS/WolfByte) no servidor.
+    match /config/cargos {
+      // BLOQUEADO PARA TRAINEES: Apenas Gestão (Admin/Gestor) e Liderança podem ler a estrutura de cargos
+      allow read: if isStaff() || isLider();
+
+      // Apenas Administrador Geral ('admin') pode gravar/atualizar o catálogo de cargos
+      allow create, update: if isAdmin() &&
+        request.resource.data.equipes is list &&
+        request.resource.data.cargos is list;
+
+      // Impede deleção acidental do catálogo de cargos
       allow delete: if false;
     }
   }

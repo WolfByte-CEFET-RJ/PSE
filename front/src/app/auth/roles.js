@@ -4,6 +4,7 @@ export const ROLES = {
   TRAINEE: 'trainee',
   MEMBRO: 'membro',
   AVALIADOR: 'avaliador',
+  LIDER: 'lider',
   GESTOR: 'gestor',
   ADMIN: 'admin',
 };
@@ -12,6 +13,7 @@ export const ROLE_LABELS = {
   [ROLES.TRAINEE]: 'Trainee / Candidato',
   [ROLES.MEMBRO]: 'Membro Efetivo',
   [ROLES.AVALIADOR]: 'Avaliador',
+  [ROLES.LIDER]: 'Líder de Equipe / Área',
   [ROLES.GESTOR]: 'Gestor Operacional',
   [ROLES.ADMIN]: 'Administrador Geral',
 };
@@ -25,6 +27,19 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.VIEW_DYNAMIC,
     PERMISSIONS.VIEW_INTERVIEW,
     PERMISSIONS.VIEW_CASE,
+  ],
+
+  // Nas próximas etapas lapidaremos permissões específicas 
+  [ROLES.LIDER]: [
+    PERMISSIONS.VIEW_HOME,
+    PERMISSIONS.VIEW_AGENDA,
+    PERMISSIONS.VIEW_PROFILE,
+    PERMISSIONS.VIEW_NOTIFICATIONS,
+    PERMISSIONS.VIEW_DYNAMIC,
+    PERMISSIONS.VIEW_INTERVIEW,
+    PERMISSIONS.EVALUATE_INTERVIEW,
+    PERMISSIONS.VIEW_CASE,
+    PERMISSIONS.EVALUATE_CANDIDATE,
   ],
 
   [ROLES.MEMBRO]: [

@@ -147,8 +147,8 @@ export function HomePage() {
           return;
         }
 
-        if (user.role === 'avaliador') {
-          // DIDÁTICO: Avaliador acompanha o andamento do PSE e acessa os painéis de banca (Dinâmica, Entrevista e Case)
+        if (user.role === 'avaliador' || user.role === 'lider') {
+          // DIDÁTICO: Avaliador e Líder acompanham o andamento do PSE e acessam os painéis de banca (Dinâmica, Entrevista e Case)
           const steps = buildStepsFromApplication(
             {
               etapaAtual: activePse.activeStageId,
@@ -158,7 +158,7 @@ export function HomePage() {
           );
 
           setProgressData({
-            title: 'Visão Avaliador: PSE Ativo',
+            title: user.role === 'lider' ? 'Visão Liderança: PSE Ativo' : 'Visão Avaliador: PSE Ativo',
             actionLabel: 'Abrir painel de avaliação',
             steps,
             nextActivity: null,
