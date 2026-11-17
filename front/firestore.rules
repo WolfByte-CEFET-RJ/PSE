@@ -82,26 +82,43 @@ service cloud.firestore {
       // que precisam visualizar os inscritos nas chamadas e nas telas de aprovação.
       allow read: if request.auth != null && (request.auth.uid == userId || isBanca());
 
-            // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS]:
+            // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS + VÍNCULO TRAINEE NA INSCRIÇÃO]:
       // Todo novo perfil criado DEVE nascer obrigatoriamente como 'trainee'
-      // e sem status ou vínculos privilegiados, impedindo que atacantes
-      // forjem contas 'admin', 'gestor' ou com cargosAtivos direto via API.
+      // e sem status ou antiguidade privilegiada. Se informar 'cargosAtivos' no momento
+      // da inscrição (/signup), a lista deve ter no máximo 1 item e ser estritamente
+      // um cargo oficial de Trainee ('CS-TEC-GER-TRA' ou 'RAS-TEC-GER-TRA').
       allow create: if request.auth != null &&
         request.auth.uid == userId &&
         request.resource.data.cargo == 'trainee' &&
         !('pseStatus' in request.resource.data) &&
         !('status' in request.resource.data) &&
-        !('cargosAtivos' in request.resource.data) &&
         !('semestreIngresso' in request.resource.data) &&
-        !('semestreIngressoIndex' in request.resource.data);
+        !('semestreIngressoIndex' in request.resource.data) &&
+        (
+          !('cargosAtivos' in request.resource.data) ||
+          (
+            request.resource.data.cargosAtivos is list &&
+            request.resource.data.cargosAtivos.size() <= 1 &&
+            (
+              request.resource.data.cargosAtivos.size() == 0 ||
+              (
+                request.resource.data.cargosAtivos[0].id in ['CS-TEC-GER-TRA', 'RAS-TEC-GER-TRA'] &&
+                request.resource.data.cargosAtivos[0].nivelAcesso == 'trainee' &&
+                request.resource.data.cargosAtivos[0].equipe in ['CS', 'RAS']
+              )
+            )
+          )
+        );
 
-      // DIDÁTICO [REGRA DA ETAPA 03 - GESTÃO DE USUÁRIOS]:
+      // DIDÁTICO [REGRA DA ETAPA 03 / 3.1 - GESTÃO DE USUÁRIOS E INSCRIÇÃO]:
       // 1. Apenas o Administrador Geral ('admin') pode alterar qualquer campo
       //    (incluindo 'cargo', 'cargosAtivos', 'equipes' e 'semestreIngresso').
       // 2. Gestores ('isStaff') podem manter fluxos do PSE, mas NUNCA alterar
       //    'cargo', 'cargosAtivos', 'semestreIngresso' ou 'semestreIngressoIndex'.
       // 3. O próprio usuário só edita dados cadastrais permitidos (foto, telefone, nome...),
-      //    bloqueando todos os campos sensíveis de hierarquia e antiguidade.
+      //    bloqueando todos os campos sensíveis de hierarquia, equipe e antiguidade.
+      // 4. Na re-inscrição de candidato bloqueado (pseStatus: 'bloqueado' -> null),
+      //    permite atualizar 'equipes' e 'cargosAtivos' APENAS para o cargo de Trainee.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
@@ -129,15 +146,30 @@ service cloud.firestore {
             (
               resource.data.pseStatus == 'bloqueado' &&
               request.resource.data.pseStatus == null &&
+              resource.data.cargo == 'trainee' &&
+              request.resource.data.cargo == 'trainee' &&
               !request.resource.data.diff(resource.data).affectedKeys().hasAny([
                 'cargo',
-                'cargosAtivos',
                 'matricula',
                 'status',
-                'equipes',
                 'semestreIngresso',
                 'semestreIngressoIndex'
-              ])
+              ]) &&
+              (
+                !('cargosAtivos' in request.resource.data) ||
+                (
+                  request.resource.data.cargosAtivos is list &&
+                  request.resource.data.cargosAtivos.size() <= 1 &&
+                  (
+                    request.resource.data.cargosAtivos.size() == 0 ||
+                    (
+                      request.resource.data.cargosAtivos[0].id in ['CS-TEC-GER-TRA', 'RAS-TEC-GER-TRA'] &&
+                      request.resource.data.cargosAtivos[0].nivelAcesso == 'trainee' &&
+                      request.resource.data.cargosAtivos[0].equipe in ['CS', 'RAS']
+                    )
+                  )
+                )
+              )
             )
           )
         )
@@ -196,9 +228,9 @@ service cloud.firestore {
       );
 
       // Atualização:
-      // - Admin controla o avanço de fase ('etapaAtual');
+      // - Admin controla o avanço de fase ('etapaAtual') e pode corrigir qualquer campo;
       // - Banca (avaliadores/gestores) altera apenas avaliações/status dentro da etapa atual;
-      // - Candidato só pode alterar sua equipe desejada ou link do case mantendo status e etapa travados.
+      // - Candidato só pode enviar/atualizar o link do case ('caseDeliveryLink'), mantendo equipeDesejada, status e etapa travados.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
@@ -209,7 +241,7 @@ service cloud.firestore {
           !isBloqueado() &&
           resource.data.userId == request.auth.uid &&
           request.resource.data.userId == resource.data.userId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['equipeDesejada', 'caseDeliveryLink']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caseDeliveryLink']) &&
           request.resource.data.status == resource.data.status &&
           request.resource.data.etapaAtual == resource.data.etapaAtual
         )

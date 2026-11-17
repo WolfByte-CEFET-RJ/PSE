@@ -6,6 +6,7 @@ import { Card } from "../../../../components/ui/Card/Card"
 import { Badge } from "../../../../components/ui/Badge/Badge"
 import { ROLES } from "../../../../app/auth/roles"
 import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService"
+import { formatEquipeDisplayName } from "../../../../app/services/cargosService"
 import { Button } from "../../../../components/ui/Button/Button"
 import { navigationItems } from "../../../../app/config/navigation"
 import { useAuth } from "../../../../app/auth/AuthContext"
@@ -130,15 +131,15 @@ export const ProfilePage = () => {
                 )}
               </div>
 
-              {/* Lista os múltiplos cargos oficiais ou equipes extras */}
+              {/* Lista os múltiplos cargos oficiais ou equipes extras (usando nome amigável WolfByte / WolfBotz) */}
               <div className="flex flex-wrap gap-1.5">
                 {user?.cargosAtivos?.length > 0 ? (
                   user.cargosAtivos.map((link) => (
                     <span
-                      key={link.id}
+                      key={`${link.id}-${link.subequipe}`}
                       className="rounded-xl bg-primary-light/70 px-3 py-1 text-xs font-bold text-primary"
                     >
-                      {link.equipe} • {link.subequipe} — {link.nome}
+                      {formatEquipeDisplayName(link.equipe)} • {link.subequipe} — {link.nome}
                     </span>
                   ))
                 ) : user?.teams?.length > 0 ? (
@@ -147,7 +148,7 @@ export const ProfilePage = () => {
                       key={team}
                       className="rounded-xl bg-surface-muted px-3 py-1 text-xs font-bold text-text-primary"
                     >
-                      {team}
+                      {formatEquipeDisplayName(team)}
                     </span>
                   ))
                 ) : (

@@ -35,6 +35,7 @@ import {
   getCargosByEquipe,
   getSubequipesByEquipe,
   deriveHighestRoleFromCargos,
+  formatEquipeDisplayName,
 } from "../../../../app/services/cargosService";
 import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService";
 
@@ -471,7 +472,7 @@ export function AdminUsersPage() {
                   : "bg-surface-muted text-text-secondary hover:bg-border/60"
                   }`}
               >
-                {eq === "todas" ? "Todas" : eq}
+                {eq === "todas" ? "Todas" : formatEquipeDisplayName(eq)}
               </button>
             ))}
           </div>
@@ -535,15 +536,15 @@ export function AdminUsersPage() {
                           </Badge>
                         </div>
 
-                        {/* Vínculos multi-cargo oficiais ou equipes antigas */}
+                        {/* Vínculos multi-cargo oficiais (exibindo nome amigável WolfByte / WolfBotz) */}
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {(u.cargosAtivos ?? []).length > 0
                             ? u.cargosAtivos.map((link) => (
                               <span
-                                key={link.id}
+                                key={`${link.id}-${link.subequipe}`}
                                 className="rounded-lg bg-primary-light/60 px-2.5 py-0.5 text-[11px] font-bold text-primary"
                               >
-                                {link.equipe} • {link.subequipe} — {link.nome}
+                                {formatEquipeDisplayName(link.equipe)} • {link.subequipe} — {link.nome}
                               </span>
                             ))
                             : (u.teams ?? []).map((team) => (
@@ -551,7 +552,7 @@ export function AdminUsersPage() {
                                 key={team}
                                 className="rounded-lg bg-surface-muted px-2.5 py-0.5 text-[11px] font-bold text-text-secondary"
                               >
-                                {team}
+                                {formatEquipeDisplayName(team)}
                               </span>
                             ))}
                         </div>
@@ -653,10 +654,10 @@ export function AdminUsersPage() {
                     const isSingleCargo = formCargosAtivos.length === 1;
                     return (
                       <span
-                        key={link.id}
+                        key={`${link.id}-${link.subequipe}`}
                         className="inline-flex items-center gap-1.5 rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary"
                       >
-                        {link.equipe} • {link.subequipe} — {link.nome} ({link.nivelAcesso})
+                        {formatEquipeDisplayName(link.equipe)} • {link.subequipe} — {link.nome} ({link.nivelAcesso})
                         {isSingleCargo ? (
                           <span
                             className="ml-1 text-[11px] opacity-75"
@@ -679,7 +680,7 @@ export function AdminUsersPage() {
                   })
                 ) : (
                   <span className="text-xs text-text-secondary italic">
-                    Nenhum cargo do catálogo RAS/CS vinculado.
+                    Nenhum cargo do catálogo WolfByte/WolfBotz vinculado.
                   </span>
                 )}
               </div>

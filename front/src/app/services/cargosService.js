@@ -12,6 +12,9 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { ROLES } from '../auth/roles';
+import { formatEquipeDisplayName } from '../config/pseTeams';
+
+export { formatEquipeDisplayName };
 
 // Cache em memória durante a sessão para gastar apenas 1 leitura no Firestore
 let cachedCatalog = null;
