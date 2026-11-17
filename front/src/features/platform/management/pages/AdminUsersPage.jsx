@@ -2,19 +2,16 @@
 // AdminUsersPage.jsx
 // Tela de Gestão de Usuários no Painel Admin (/admin/usuarios)
 //
-// O que ela faz:
-//   - Mostra todos os usuários da plataforma em cards
-//   - Permite buscar por nome, e-mail ou matrícula
-//   - Permite filtrar por cargo (perfil do sistema)
-//   - Permite editar: cargo, equipes, status e dados básicos
-//   - Suporta múltiplas equipes por usuário (até 3 ou mais)
-//   - Permite ativar / desativar um usuário
+// O que ela faz na Etapa 03:
+//   - Carrega os usuários via userService.js (corrigindo gravação de 'equipes')
+//   - Carrega os cargos reais do catálogo no Firestore (/config/cargos)
+//   - Permite apenas ao 'admin' editar vínculos multi-cargo, status e semestre de ingresso
+//   - Deixa 'gestor' e 'lider' em modo visualização (mantendo etiquetas PCD/Neurodivergência)
+//   - Calcula automaticamente aptidão para banca (2026.2 -> 2027.2, com isenção para Líder/Gestor/Admin)
 // ============================================================
 
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, getDocs, doc, updateDoc } from "firebase/firestore";
-import { db } from "../../../../app/services/firebase";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../../components/ui/Card/Card";
@@ -23,7 +20,23 @@ import { Button } from "../../../../components/ui/Button/Button";
 import { Input } from "../../../../components/ui/Input/Input";
 import { Avatar } from "../../../../components/ui/Avatar/Avatar";
 import { IconButton } from "../../../../components/ui/IconButton/IconButton";
+import { Modal } from "../../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../../../app/config/navigation";
+import { useAuth } from "../../../../app/auth/AuthContext";
+import { ROLES, ROLE_LABELS } from "../../../../app/auth/roles";
+import { PERMISSIONS } from "../../../../app/auth/permissions";
+import {
+  listAllUsers,
+  updateUserByAdmin,
+  toggleUserAccountStatus,
+} from "../../../../app/services/userService";
+import {
+  getCargosCatalog,
+  getCargosByEquipe,
+  getSubequipesByEquipe,
+  deriveHighestRoleFromCargos,
+} from "../../../../app/services/cargosService";
+import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService";
 
 // ─── Ícones simples ────────────────────────────────────────
 
@@ -44,211 +57,317 @@ function SearchIcon() {
   );
 }
 
-// ─── Dados de referência ────────────────────────────────────
+// ─── Dados de referência derivados do RBAC ──────────────────
 
-// Cargo / Perfil no sistema (RBAC)
-// Cada cargo define o que o usuário pode fazer na plataforma
-const CARGO_OPTIONS = [
-  { value: "trainee",  label: "Trainee / Candidato" },
-  { value: "avaliador", label: "Avaliador" },
-  { value: "membro",  label: "Membro do Ramo" },
-  { value: "gestor",  label: "Gestor Operacional" },
-  { value: "admin",   label: "Administrador Geral" },
+const ROLE_ORDER = [
+  ROLES.TRAINEE,
+  ROLES.MEMBRO,
+  ROLES.AVALIADOR,
+  ROLES.LIDER,
+  ROLES.GESTOR,
+  ROLES.ADMIN,
 ];
 
-// Visual de cada cargo: cor do badge
+const CARGO_OPTIONS = ROLE_ORDER.map((role) => ({
+  value: role,
+  label: ROLE_LABELS[role] ?? role,
+}));
+
+// Variantes oficiais do componente Badge (primary | success | warning | error | info)
 const CARGO_BADGE_VARIANT = {
-  trainee:  "info",
-  avaliador: "warning",
-  membro:   "primary",
-  gestor:   "success",
-  admin:    "danger",
+  [ROLES.TRAINEE]: "info",
+  [ROLES.MEMBRO]: "primary",
+  [ROLES.AVALIADOR]: "warning",
+  [ROLES.LIDER]: "primary",
+  [ROLES.GESTOR]: "success",
+  [ROLES.ADMIN]: "error",
 };
 
-// Status da conta do usuário
 const STATUS_OPTIONS = [
-  { value: "ativo",    label: "Ativo" },
-  { value: "pendente", label: "Pendente no PSE" },
-  { value: "inativo",  label: "Inativo" },
+  { value: "ativo", label: "Ativo" },
+  { value: "inativo", label: "Inativo" },
 ];
 
-// Todas as equipes disponíveis no ramo
-// Um membro pode participar de até 3 ou mais equipes simultaneamente
-const EQUIPES = [
-  "WolfByte (IA & Web)",
-  "WolfBotz (Robótica)",
-  "RocketWolf (Aeroespacial)",
-  "FótonWolf (Optoeletrônica)",
-  "SocialWolf (Impacto Social)",
-  "WIE",
-  "Gestão Operacional",
-];
+// Monta a etiqueta visual de aptidão para banca avaliadora (carência vs isenção)
+function getEligibilityBadgeInfo(semestreIngresso, activeSemester, cargo) {
+  const details = getEvaluatorEligibilityDetails(semestreIngresso, activeSemester, cargo);
+
+  if (details.reason === "trainee") return null;
+  if (details.reason === "exempt_role") {
+    return { variant: "success", text: "✅ Apto p/ Banca (Cargo de Liderança)" };
+  }
+  if (details.reason === "tenure_met") {
+    return { variant: "success", text: `✅ Apto p/ Banca (${details.semestersDiff} sem.)` };
+  }
+  if (details.reason === "in_grace_period") {
+    return { variant: "warning", text: `⏳ Em carência (libera em ${details.unlockSemester})` };
+  }
+  return { variant: "info", text: "📅 Semestre de ingresso não informado" };
+}
 
 // ─── Componente Principal ────────────────────────────────────
 
 export function AdminUsersPage() {
   const navigate = useNavigate();
+  const { user: loggedUser, hasPermission, activeSemester } = useAuth();
 
-  // Lista de usuários — carregada do Firestore
+  // Apenas 'admin' possui PERMISSIONS.MANAGE_USERS; Gestor e Líder ficam em modo visualização
+  const canManageUsers = hasPermission(PERMISSIONS.MANAGE_USERS);
+
   const [users, setUsers] = useState([]);
+  const [catalogoEquipes, setCatalogoEquipes] = useState([]);
+  const [catalogoCargos, setCatalogoCargos] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Carregar usuários reais do Firestore
+  // Carrega usuários e o catálogo oficial de cargos (RAS e CS) em paralelo
   useEffect(() => {
-    const fetchUsers = async () => {
+    let ativo = true;
+    const carregarDados = async () => {
       try {
-        const snap = await getDocs(collection(db, 'users'));
-        const data = snap.docs.map(d => {
-          const u = d.data();
-          const nome = u.nome ?? 'Sem nome';
-          const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
-          return {
-            id: d.id,
-            name: nome,
-            email: u.email ?? '---',
-            matricula: u.matricula ?? '---',
-            phone: u.telefone ?? '---',
-            initials,
-            cargo: u.cargo ?? 'trainee',
-            teams: u.equipes ?? [],
-            status: u.status ?? 'ativo',
-            pcd: u.pcd ?? false,
-            neurodivergente: u.neurodivergente ?? 'Não',
-          };
-        });
-        setUsers(data);
-      } catch (err) {
-        // console.error('[AdminUsers] Erro ao carregar usuários:', err);
+        const [listaUsuarios, catalogo] = await Promise.all([
+          listAllUsers(),
+          getCargosCatalog(),
+        ]);
+        if (!ativo) return;
+        setUsers(listaUsuarios);
+        setCatalogoEquipes(catalogo.equipes ?? []);
+        setCatalogoCargos(catalogo.cargos ?? []);
+      } catch (_err) {
+        // Falha silenciosa mantendo listas vazias seguras
       } finally {
-        setLoading(false);
+        if (ativo) setLoading(false);
       }
     };
-    fetchUsers();
+    carregarDados();
+    return () => {
+      ativo = false;
+    };
   }, []);
 
   // Estado de busca e filtros da listagem
   const [searchTerm, setSearchTerm] = useState("");
   const [cargoFilter, setCargoFilter] = useState("todos");
   const [statusFilter, setStatusFilter] = useState("todos");
+  const [teamFilter, setTeamFilter] = useState("todas");
 
-
-  // Controle do Modal de Edição (aberto/fechado)
+  // Controle do Modal de Edição
   const [isModalOpen, setIsModalOpen] = useState(false);
-
-  // Usuário que está sendo editado (null = nenhum)
   const [editingUser, setEditingUser] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Campos do formulário de edição
-  const [formCargo, setFormCargo] = useState("");
-  const [formTeams, setFormTeams] = useState([]);    // Array de equipes selecionadas
-  const [formStatus, setFormStatus] = useState("");
+  // Campos do formulário de edição (exclusivo Admin)
+  const [formCargo, setFormCargo] = useState(ROLES.TRAINEE);
+  const [formCargosAtivos, setFormCargosAtivos] = useState([]);
+  const [formSemestreIngresso, setFormSemestreIngresso] = useState("");
+  const [formStatus, setFormStatus] = useState("ativo");
   const [formEmail, setFormEmail] = useState("");
   const [formPhone, setFormPhone] = useState("");
 
-  // Mensagem de confirmação exibida após salvar
-  const [toast, setToast] = useState("");
+  // Seletores em cascata para adicionar novos cargos institucionais do /config/cargos
+  const [selectedEquipe, setSelectedEquipe] = useState("");
+  const [selectedSubequipe, setSelectedSubequipe] = useState("");
+  const [selectedCargoId, setSelectedCargoId] = useState("");
 
-  // ─ Exibe mensagem de feedback por 3 segundos ─────────────
+  // Feedback visual e controle do popover explicativo da carência
+  const [toast, setToast] = useState("");
+  const [modalError, setModalError] = useState("");
+  const [isCarenciaInfoOpen, setIsCarenciaInfoOpen] = useState(false);
+
   const showToast = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 3000);
+    setTimeout(() => setToast(""), 3500);
   };
 
-  // ─ Abre o modal de edição com os dados do usuário ────────
-  const handleOpenEditModal = (user) => {
-    setEditingUser(user);
-    setFormCargo(user.cargo);
-    setFormTeams([...user.teams]); // cria uma cópia do array
-    setFormStatus(user.status);
-    setFormEmail(user.email);
-    setFormPhone(user.phone);
+  // Opções derivadas para o seletor em cascata do modal
+  const subequipesDisponiveis = useMemo(
+    () => (selectedEquipe ? getSubequipesByEquipe(catalogoCargos, selectedEquipe) : []),
+    [catalogoCargos, selectedEquipe]
+  );
+
+  const cargosDisponiveisNaSubequipe = useMemo(() => {
+    if (!selectedEquipe) return [];
+    const daEquipe = getCargosByEquipe(catalogoCargos, selectedEquipe);
+    return selectedSubequipe
+      ? daEquipe.filter((c) => c.subequipe === selectedSubequipe)
+      : daEquipe;
+  }, [catalogoCargos, selectedEquipe, selectedSubequipe]);
+
+  // Siglas de equipes presentes no catálogo + nos usuários para o filtro da página
+  const filterTeamOptions = useMemo(() => {
+    const conjunto = new Set(catalogoEquipes.map((e) => e.sigla));
+    for (const u of users) {
+      for (const t of u.teams ?? []) conjunto.add(t);
+    }
+    return ["todas", ...Array.from(conjunto).sort((a, b) => a.localeCompare(b, "pt-BR"))];
+  }, [catalogoEquipes, users]);
+
+  // ─ Abre o modal de edição (somente se canManageUsers === true) ─
+  const handleOpenEditModal = (targetUser) => {
+    if (!canManageUsers) return;
+
+    const siglainicial = catalogoEquipes[0]?.sigla ?? "";
+
+    setEditingUser(targetUser);
+    setFormCargo(targetUser.cargo);
+    setFormCargosAtivos(targetUser.cargosAtivos ?? []);
+    setFormSemestreIngresso(targetUser.semestreIngresso ?? "");
+    setFormStatus(targetUser.status);
+    setFormEmail(targetUser.email);
+    setFormPhone(targetUser.phone === "---" ? "" : targetUser.phone);
+    setSelectedEquipe(siglainicial);
+    setSelectedSubequipe("");
+    setSelectedCargoId("");
+    setModalError("");
+    setIsCarenciaInfoOpen(false);
     setIsModalOpen(true);
   };
 
-  // ─ Salva as alterações feitas no usuário ─────────────────
+  // Monta o objeto enxuto de vínculo a partir do item completo do catálogo
+  const buildCargoLinkItem = (cargoObj) => ({
+    id: cargoObj.id,
+    equipe: cargoObj.equipe,
+    subequipe: cargoObj.subequipe,
+    area: cargoObj.area,
+    nome: cargoObj.nome,
+    nivelAcesso: cargoObj.nivelAcesso,
+  });
+
+  // Atualiza a lista de cargos no formulário e recalcula o perfil RBAC automaticamente
+  const applyCargosListUpdate = (novaLista) => {
+    setFormCargosAtivos(novaLista);
+    setSelectedCargoId("");
+    setModalError("");
+
+    // Calcula automaticamente o maior perfil (preservando 'admin' se já estiver selecionado)
+    if (formCargo !== ROLES.ADMIN && novaLista.length > 0) {
+      setFormCargo(deriveHighestRoleFromCargos(novaLista));
+    }
+  };
+
+  // ─ Adiciona um cargo oficial do catálogo ao usuário em edição ─
+  const handleAddCargoLink = () => {
+    if (!selectedCargoId) return;
+    const cargoObj = catalogoCargos.find((c) => c.id === selectedCargoId);
+    if (!cargoObj) return;
+
+    if (formCargosAtivos.some((c) => c.id === cargoObj.id)) {
+      setModalError("Esse cargo já está vinculado a este usuário.");
+      return;
+    }
+
+    applyCargosListUpdate([...formCargosAtivos, buildCargoLinkItem(cargoObj)]);
+  };
+
+  // ─ Substitui o único cargo ativo por outro (impede passar por 0 cargos) ─
+  const handleReplaceSingleCargo = () => {
+    if (!selectedCargoId || formCargosAtivos.length !== 1) return;
+    const cargoObj = catalogoCargos.find((c) => c.id === selectedCargoId);
+    if (!cargoObj) return;
+
+    if (formCargosAtivos[0]?.id === cargoObj.id) {
+      setModalError("Esse já é o cargo atual deste usuário.");
+      return;
+    }
+
+    applyCargosListUpdate([buildCargoLinkItem(cargoObj)]);
+  };
+
+  // ─ Remove um cargo do usuário (bloqueado se houver apenas 1 cargo ativo) ─
+  const handleRemoveCargoLink = (cargoId) => {
+    if (formCargosAtivos.length <= 1) {
+      return;
+    }
+
+    const novaLista = formCargosAtivos.filter((c) => c.id !== cargoId);
+    applyCargosListUpdate(novaLista);
+  };
+
+  // ─ Salva alterações via userService (corrigindo gravação em 'equipes') ─
   const handleSaveUser = async (e) => {
     e.preventDefault();
+    if (!canManageUsers || !editingUser) return;
 
+    setModalError("");
+    setIsSaving(true);
     try {
-      const userRef = doc(db, 'users', editingUser.id);
-      await updateDoc(userRef, {
+      const atualizado = await updateUserByAdmin(editingUser.id, {
         cargo: formCargo,
-        teams: formTeams,
+        cargosAtivos: formCargosAtivos,
         status: formStatus,
         email: formEmail,
-        telefone: formPhone // No Firestore o campo se chama telefone
+        telefone: formPhone,
+        semestreIngresso: formSemestreIngresso,
       });
 
-      // Atualiza o usuário na lista com os novos valores
       setUsers((prev) =>
-        prev.map((u) =>
-          u.id === editingUser.id
-            ? { ...u, cargo: formCargo, teams: formTeams, status: formStatus, email: formEmail, phone: formPhone }
-            : u
-        )
+        prev.map((u) => (u.id === editingUser.id ? { ...u, ...atualizado } : u))
       );
 
       showToast(`✅ Usuário "${editingUser.name}" atualizado com sucesso!`);
       setIsModalOpen(false);
     } catch (err) {
-      // console.error('[AdminUsersPage] Erro ao salvar usuário:', err);
-      showToast('❌ Erro ao salvar alterações.');
+      setModalError(err.message || "❌ Erro ao salvar alterações no Firestore.");
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  // ─ Ativa / Desativa o usuário com 1 clique ───────────────
+  // ─ Ativa / Desativa conta rapidamente (exclusivo Admin) ─
   const handleToggleStatus = async (userId) => {
+    if (!canManageUsers) return;
     try {
-      const userToToggle = users.find(u => u.id === userId);
+      const userToToggle = users.find((u) => u.id === userId);
       if (!userToToggle) return;
-      const novoStatus = userToToggle.status === "ativo" ? "inativo" : "ativo";
 
-      const userRef = doc(db, 'users', userId);
-      await updateDoc(userRef, { status: novoStatus });
-
+      const novoStatus = await toggleUserAccountStatus(userId, userToToggle.status);
       setUsers((prev) =>
-        prev.map((u) => {
-          if (u.id !== userId) return u;
-          return { ...u, status: novoStatus };
-        })
+        prev.map((u) => (u.id === userId ? { ...u, status: novoStatus } : u))
       );
-      showToast(`${novoStatus === "ativo" ? "✅" : "🚫"} Usuário ${novoStatus === "ativo" ? "ativado" : "desativado"}.`);
-    } catch (err) {
-      // console.error('[AdminUsersPage] Erro ao alterar status do usuário:', err);
-      showToast('❌ Erro ao alterar status.');
+      showToast(
+        `${novoStatus === "ativo" ? "✅" : "🚫"} Usuário ${novoStatus === "ativo" ? "ativado" : "desativado"
+        }.`
+      );
+    } catch (_err) {
+      showToast("❌ Erro ao alterar status.");
     }
   };
 
-  // ─ Marca / Desmarca uma equipe no formulário ──────────────
-  // Ao clicar numa equipe no modal, ela entra ou sai do array
-  const handleToggleTeam = (team) => {
-    setFormTeams((prev) =>
-      prev.includes(team)
-        ? prev.filter((t) => t !== team)   // remove se já estava
-        : [...prev, team]                  // adiciona se não estava
-    );
-  };
-
-  // ─ Filtragem da lista de usuários ────────────────────────
-  const filteredUsers = users.filter((user) => {
+  // ─ Filtragem da lista de usuários ─
+  const filteredUsers = users.filter((u) => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.matricula.toLowerCase().includes(searchTerm.toLowerCase());
+      u.name.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.matricula.toLowerCase().includes(q);
 
-    const matchesCargo = cargoFilter === "todos" || user.cargo === cargoFilter;
-    const matchesStatus = statusFilter === "todos" || user.status === statusFilter;
+    const matchesCargo = cargoFilter === "todos" || u.cargo === cargoFilter;
+    const matchesStatus = statusFilter === "todos" || u.status === statusFilter;
+    const matchesTeam =
+      teamFilter === "todas" ||
+      (u.teams ?? []).includes(teamFilter) ||
+      (u.cargosAtivos ?? []).some((c) => c.equipe === teamFilter);
 
-    return matchesSearch && matchesCargo && matchesStatus;
+    return matchesSearch && matchesCargo && matchesStatus && matchesTeam;
   });
 
-  // ─ Métricas rápidas para o banner ────────────────────────
   const totalAtivos = users.filter((u) => u.status === "ativo").length;
-  const totalTrainees = users.filter((u) => u.cargo === "trainee").length;
+  const totalTrainees = users.filter((u) => u.cargo === ROLES.TRAINEE).length;
+  const getCargoLabel = (cargo) => ROLE_LABELS[cargo] ?? cargo;
 
-  // ─ Nome amigável de um cargo ─────────────────────────────
-  const getCargoLabel = (cargo) =>
-    CARGO_OPTIONS.find((c) => c.value === cargo)?.label ?? cargo;
+  // Prévia em tempo real da elegibilidade dentro do modal de edição
+  const modalEligibility = getEvaluatorEligibilityDetails(
+    formSemestreIngresso,
+    activeSemester,
+    formCargo
+  );
+
+  const loggedInitials = (loggedUser?.name ?? "U")
+    .split(" ")
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -265,7 +384,7 @@ export function AdminUsersPage() {
             <BackArrowIcon />
           </IconButton>
           <div className="min-w-0 flex-1">
-            <DashboardHeader title="Gestão de Usuários" initials="RF" />
+            <DashboardHeader title="Gestão de Usuários" initials={loggedInitials} />
           </div>
         </div>
 
@@ -273,17 +392,18 @@ export function AdminUsersPage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              Diretório de Pessoas • PSE 2026
+              Diretório de Pessoas • Semestre {activeSemester}
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
               Usuários da Plataforma
             </h2>
             <p className="text-xs text-text-secondary mt-0.5">
-              Gerencie perfis, equipes e permissões de todos os membros e candidatos.
+              {canManageUsers
+                ? "Gerencie vínculos multi-cargo, perfis de acesso, ingresso e status dos integrantes."
+                : "Modo visualização: consulte integrantes, cargos, acessibilidade e aptidão de banca."}
             </p>
           </div>
 
-          {/* Três contadores de métricas */}
           <div className="flex items-center gap-3">
             <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center">
               <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Total</span>
@@ -300,7 +420,6 @@ export function AdminUsersPage() {
           </div>
         </Card>
 
-        {/* ── Toast de feedback ─────────────────────────────── */}
         {toast ? (
           <div className="rounded-xl border border-primary bg-primary-light p-3 text-xs font-bold text-primary">
             {toast}
@@ -309,8 +428,6 @@ export function AdminUsersPage() {
 
         {/* ── Barra de busca e filtros ──────────────────────── */}
         <Card className="flex flex-col gap-3 py-4">
-
-          {/* Campo de busca por texto */}
           <div className="relative">
             <Input
               placeholder="Buscar por nome, e-mail ou matrícula..."
@@ -323,22 +440,38 @@ export function AdminUsersPage() {
             </div>
           </div>
 
-          {/* Filtro por Cargo */}
+          {/* Filtro por Cargo (RBAC — inclui 'lider') */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-xs font-bold text-text-secondary shrink-0">Cargo:</span>
+            <span className="text-xs font-bold text-text-secondary shrink-0">Perfil:</span>
             {["todos", ...CARGO_OPTIONS.map((c) => c.value)].map((cargo) => (
               <button
                 key={cargo}
                 type="button"
                 onClick={() => setCargoFilter(cargo)}
-                className={`
-                  shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200
-                  ${cargoFilter === cargo
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-surface-muted text-text-secondary hover:bg-border/60"}
-                `}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${cargoFilter === cargo
+                  ? "bg-primary text-white shadow-sm"
+                  : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                  }`}
               >
                 {cargo === "todos" ? "Todos" : getCargoLabel(cargo)}
+              </button>
+            ))}
+          </div>
+
+          {/* Filtro por Equipe */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            <span className="text-xs font-bold text-text-secondary shrink-0">Equipe:</span>
+            {filterTeamOptions.map((eq) => (
+              <button
+                key={eq}
+                type="button"
+                onClick={() => setTeamFilter(eq)}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${teamFilter === eq
+                  ? "bg-primary text-white shadow-sm"
+                  : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                  }`}
+              >
+                {eq === "todas" ? "Todas" : eq}
               </button>
             ))}
           </div>
@@ -346,17 +479,15 @@ export function AdminUsersPage() {
           {/* Filtro por Status */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <span className="text-xs font-bold text-text-secondary shrink-0">Status:</span>
-            {["todos", "ativo", "pendente", "inativo"].map((s) => (
+            {["todos", "ativo", "inativo"].map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => setStatusFilter(s)}
-                className={`
-                  shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200
-                  ${statusFilter === s
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-surface-muted text-text-secondary hover:bg-border/60"}
-                `}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${statusFilter === s
+                  ? "bg-primary text-white shadow-sm"
+                  : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                  }`}
               >
                 {s === "todos" ? "Todos" : s.charAt(0).toUpperCase() + s.slice(1)}
               </button>
@@ -365,230 +496,399 @@ export function AdminUsersPage() {
         </Card>
 
         {/* ── Grid de cards de usuários ─────────────────────── */}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {filteredUsers.length > 0 ? (
-            filteredUsers.map((user) => (
-              <Card
-                key={user.id}
-                className={`
-                  flex flex-col justify-between gap-4 p-5 transition-all duration-200
-                  ${user.status === "inativo" ? "opacity-60" : "hover:border-primary/40"}
-                `}
-              >
-                {/* Linha superior: Avatar + Nome + Cargo */}
-                <div className="flex items-start gap-3.5">
-                  <Avatar initials={user.initials} size="md" />
+        {loading ? (
+          <p className="text-sm text-text-secondary animate-pulse text-center py-8">
+            Carregando usuários e catálogo de cargos...
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {filteredUsers.length > 0 ? (
+              filteredUsers.map((u) => {
+                const eligibilityBadge = getEligibilityBadgeInfo(
+                  u.semestreIngresso,
+                  activeSemester,
+                  u.cargo
+                );
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2 flex-wrap">
-                      <div className="min-w-0">
-                        <h3 className="font-bold text-text-primary text-base truncate">
-                          {user.name}
-                        </h3>
-                        <p className="text-xs text-text-secondary truncate">
-                          {user.email} • Matrícula: {user.matricula}
-                        </p>
-                      </div>
-
-                      {/* Badge do Cargo (RBAC) */}
-                      <Badge variant={CARGO_BADGE_VARIANT[user.cargo] ?? "primary"}>
-                        {getCargoLabel(user.cargo)}
-                      </Badge>
-                    </div>
-
-                    {/* Equipes do membro — múltiplos badges side by side */}
-                    {/* Um membro pode ter até 3 ou mais equipes simultâneas */}
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {user.teams.map((team) => (
-                        <span
-                          key={team}
-                          className="rounded-lg bg-primary-light/60 px-2.5 py-0.5 text-[11px] font-bold text-primary"
-                        >
-                          {team}
-                        </span>
-                      ))}
-                    </div>
-
-                    {/* Indicadores de Acessibilidade (discretos, só se houver) */}
-                    <div className="mt-1.5 flex items-center gap-2">
-                      {user.pcd && (
-                        <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">
-                          ♿ PCD
-                        </span>
-                      )}
-                      {user.neurodivergente && user.neurodivergente !== "Não" && (
-                        <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">
-                          🧠 {user.neurodivergente}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Linha inferior: Status + Ações */}
-                <div className="flex items-center justify-between border-t border-border/60 pt-3">
-                  {/* Badge de Status */}
-                  <Badge
-                    variant={
-                      user.status === "ativo"
-                        ? "success"
-                        : user.status === "pendente"
-                        ? "warning"
-                        : "danger"
-                    }
-                  >
-                    {user.status === "ativo"
-                      ? "Ativo ✅"
-                      : user.status === "pendente"
-                      ? "Pendente ⏳"
-                      : "Inativo 🚫"}
-                  </Badge>
-
-                  {/* Botões de ação */}
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="ghost"
-                      className="text-xs py-1 px-3 min-h-0 text-primary font-bold"
-                      onClick={() => handleOpenEditModal(user)}
-                    >
-                      ✏️ Editar
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className={`text-xs py-1 px-3 min-h-0 font-bold ${
-                        user.status === "ativo" ? "text-error" : "text-success"
+                return (
+                  <Card
+                    key={u.id}
+                    className={`flex flex-col justify-between gap-4 p-5 transition-all duration-200 ${u.status === "inativo" ? "opacity-60" : "hover:border-primary/40"
                       }`}
-                      onClick={() => handleToggleStatus(user.id)}
-                    >
-                      {user.status === "ativo" ? "🚫 Desativar" : "✅ Ativar"}
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            ))
-          ) : (
-            // Estado vazio — nenhum resultado encontrado
-            <Card className="col-span-full py-10 text-center text-text-secondary">
-              <p className="text-base font-semibold">Nenhum usuário encontrado com esse filtro.</p>
-              <p className="text-xs mt-1">Tente ajustar a busca ou os filtros acima.</p>
-            </Card>
-          )}
-        </div>
+                  >
+                    <div className="flex items-start gap-3.5">
+                      <Avatar initials={u.initials} size="md" />
 
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2 flex-wrap">
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-text-primary text-base truncate">
+                              {u.name}
+                            </h3>
+                            <p className="text-xs text-text-secondary truncate">
+                              {u.email} • Matrícula: {u.matricula}
+                            </p>
+                          </div>
+
+                          <Badge variant={CARGO_BADGE_VARIANT[u.cargo] ?? "primary"}>
+                            {getCargoLabel(u.cargo)}
+                          </Badge>
+                        </div>
+
+                        {/* Vínculos multi-cargo oficiais ou equipes antigas */}
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {(u.cargosAtivos ?? []).length > 0
+                            ? u.cargosAtivos.map((link) => (
+                              <span
+                                key={link.id}
+                                className="rounded-lg bg-primary-light/60 px-2.5 py-0.5 text-[11px] font-bold text-primary"
+                              >
+                                {link.equipe} • {link.subequipe} — {link.nome}
+                              </span>
+                            ))
+                            : (u.teams ?? []).map((team) => (
+                              <span
+                                key={team}
+                                className="rounded-lg bg-surface-muted px-2.5 py-0.5 text-[11px] font-bold text-text-secondary"
+                              >
+                                {team}
+                              </span>
+                            ))}
+                        </div>
+
+                        {/* Aptidão de Banca (Carência / Isenção) + Acessibilidade (PCD / Neurodivergência) */}
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {eligibilityBadge && (
+                            <Badge variant={eligibilityBadge.variant} className="py-0.5 px-2.5 text-[10px]">
+                              {eligibilityBadge.text}
+                            </Badge>
+                          )}
+                          {u.semestreIngresso && (
+                            <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">
+                              Ingresso: {u.semestreIngresso}
+                            </span>
+                          )}
+                          {u.pcd && (
+                            <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">
+                              ♿ PCD
+                            </span>
+                          )}
+                          {u.neurodivergente && u.neurodivergente !== "Não" && u.neurodivergente !== "nao" && (
+                            <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">
+                              🧠 {u.neurodivergente}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Rodapé do Card: Status + Ações (botões exibidos apenas para Admin) */}
+                    <div className="flex items-center justify-between border-t border-border/60 pt-3">
+                      <Badge variant={u.status === "inativo" ? "error" : "success"}>
+                        {u.status === "inativo" ? "Inativo 🚫" : "Ativo ✅"}
+                      </Badge>
+
+                      {canManageUsers && (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="ghost"
+                            className="text-xs py-1 px-3 min-h-0 text-primary font-bold"
+                            onClick={() => handleOpenEditModal(u)}
+                          >
+                            ✏️ Editar
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            className={`text-xs py-1 px-3 min-h-0 font-bold ${u.status === "ativo" ? "text-error" : "text-success"
+                              }`}
+                            onClick={() => handleToggleStatus(u.id)}
+                          >
+                            {u.status === "ativo" ? "🚫 Desativar" : "✅ Ativar"}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </Card>
+                );
+              })
+            ) : (
+              <Card className="col-span-full py-10 text-center text-text-secondary">
+                <p className="text-base font-semibold">Nenhum usuário encontrado com esse filtro.</p>
+                <p className="text-xs mt-1">Tente ajustar a busca ou os filtros acima.</p>
+              </Card>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* ── Modal de Edição de Usuário ────────────────────────
-          Aparece ao clicar em "✏️ Editar" em qualquer card.
-          O Admin pode editar: cargo, equipes, status, e-mail e telefone.
-          Matrícula e nome não são editáveis pelo Admin (dado institucional).
-      ─────────────────────────────────────────────────────── */}
-      {isModalOpen && editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs overflow-y-auto">
-          <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl flex flex-col gap-4 my-auto">
+      {/* ── Modal de Edição de Usuário (exclusivo Admin) ── */}
+      <Modal
+        open={Boolean(canManageUsers && isModalOpen && editingUser)}
+        title={editingUser ? `✏️ Editar: ${editingUser.name}` : ""}
+        onClose={() => !isSaving && setIsModalOpen(false)}
+        bodyClassName="pr-1"
+      >
+        {editingUser && (
+          <form onSubmit={handleSaveUser} className="flex flex-col gap-5">
+            <p className="text-xs text-text-secondary">
+              Matrícula: <strong>{editingUser.matricula}</strong> • Semestre Global:{" "}
+              <strong>{activeSemester}</strong>
+            </p>
 
-            {/* Cabeçalho do Modal */}
-            <div className="flex items-center justify-between border-b border-border/60 pb-3">
+            {/* 1. Construtor Multi-Cargo conectado ao /config/cargos */}
+            <div className="rounded-2xl border border-border bg-background/60 p-3.5 flex flex-col gap-3">
               <div>
-                <h3 className="text-lg font-bold text-text-primary">
-                  ✏️ Editar Usuário
-                </h3>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  {editingUser.name} • Matrícula: {editingUser.matricula}
+                <span className="text-xs font-bold uppercase text-text-secondary">
+                  Cargos no Ramo (/config/cargos — RAS & CS)
+                </span>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Adicione um ou mais vínculos. O maior nível sugerirá o perfil de acesso automaticamente.
                 </p>
               </div>
-              <button
-                type="button"
-                className="text-text-secondary hover:text-text-primary text-lg font-bold"
-                onClick={() => setIsModalOpen(false)}
-              >
-                ✕
-              </button>
+
+              {/* Lista dos cargos já atribuídos */}
+              <div className="flex flex-wrap gap-1.5">
+                {formCargosAtivos.length > 0 ? (
+                  formCargosAtivos.map((link) => {
+                    const isSingleCargo = formCargosAtivos.length === 1;
+                    return (
+                      <span
+                        key={link.id}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary"
+                      >
+                        {link.equipe} • {link.subequipe} — {link.nome} ({link.nivelAcesso})
+                        {isSingleCargo ? (
+                          <span
+                            className="ml-1 text-[11px] opacity-75"
+                            title="Mínimo de 1 cargo: substitua pelo seletor abaixo ou adicione outro antes de remover"
+                          >
+                            🔒
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCargoLink(link.id)}
+                            className="ml-1 rounded-full px-1 hover:bg-primary/20 cursor-pointer"
+                            aria-label={`Remover ${link.nome}`}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })
+                ) : (
+                  <span className="text-xs text-text-secondary italic">
+                    Nenhum cargo do catálogo RAS/CS vinculado.
+                  </span>
+                )}
+              </div>
+
+              {formCargosAtivos.length === 1 && (
+                <p className="text-[11px] text-text-secondary">
+                  🔒 Usuário precisa manter ao menos 1 cargo ativo. Use{" "}
+                  <strong>Substituir cargo atual</strong> ou adicione outro antes de remover este.
+                </p>
+              )}
+
+              {/* Cascata: Equipe -> Subequipe -> Cargo -> Botão Adicionar */}
+              <div className="grid gap-2 sm:grid-cols-2">
+                <select
+                  className="rounded-xl border border-border bg-white px-2.5 py-2 text-xs text-text-primary"
+                  value={selectedEquipe}
+                  onChange={(e) => {
+                    setSelectedEquipe(e.target.value);
+                    setSelectedSubequipe("");
+                    setSelectedCargoId("");
+                  }}
+                >
+                  <option value="">Equipe...</option>
+                  {catalogoEquipes.map((eq) => (
+                    <option key={eq.sigla} value={eq.sigla}>
+                      {eq.sigla} — {eq.nome}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  className="rounded-xl border border-border bg-white px-2.5 py-2 text-xs text-text-primary"
+                  value={selectedSubequipe}
+                  disabled={!selectedEquipe}
+                  onChange={(e) => {
+                    setSelectedSubequipe(e.target.value);
+                    setSelectedCargoId("");
+                  }}
+                >
+                  <option value="">Todas subequipes</option>
+                  {subequipesDisponiveis.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  className="sm:col-span-2 rounded-xl border border-border bg-white px-2.5 py-2 text-xs text-text-primary"
+                  value={selectedCargoId}
+                  disabled={!selectedEquipe}
+                  onChange={(e) => setSelectedCargoId(e.target.value)}
+                >
+                  <option value="">Escolha o cargo...</option>
+                  {cargosDisponiveisNaSubequipe.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome} ({c.area}) [{c.nivelAcesso}]
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!selectedCargoId}
+                  onClick={handleAddCargoLink}
+                  className="min-h-[38px] flex-1 py-1.5 text-xs"
+                >
+                  {formCargosAtivos.length > 0
+                    ? "+ Adicionar outro cargo"
+                    : "+ Adicionar cargo ao usuário"}
+                </Button>
+
+                {formCargosAtivos.length === 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={!selectedCargoId}
+                    onClick={handleReplaceSingleCargo}
+                    className="min-h-[38px] border border-primary/30 bg-white py-1.5 text-xs font-bold text-primary hover:bg-primary-light/40"
+                  >
+                    🔄 Substituir cargo atual
+                  </Button>
+                )}
+              </div>
             </div>
 
-            <form onSubmit={handleSaveUser} className="flex flex-col gap-5">
-
-              {/* Campo: Cargo / Perfil no sistema */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold uppercase text-text-secondary">
-                  Cargo / Perfil no Sistema
-                </label>
-                <select
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-text-primary focus:border-primary focus:outline-none"
-                  value={formCargo}
-                  onChange={(e) => setFormCargo(e.target.value)}
-                >
-                  {CARGO_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-text-secondary">
-                  Isso define as permissões de acesso do usuário na plataforma.
+            {/* 2. Perfil de Acesso na Plataforma (Calculado Automaticamente) */}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-surface-muted/40 px-3.5 py-2.5">
+              <div>
+                <span className="block text-xs font-bold uppercase text-text-secondary">
+                  Perfil de Acesso na Plataforma
+                </span>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Definido automaticamente pelo maior cargo atribuído acima.
                 </p>
               </div>
+              <Badge variant={CARGO_BADGE_VARIANT[formCargo] ?? "primary"}>
+                {getCargoLabel(formCargo)}
+              </Badge>
+            </div>
 
-              {/* Campo: Equipes — Checkboxes para múltipla seleção */}
-              {/* Um membro pode estar em até 3 ou mais equipes ao mesmo tempo */}
-              <div className="flex flex-col gap-2">
+            {/* 3. Semestre de Ingresso + Botão (?) + Prévia da Carência */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-bold uppercase text-text-secondary">
-                  Equipes ({formTeams.length} selecionada{formTeams.length !== 1 ? "s" : ""})
+                  Semestre de Ingresso no Ramo (ex: 2026.2)
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {EQUIPES.map((team) => {
-                    const isSelected = formTeams.includes(team);
-                    return (
-                      <button
-                        key={team}
-                        type="button"
-                        onClick={() => handleToggleTeam(team)}
-                        className={`
-                          rounded-xl border px-3 py-2 text-xs font-bold text-left transition-all duration-200
-                          ${isSelected
-                            ? "border-primary bg-primary-light/60 text-primary"
-                            : "border-border bg-background text-text-secondary hover:border-primary/40"}
-                        `}
-                      >
-                        {isSelected ? "✓ " : ""}{team}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Campo: Status da conta */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold uppercase text-text-secondary">
-                  Status da Conta
-                </label>
-                <select
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-text-primary focus:border-primary focus:outline-none"
-                  value={formStatus}
-                  onChange={(e) => setFormStatus(e.target.value)}
+                <button
+                  type="button"
+                  onClick={() => setIsCarenciaInfoOpen((prev) => !prev)}
+                  aria-label="Como funciona a carência para avaliar?"
+                  aria-expanded={isCarenciaInfoOpen}
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-extrabold transition-colors cursor-pointer ${isCarenciaInfoOpen
+                      ? "border-primary bg-primary text-white"
+                      : "border-border bg-white text-text-secondary hover:border-primary hover:text-primary"
+                    }`}
                 >
-                  {STATUS_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  ?
+                </button>
               </div>
 
-              {/* Campo: E-mail (correção de dado cadastral) */}
+              {/* Balão explicativo aberto ao clicar no (?) — renderizado em bloco para não cortar no modal */}
+              {isCarenciaInfoOpen && (
+                <div className="rounded-xl border border-primary/30 bg-primary-light/30 p-3 text-xs leading-relaxed text-text-secondary">
+                  <p className="font-bold text-text-primary mb-1">
+                    Como funciona a carência para banca avaliadora?
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>
+                      <strong>Membros comuns:</strong> precisam cumprir{" "}
+                      <strong>1 semestre completo</strong> como membro após o ingresso
+                      antes de avaliar (ex: entrou em <strong>2026.2</strong> → vivencia{" "}
+                      <strong>2027.1</strong> → libera em <strong>2027.2</strong>).
+                    </li>
+                    <li>
+                      <strong>Líder, Gestor e Admin:</strong> são{" "}
+                      <strong>isentos da carência</strong> e possuem permissão direta
+                      para avaliar por já exercerem cargos de liderança/gestão.
+                    </li>
+                  </ul>
+                </div>
+              )}
+
+              <Input
+                type="text"
+                value={formSemestreIngresso}
+                onChange={(e) => setFormSemestreIngresso(e.target.value)}
+                placeholder="Ex: 2026.2 (deixe vazio se ainda for candidato)"
+              />
+
+              {(formCargo === ROLES.LIDER ||
+                formCargo === ROLES.GESTOR ||
+                formCargo === ROLES.ADMIN) && (
+                  <p className="text-[11px] font-semibold text-success">
+                    ✅ Perfil isento de carência: possui acesso direto às avaliações.
+                  </p>
+                )}
+
+              {(formCargo === ROLES.MEMBRO || formCargo === ROLES.AVALIADOR) &&
+                modalEligibility.reason === "tenure_met" && (
+                  <p className="text-[11px] font-semibold text-success">
+                    ✅ Apto para banca ({modalEligibility.semestersDiff} semestres no Ramo).
+                  </p>
+                )}
+
+              {(formCargo === ROLES.MEMBRO || formCargo === ROLES.AVALIADOR) &&
+                !modalEligibility.eligible && (
+                  <div className="rounded-xl border border-warning/50 bg-warning-light/40 p-2.5 text-xs text-text-primary">
+                    ⚠️ <strong>Aviso de Carência:</strong>{" "}
+                    {modalEligibility.reason === "in_grace_period"
+                      ? `Ingressou em ${formSemestreIngresso} — cumpre 1 semestre efetivo antes de liberar avaliação em ${modalEligibility.unlockSemester}.`
+                      : "Informe o semestre de ingresso para calcular a liberação de avaliação (1 semestre efetivo)."}
+                  </div>
+                )}
+            </div>
+
+            {/* 4. Status, E-mail e Telefone */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-bold uppercase text-text-secondary">
+                Status da Conta
+              </label>
+              <select
+                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-text-primary focus:border-primary focus:outline-none"
+                value={formStatus}
+                onChange={(e) => setFormStatus(e.target.value)}
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-bold uppercase text-text-secondary">
-                  E-mail de Contato
+                  E-mail
                 </label>
                 <Input
                   type="email"
                   value={formEmail}
                   onChange={(e) => setFormEmail(e.target.value)}
-                  placeholder="email@exemplo.com"
                   required
                 />
               </div>
-
-              {/* Campo: Telefone (correção de dado cadastral) */}
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-bold uppercase text-text-secondary">
                   Telefone / WhatsApp
@@ -600,21 +900,30 @@ export function AdminUsersPage() {
                   placeholder="(00) 91234-5678"
                 />
               </div>
+            </div>
 
-              {/* Botões de ação do modal */}
-              <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-1">
-                <Button type="button" variant="ghost" onClick={() => setIsModalOpen(false)}>
-                  Cancelar
-                </Button>
-                <Button type="submit" variant="primary">
-                  💾 Salvar Alterações
-                </Button>
-              </div>
+            {modalError && (
+              <p className="rounded-xl border border-error/40 bg-error-light/30 p-2.5 text-xs font-semibold text-error">
+                {modalError}
+              </p>
+            )}
 
-            </form>
-          </div>
-        </div>
-      )}
+            <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={isSaving}
+                onClick={() => setIsModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" variant="primary" disabled={isSaving}>
+                {isSaving ? "Salvando..." : "💾 Salvar Alterações"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       <BottomNavigation items={navigationItems} />
     </main>

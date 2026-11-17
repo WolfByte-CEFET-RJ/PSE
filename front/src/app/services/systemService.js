@@ -83,6 +83,9 @@ export function getPreviousSemesterString(semestre) {
   return `${parsed.ano - 1}.2`;
 }
 
+// Perfis que já exercem liderança/diretoria e NÃO precisam esperar carência para avaliar
+const ROLES_ISENTOS_CARENCIA = ['lider', 'gestor', 'admin'];
+
 // Calcula quantos semestres completos de casa um integrante possui em relação ao semestre ativo.
 // Retorna null se algum dos dois semestres não estiver preenchido ou for inválido.
 export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
@@ -94,86 +97,118 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
   return ativo.semestreIndex - ingresso.semestreIndex;
 }
 
-// Regra Institucional de Antiguidade (Carência de 6 Meses / 1 PSE Completo):
-//   Ex: Aprovado no PSE "2026.1":
-//     - Em "2026.1": diferença = 0 -> false
-//     - Em "2026.2": diferença = 1 -> false (cumprindo seu 1º semestre como membro)
-//     - Em "2027.1": diferença = 2 -> true  (apto automaticamente para avaliar!)
-export function isEligibleForEvaluator(semestreIngresso, semestreAtivo) {
-  const diff = getSemestersTenureCount(semestreIngresso, semestreAtivo);
-  return diff !== null && diff >= 2;
-}
+  // Regra Institucional de Antiguidade (1 semestre completo de vivência como membro):
+  //   Ex: Aprovado no PSE "2026.2":
+  //     - Em "2026.2": diferença = 0 -> false (ingressando)
+  //     - Em "2027.1": diferença = 1 -> false (cumprindo seu 1º semestre como membro)
+  //     - Em "2027.2": diferença = 2 -> true  (apto automaticamente para avaliar!)
+  //
+  // Exceção: 'lider', 'gestor' e 'admin' são isentos por já ocuparem cargos altos.
+  export function isEligibleForEvaluator(semestreIngresso, semestreAtivo, role = null) {
+    if (ROLES_ISENTOS_CARENCIA.includes(role)) {
+      return true;
+    }
 
-// Constrói o estado padrão seguro quando o banco ainda não tem /config/system
-export function buildFallbackSystemConfig() {
-  const fallbackStr = getDefaultSemesterFromDate();
-  const parsed = parseSemesterString(fallbackStr);
-
-  return {
-    semestreAtivo: parsed.semestreAtivo,
-    ano: parsed.ano,
-    periodo: parsed.periodo,
-    semestreIndex: parsed.semestreIndex,
-    pchObrigatorio: false,
-    isInitialized: false,
-    atualizadoEm: null,
-    atualizadoPor: null,
-  };
-}
-
-// Lê o documento único /config/system no Firestore (apenas 1 leitura por sessão)
-export async function getSystemConfig() {
-  const ref = doc(db, SYSTEM_CONFIG_COLLECTION, SYSTEM_CONFIG_DOC_ID);
-  const snap = await getDoc(ref);
-
-  if (!snap.exists()) {
-    return buildFallbackSystemConfig();
+    const diff = getSemestersTenureCount(semestreIngresso, semestreAtivo);
+    return diff !== null && diff >= 2;
   }
 
-  const data = snap.data();
-  const parsed = parseSemesterString(data.semestreAtivo);
+  // Retorna um resumo completo da elegibilidade para mostrar badges explicativas na tela.
+  export function getEvaluatorEligibilityDetails(semestreIngresso, semestreAtivo, role = null) {
+    if (role === 'trainee') {
+      return { eligible: false, reason: 'trainee', semestersDiff: null, unlockSemester: null };
+    }
 
-  if (!parsed) {
-    return buildFallbackSystemConfig();
+    if (ROLES_ISENTOS_CARENCIA.includes(role)) {
+      return { eligible: true, reason: 'exempt_role', semestersDiff: null, unlockSemester: null };
+    }
+
+    const parsedIngresso = parseSemesterString(semestreIngresso);
+    if (!parsedIngresso) {
+      return { eligible: false, reason: 'missing_semester', semestersDiff: null, unlockSemester: null };
+    }
+
+    const diff = getSemestersTenureCount(semestreIngresso, semestreAtivo);
+    // 1 semestre de vivência (+1) e libera no semestre seguinte (+2) -> ex: 2026.2 -> 2027.1 -> 2027.2
+    const unlockSemester = getNextSemesterString(getNextSemesterString(parsedIngresso.semestreAtivo));
+
+    if (diff !== null && diff >= 2) {
+      return { eligible: true, reason: 'tenure_met', semestersDiff: diff, unlockSemester };
+    }
+
+    return { eligible: false, reason: 'in_grace_period', semestersDiff: diff, unlockSemester };
   }
 
-  return {
-    semestreAtivo: parsed.semestreAtivo,
-    ano: data.ano ?? parsed.ano,
-    periodo: data.periodo ?? parsed.periodo,
-    semestreIndex: data.semestreIndex ?? parsed.semestreIndex,
-    pchObrigatorio: Boolean(data.pchObrigatorio),
-    isInitialized: true,
-    atualizadoEm: data.atualizadoEm ?? null,
-    atualizadoPor: data.atualizadoPor ?? null,
-  };
-}
+  // Constrói o estado padrão seguro quando o banco ainda não tem /config/system
+  export function buildFallbackSystemConfig() {
+    const fallbackStr = getDefaultSemesterFromDate();
+    const parsed = parseSemesterString(fallbackStr);
 
-// Cria ou atualiza oficialmente o Semestre Global e a chave de cobrança de PCH.
-// No servidor, o firestore.rules exige cargo == 'admin' e valida todos os campos.
-export async function updateSystemConfig({ semestreAtivo, pchObrigatorio, uid }) {
-  const parsed = parseSemesterString(semestreAtivo);
-
-  if (!parsed) {
-    throw new Error('Formato de semestre inválido. Use AAAA.1 ou AAAA.2 (ex: 2026.1).');
+    return {
+      semestreAtivo: parsed.semestreAtivo,
+      ano: parsed.ano,
+      periodo: parsed.periodo,
+      semestreIndex: parsed.semestreIndex,
+      pchObrigatorio: false,
+      isInitialized: false,
+      atualizadoEm: null,
+      atualizadoPor: null,
+    };
   }
 
-  const payload = {
-    semestreAtivo: parsed.semestreAtivo,
-    ano: parsed.ano,
-    periodo: parsed.periodo,
-    semestreIndex: parsed.semestreIndex,
-    pchObrigatorio: Boolean(pchObrigatorio),
-    atualizadoEm: serverTimestamp(),
-    atualizadoPor: uid ?? null,
-  };
+  // Lê o documento único /config/system no Firestore (apenas 1 leitura por sessão)
+  export async function getSystemConfig() {
+    const ref = doc(db, SYSTEM_CONFIG_COLLECTION, SYSTEM_CONFIG_DOC_ID);
+    const snap = await getDoc(ref);
 
-  const ref = doc(db, SYSTEM_CONFIG_COLLECTION, SYSTEM_CONFIG_DOC_ID);
-  await setDoc(ref, payload, { merge: true });
+    if (!snap.exists()) {
+      return buildFallbackSystemConfig();
+    }
 
-  return {
-    ...payload,
-    isInitialized: true,
-  };
-}
+    const data = snap.data();
+    const parsed = parseSemesterString(data.semestreAtivo);
+
+    if (!parsed) {
+      return buildFallbackSystemConfig();
+    }
+
+    return {
+      semestreAtivo: parsed.semestreAtivo,
+      ano: data.ano ?? parsed.ano,
+      periodo: data.periodo ?? parsed.periodo,
+      semestreIndex: data.semestreIndex ?? parsed.semestreIndex,
+      pchObrigatorio: Boolean(data.pchObrigatorio),
+      isInitialized: true,
+      atualizadoEm: data.atualizadoEm ?? null,
+      atualizadoPor: data.atualizadoPor ?? null,
+    };
+  }
+
+  // Cria ou atualiza oficialmente o Semestre Global e a chave de cobrança de PCH.
+  // No servidor, o firestore.rules exige cargo == 'admin' e valida todos os campos.
+  export async function updateSystemConfig({ semestreAtivo, pchObrigatorio, uid }) {
+    const parsed = parseSemesterString(semestreAtivo);
+
+    if (!parsed) {
+      throw new Error('Formato de semestre inválido. Use AAAA.1 ou AAAA.2 (ex: 2026.1).');
+    }
+
+    const payload = {
+      semestreAtivo: parsed.semestreAtivo,
+      ano: parsed.ano,
+      periodo: parsed.periodo,
+      semestreIndex: parsed.semestreIndex,
+      pchObrigatorio: Boolean(pchObrigatorio),
+      atualizadoEm: serverTimestamp(),
+      atualizadoPor: uid ?? null,
+    };
+
+    const ref = doc(db, SYSTEM_CONFIG_COLLECTION, SYSTEM_CONFIG_DOC_ID);
+    await setDoc(ref, payload, { merge: true });
+
+    return {
+      ...payload,
+      isInitialized: true,
+    };
+  }
 

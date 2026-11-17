@@ -27,7 +27,7 @@ import { auth, db } from '../services/firebase';
 // auth e db: os dois serviços do Firebase configurados em firebase.js
 
 import { getActivePse } from '../services/pseService';
-import { getSystemConfig, buildFallbackSystemConfig } from '../services/systemService';
+import { getSystemConfig, buildFallbackSystemConfig, isEligibleForEvaluator } from '../services/systemService';
 import { ROLES, ROLE_PERMISSIONS, ROLE_LABELS } from './roles';
 import { PERMISSIONS } from './permissions';
 
@@ -127,6 +127,9 @@ export function AuthProvider({ children }) {
               matricula: perfil.matricula,
               telefone: perfil.telefone,
               teams: perfil.equipes ?? [],
+              cargosAtivos: Array.isArray(perfil.cargosAtivos) ? perfil.cargosAtivos : [],
+              semestreIngresso: perfil.semestreIngresso ?? null,
+              semestreIngressoIndex: perfil.semestreIngressoIndex ?? null,
               genero: perfil.genero,
               pcd: perfil.pcd,
               neurodivergente: perfil.neurodivergente,
@@ -207,21 +210,30 @@ export function AuthProvider({ children }) {
   // DIDÁTICO [BLINDAGEM VULN-03]: Removida a função 'switchRole' global.
   // O cargo do usuário agora é estritamente derivado do banco de dados (Firestore)
   // e não pode ser manipulado client-side via DevTools.
+  const activeSemester = systemConfig?.semestreAtivo ?? buildFallbackSystemConfig().semestreAtivo;
+  const isEvaluatorEligible = isEligibleForEvaluator(user?.semestreIngresso, activeSemester, currentRole);
+
   const contextValue = useMemo(() => ({
     user: user
-      ? { ...user, role: currentRole, roleLabel: ROLE_LABELS[currentRole] }
+      ? {
+          ...user,
+          role: currentRole,
+          roleLabel: ROLE_LABELS[currentRole],
+          isEvaluatorEligible,
+        }
       : null,
     setUser,
     currentRole,
     activePse,
     reloadPse,
     systemConfig,
-    activeSemester: systemConfig?.semestreAtivo ?? buildFallbackSystemConfig().semestreAtivo,
+    activeSemester,
+    isEvaluatorEligible,
     reloadSystemConfig,
     permissions,
     hasPermission,
     hasAnyPermission,
-  }), [user, currentRole, activePse, systemConfig, permissions]);
+  }), [user, currentRole, activePse, systemConfig, activeSemester, isEvaluatorEligible, permissions]);
 
   // ─── Tela de Carregamento ────────────────────────────────────
   // Só AGORA (depois de todos os hooks) podemos fazer o return antecipado.

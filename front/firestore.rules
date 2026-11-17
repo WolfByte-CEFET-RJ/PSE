@@ -82,35 +82,62 @@ service cloud.firestore {
       // que precisam visualizar os inscritos nas chamadas e nas telas de aprovação.
       allow read: if request.auth != null && (request.auth.uid == userId || isBanca());
 
-      // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS]:
+            // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS]:
       // Todo novo perfil criado DEVE nascer obrigatoriamente como 'trainee'
-      // e sem status privilegiados (pseStatus/status), impedindo que atacantes
-      // forjem contas 'admin' ou 'gestor' diretamente via API do Firebase Auth.
+      // e sem status ou vínculos privilegiados, impedindo que atacantes
+      // forjem contas 'admin', 'gestor' ou com cargosAtivos direto via API.
       allow create: if request.auth != null &&
         request.auth.uid == userId &&
         request.resource.data.cargo == 'trainee' &&
         !('pseStatus' in request.resource.data) &&
-        !('status' in request.resource.data);
+        !('status' in request.resource.data) &&
+        !('cargosAtivos' in request.resource.data) &&
+        !('semestreIngresso' in request.resource.data) &&
+        !('semestreIngressoIndex' in request.resource.data);
 
-      // DIDÁTICO:
-      // 1. Apenas o Administrador Geral ('admin') pode alterar qualquer campo (incluindo 'cargo').
-      // 2. Gestores ('isStaff') podem editar dados de equipe/gestão, mas NUNCA o campo 'cargo' (evita auto-promoção).
-      // 3. O próprio usuário só edita dados cadastrais permitidos, bloqueando campos sensíveis.
-      //    (Permite apenas a re-inscrição legítima limpando 'pseStatus' de 'bloqueado' para null).
+      // DIDÁTICO [REGRA DA ETAPA 03 - GESTÃO DE USUÁRIOS]:
+      // 1. Apenas o Administrador Geral ('admin') pode alterar qualquer campo
+      //    (incluindo 'cargo', 'cargosAtivos', 'equipes' e 'semestreIngresso').
+      // 2. Gestores ('isStaff') podem manter fluxos do PSE, mas NUNCA alterar
+      //    'cargo', 'cargosAtivos', 'semestreIngresso' ou 'semestreIngressoIndex'.
+      // 3. O próprio usuário só edita dados cadastrais permitidos (foto, telefone, nome...),
+      //    bloqueando todos os campos sensíveis de hierarquia e antiguidade.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
           isStaff() &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'cargo',
+            'cargosAtivos',
+            'semestreIngresso',
+            'semestreIngressoIndex'
+          ])
         ) ||
         (
           request.auth.uid == userId &&
           (
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus', 'matricula', 'status', 'equipes', 'semestreIngresso', 'semestreIngressoIndex']) ||
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'cargo',
+              'cargosAtivos',
+              'pseStatus',
+              'matricula',
+              'status',
+              'equipes',
+              'semestreIngresso',
+              'semestreIngressoIndex'
+            ]) ||
             (
               resource.data.pseStatus == 'bloqueado' &&
               request.resource.data.pseStatus == null &&
-              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'matricula', 'status', 'equipes', 'semestreIngresso', 'semestreIngressoIndex'])
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                'cargo',
+                'cargosAtivos',
+                'matricula',
+                'status',
+                'equipes',
+                'semestreIngresso',
+                'semestreIngressoIndex'
+              ])
             )
           )
         )

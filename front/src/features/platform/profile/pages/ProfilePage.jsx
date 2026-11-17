@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom"
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader"
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
 import { Card } from "../../../../components/ui/Card/Card"
+import { Badge } from "../../../../components/ui/Badge/Badge"
+import { ROLES } from "../../../../app/auth/roles"
+import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService"
 import { Button } from "../../../../components/ui/Button/Button"
 import { navigationItems } from "../../../../app/config/navigation"
 import { useAuth } from "../../../../app/auth/AuthContext"
@@ -14,7 +17,12 @@ import { atualizarFotoPerfil, fazerLogout } from "../../../../app/services/authS
 export const ProfilePage = () => {
   const navigate = useNavigate();
   // Pega o usuário logado e o cargo do contexto global (AuthContext)
-  const { user, setUser } = useAuth();
+  const { user, setUser, activeSemester } = useAuth();
+  const eligibility = getEvaluatorEligibilityDetails(
+    user?.semestreIngresso,
+    activeSemester,
+    user?.role
+  );
   const photoInputRef = useRef(null);
   const [photoError, setPhotoError] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -88,15 +96,85 @@ export const ProfilePage = () => {
                 )}
               </button>
             </div>
-            <div className="flex flex-col justify-center items-center">
+            <div className="flex flex-col justify-center items-center gap-1.5 text-center">
               {/* Exibe o nome real do usuário logado vindo do Firestore */}
               <h2 className="text-xl font-bold">{user?.name ?? 'Usuário'}</h2>
               {/* Exibe a matrícula real do usuário logado vindo do Firestore */}
-              <p className="text-sm text-text-secondary font-medium">Matrícula: {user?.matricula ?? '---'}</p>
+              <p className="text-sm text-text-secondary font-medium">
+                Matrícula: {user?.matricula ?? '---'}
+              </p>
+
+              {/* Crachá do Perfil de Acesso na plataforma */}
+              {user?.roleLabel && (
+                <Badge variant="primary" className="mt-1">
+                  🏛️ {user.roleLabel}
+                </Badge>
+              )}
             </div>
+
             {photoError && <p className="text-xs text-error">{photoError}</p>}
             {!photoError && <p className="text-xs text-text-secondary">Adicione uma foto de perfil (opcional).</p>}
           </div>
+
+          {/* Bloco de Cargos no Ramo & Situação na Banca (visível quando houver vínculos/equipes ou ingresso) */}
+          {(user?.cargosAtivos?.length > 0 || user?.teams?.length > 0 || user?.role !== ROLES.TRAINEE) && (
+            <div className="rounded-2xl border border-border/80 bg-surface-muted/30 p-4 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+                  Atuação no Ramo IEEE
+                </span>
+                {user?.semestreIngresso && (
+                  <span className="text-[11px] font-semibold text-text-secondary">
+                    Ingresso: <strong>{user.semestreIngresso}</strong>
+                  </span>
+                )}
+              </div>
+
+              {/* Lista os múltiplos cargos oficiais ou equipes extras */}
+              <div className="flex flex-wrap gap-1.5">
+                {user?.cargosAtivos?.length > 0 ? (
+                  user.cargosAtivos.map((link) => (
+                    <span
+                      key={link.id}
+                      className="rounded-xl bg-primary-light/70 px-3 py-1 text-xs font-bold text-primary"
+                    >
+                      {link.equipe} • {link.subequipe} — {link.nome}
+                    </span>
+                  ))
+                ) : user?.teams?.length > 0 ? (
+                  user.teams.map((team) => (
+                    <span
+                      key={team}
+                      className="rounded-xl bg-surface-muted px-3 py-1 text-xs font-bold text-text-primary"
+                    >
+                      {team}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-text-secondary italic">
+                    Nenhum cargo específico vinculado ainda.
+                  </span>
+                )}
+              </div>
+
+              {/* Situação para atuar como Avaliador no PSE */}
+              {user?.role !== ROLES.TRAINEE && (
+                <div className="pt-1 border-t border-border/60">
+                  {eligibility.eligible ? (
+                    <p className="text-xs font-semibold text-success">
+                      {eligibility.reason === 'exempt_role'
+                        ? '✅ Apto para banca avaliadora (isenção por cargo de liderança/gestão).'
+                        : `✅ Apto para banca avaliadora (${eligibility.semestersDiff} semestres no Ramo).`}
+                    </p>
+                  ) : eligibility.reason === 'in_grace_period' ? (
+                    <p className="text-xs font-semibold text-warning">
+                      ⏳ Em carência para avaliação: libera automaticamente em {eligibility.unlockSemester}.
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Card de Frequência & Desempenho do Trainee na Etapa do Case */}
           <div className="rounded-2xl border border-primary/20 bg-primary-light/30 p-5 flex flex-col gap-3">
