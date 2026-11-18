@@ -12,9 +12,13 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { ROLES } from '../auth/roles';
-import { formatEquipeDisplayName } from '../config/pseTeams';
+import { EQUIPE_DISPLAY_NAMES, formatEquipeDisplayName } from '../config/pseTeams';
 
 export { formatEquipeDisplayName };
+
+export const GLOBAL_SCOPE = 'GLOBAL';
+export const NO_TEAM_SCOPE = 'NONE';
+export const KNOWN_TEAM_ROOTS = Object.keys(EQUIPE_DISPLAY_NAMES); // ['CS', 'RAS']
 
 // Cache em memória durante a sessão para gastar apenas 1 leitura no Firestore
 let cachedCatalog = null;
@@ -120,8 +124,86 @@ export function getSubequipesByEquipe(cargos = [], siglaEquipe) {
  */
 export function normalizeTeamRoot(teamName) {
     if (!teamName || typeof teamName !== 'string') return '';
-    const cleanKey = teamName.trim().toUpperCase().replace(/[\s_-]+/g, '');
+    const cleanKey = teamName
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toUpperCase()
+        .replace(/[\s_-]+/g, '');
     return TEAM_ALIAS_TO_ROOT[cleanKey] ?? teamName.trim();
+}
+
+const ADMIN_SCOPE_LEVELS = new Set([ROLES.LIDER, ROLES.GESTOR, ROLES.ADMIN]);
+
+/**
+ * 6. Descobre a quais equipes-mãe ('CS' = WolfByte, 'RAS' = WolfBotz) o usuário
+ *    tem escopo de liderança/gestão para exibir no TeamContextSelector (aba Admin, Case, Usuários).
+ *
+ *    REGRA DE SEGURANÇA:
+ *      Se o usuário é Líder/Gestor em uma equipe (ex: CS) e apenas Membro comum em outra
+ *      (ex: RAS), a equipe onde ele é apenas 'membro' NÃO entra no escopo administrativo.
+ *      Se `cargosAtivos` estiver vazio (contas legadas), usa `teams`/`equipes` como fallback.
+ */
+export function resolveUserTeamScopes(user, role = null) {
+    if (!user) return [];
+
+    const activeRole = String(role ?? user.role ?? user.cargo ?? '').toLowerCase();
+    if (!ADMIN_SCOPE_LEVELS.has(activeRole)) {
+        return [];
+    }
+
+    const cargosAtivos = Array.isArray(user.cargosAtivos) ? user.cargosAtivos : [];
+    const fallbackTeams = Array.isArray(user.teams)
+        ? user.teams
+        : Array.isArray(user.equipes)
+            ? user.equipes
+            : [];
+
+    let candidateRoots = [];
+
+    if (cargosAtivos.length > 0) {
+        // Filtra estritamente cargos com nível de liderança/gestão (exclui cargos 'membro' e 'trainee')
+        candidateRoots = cargosAtivos
+            .filter((c) => ADMIN_SCOPE_LEVELS.has(String(c?.nivelAcesso ?? '').toLowerCase()))
+            .map((c) => normalizeTeamRoot(c?.equipe));
+    } else if (fallbackTeams.length > 0) {
+        // Fallback apenas para contas antigas de Líder/Gestor que ainda não usam cargosAtivos
+        candidateRoots = fallbackTeams.map((t) => normalizeTeamRoot(t));
+    }
+
+    const uniqueValid = Array.from(new Set(candidateRoots.filter(Boolean)));
+    return uniqueValid.sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+/**
+ * 7. Verifica se um candidato (string da subequipe escolhida, ex: 'WolfByteIA')
+ *    ou um usuário (objeto com cargosAtivos/teams) pertence ao escopo ativo.
+ */
+export function matchesTeamScope(teamOrUser, activeTeamScope) {
+    if (!activeTeamScope || activeTeamScope === GLOBAL_SCOPE) return true;
+    if (activeTeamScope === NO_TEAM_SCOPE) return false;
+
+    const targetRoot = normalizeTeamRoot(activeTeamScope);
+    if (!targetRoot) return false;
+
+    if (typeof teamOrUser === 'string') {
+        return normalizeTeamRoot(teamOrUser) === targetRoot;
+    }
+
+    if (teamOrUser && typeof teamOrUser === 'object') {
+        const cargos = Array.isArray(teamOrUser.cargosAtivos) ? teamOrUser.cargosAtivos : [];
+        if (cargos.some((c) => normalizeTeamRoot(c?.equipe) === targetRoot)) {
+            return true;
+        }
+        const teams = Array.isArray(teamOrUser.teams)
+            ? teamOrUser.teams
+            : Array.isArray(teamOrUser.equipes)
+                ? teamOrUser.equipes
+                : [];
+        return teams.some((t) => normalizeTeamRoot(t) === targetRoot);
+    }
+
+    return false;
 }
 
 /**

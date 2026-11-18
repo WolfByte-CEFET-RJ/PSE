@@ -21,6 +21,7 @@ import { Input } from "../../../../components/ui/Input/Input";
 import { Avatar } from "../../../../components/ui/Avatar/Avatar";
 import { IconButton } from "../../../../components/ui/IconButton/IconButton";
 import { Modal } from "../../../../components/ui/Modal/Modal";
+import { TeamContextSelector } from "../../../../components/composed/TeamContextSelector/TeamContextSelector";
 import { navigationItems } from "../../../../app/config/navigation";
 import { useAuth } from "../../../../app/auth/AuthContext";
 import { ROLES, ROLE_LABELS } from "../../../../app/auth/roles";
@@ -31,11 +32,13 @@ import {
   toggleUserAccountStatus,
 } from "../../../../app/services/userService";
 import {
+  GLOBAL_SCOPE,
   getCargosCatalog,
   getCargosByEquipe,
   getSubequipesByEquipe,
   deriveHighestRoleFromCargos,
   formatEquipeDisplayName,
+  matchesTeamScope,
 } from "../../../../app/services/cargosService";
 import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService";
 
@@ -110,7 +113,7 @@ function getEligibilityBadgeInfo(semestreIngresso, activeSemester, cargo) {
 
 export function AdminUsersPage() {
   const navigate = useNavigate();
-  const { user: loggedUser, hasPermission, activeSemester } = useAuth();
+  const { user: loggedUser, hasPermission, activeSemester, activeTeamScope } = useAuth();
 
   // Apenas 'admin' possui PERMISSIONS.MANAGE_USERS; Gestor e Líder ficam em modo visualização
   const canManageUsers = hasPermission(PERMISSIONS.MANAGE_USERS);
@@ -193,14 +196,20 @@ export function AdminUsersPage() {
       : daEquipe;
   }, [catalogoCargos, selectedEquipe, selectedSubequipe]);
 
-  // Siglas de equipes presentes no catálogo + nos usuários para o filtro da página
+  // DIDÁTICO [ETAPA 04]: Isola o diretório pela equipe do Gestor/Líder (Admin pode ver Visão Global)
+  const scopedUsers = useMemo(
+    () => users.filter((u) => matchesTeamScope(u, activeTeamScope)),
+    [users, activeTeamScope]
+  );
+
+  // Siglas de equipes presentes no catálogo + nos usuários do escopo ativo
   const filterTeamOptions = useMemo(() => {
     const conjunto = new Set(catalogoEquipes.map((e) => e.sigla));
-    for (const u of users) {
+    for (const u of scopedUsers) {
       for (const t of u.teams ?? []) conjunto.add(t);
     }
     return ["todas", ...Array.from(conjunto).sort((a, b) => a.localeCompare(b, "pt-BR"))];
-  }, [catalogoEquipes, users]);
+  }, [catalogoEquipes, scopedUsers]);
 
   // ─ Abre o modal de edição (somente se canManageUsers === true) ─
   const handleOpenEditModal = (targetUser) => {
@@ -333,8 +342,8 @@ export function AdminUsersPage() {
     }
   };
 
-  // ─ Filtragem da lista de usuários ─
-  const filteredUsers = users.filter((u) => {
+  // ─ Filtragem da lista de usuários dentro do escopo ativo ─
+  const filteredUsers = scopedUsers.filter((u) => {
     const q = searchTerm.toLowerCase();
     const matchesSearch =
       u.name.toLowerCase().includes(q) ||
@@ -344,15 +353,15 @@ export function AdminUsersPage() {
     const matchesCargo = cargoFilter === "todos" || u.cargo === cargoFilter;
     const matchesStatus = statusFilter === "todos" || u.status === statusFilter;
     const matchesTeam =
+      activeTeamScope !== GLOBAL_SCOPE ||
       teamFilter === "todas" ||
-      (u.teams ?? []).includes(teamFilter) ||
-      (u.cargosAtivos ?? []).some((c) => c.equipe === teamFilter);
+      matchesTeamScope(u, teamFilter);
 
     return matchesSearch && matchesCargo && matchesStatus && matchesTeam;
   });
 
-  const totalAtivos = users.filter((u) => u.status === "ativo").length;
-  const totalTrainees = users.filter((u) => u.cargo === ROLES.TRAINEE).length;
+  const totalAtivos = scopedUsers.filter((u) => u.status === "ativo").length;
+  const totalTrainees = scopedUsers.filter((u) => u.cargo === ROLES.TRAINEE).length;
   const getCargoLabel = (cargo) => ROLE_LABELS[cargo] ?? cargo;
 
   // Prévia em tempo real da elegibilidade dentro do modal de edição
@@ -401,14 +410,14 @@ export function AdminUsersPage() {
             <p className="text-xs text-text-secondary mt-0.5">
               {canManageUsers
                 ? "Gerencie vínculos multi-cargo, perfis de acesso, ingresso e status dos integrantes."
-                : "Modo visualização: consulte integrantes, cargos, acessibilidade e aptidão de banca."}
+                : "Modo visualização: consulte integrantes, cargos, acessibilidade e aptidão de banca da sua equipe."}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center">
               <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Total</span>
-              <p className="text-2xl font-bold text-primary">{users.length}</p>
+              <p className="text-2xl font-bold text-primary">{scopedUsers.length}</p>
             </div>
             <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-success/20 text-center">
               <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Ativos</span>
@@ -420,6 +429,9 @@ export function AdminUsersPage() {
             </div>
           </div>
         </Card>
+
+        {/* Seletor / Indicador de Escopo por Equipe (Etapa 04) */}
+        <TeamContextSelector title="Escopo do Diretório" />
 
         {toast ? (
           <div className="rounded-xl border border-primary bg-primary-light p-3 text-xs font-bold text-primary">
@@ -459,23 +471,25 @@ export function AdminUsersPage() {
             ))}
           </div>
 
-          {/* Filtro por Equipe */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-xs font-bold text-text-secondary shrink-0">Equipe:</span>
-            {filterTeamOptions.map((eq) => (
-              <button
-                key={eq}
-                type="button"
-                onClick={() => setTeamFilter(eq)}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${teamFilter === eq
-                  ? "bg-primary text-white shadow-sm"
-                  : "bg-surface-muted text-text-secondary hover:bg-border/60"
-                  }`}
-              >
-                {eq === "todas" ? "Todas" : formatEquipeDisplayName(eq)}
-              </button>
-            ))}
-          </div>
+          {/* Filtro por Equipe (exibido apenas na Visão Global do Admin) */}
+          {activeTeamScope === GLOBAL_SCOPE && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+              <span className="text-xs font-bold text-text-secondary shrink-0">Equipe:</span>
+              {filterTeamOptions.map((eq) => (
+                <button
+                  key={eq}
+                  type="button"
+                  onClick={() => setTeamFilter(eq)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${teamFilter === eq
+                    ? "bg-primary text-white shadow-sm"
+                    : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                    }`}
+                >
+                  {eq === "todas" ? "Todas" : formatEquipeDisplayName(eq)}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Filtro por Status */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">

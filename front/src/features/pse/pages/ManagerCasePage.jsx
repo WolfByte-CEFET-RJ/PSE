@@ -10,11 +10,12 @@ import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Input } from "../../../components/ui/Input/Input";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
-import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../../app/config/navigation";
+import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { useAuth } from "../../../app/auth/AuthContext";
-import { Can } from "../../../app/auth/Can";
-import { PERMISSIONS } from "../../../app/auth/permissions";
+import { ROLES } from "../../../app/auth/roles";
+import { GLOBAL_SCOPE, matchesTeamScope } from "../../../app/services/cargosService";
+import { TeamContextSelector } from "../../../components/composed/TeamContextSelector/TeamContextSelector";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { formatPseEdition } from "../../../app/services/pseService";
 
@@ -29,8 +30,8 @@ function BackArrowIcon() {
 
 export function ManagerCasePage() {
   const navigate = useNavigate();
-  const { hasPermission, activePse } = useAuth();
-  const isManager = hasPermission(PERMISSIONS.VIEW_ADMIN) || hasPermission(PERMISSIONS.EVALUATE_CANDIDATE);
+  const { currentRole, activePse, activeTeamScope } = useAuth();
+  const isAdmin = currentRole === ROLES.ADMIN;
 
   const [activeTab, setActiveTab] = useState("aprovacao");
   const [loading, setLoading] = useState(true);
@@ -72,7 +73,7 @@ export function ManagerCasePage() {
             try {
               const userSnap = await getDoc(doc(db, 'users', app.userId));
               if (userSnap.exists()) perfil = userSnap.data();
-            } catch (e) { /* ignore */ }
+            } catch (_e) { /* ignore */ }
 
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -97,7 +98,7 @@ export function ManagerCasePage() {
         );
 
         setCaseApplicants(enriched);
-      } catch (err) {
+      } catch (_err) {
         // console.error('[ManagerCase] Erro ao carregar dados do Case:', err);
       } finally {
         setLoading(false);
@@ -107,17 +108,25 @@ export function ManagerCasePage() {
     fetchCaseData();
   }, [activePse]);
 
-  // Equipes presentes nos dados reais
-  const teamFilterOptions = ["Todos", ...new Set(caseApplicants.map(a => a.team).filter(Boolean))];
+  // DIDÁTICO [ETAPA 04]: No Case, Gestor e Líder enxergam e avaliam apenas os trainees
+  // da própria equipe (WolfByte ou WolfBotz); Admin alterna entre Global e equipes.
+  const scopedApplicants = caseApplicants.filter((applicant) =>
+    matchesTeamScope(applicant.team, activeTeamScope)
+  );
 
-  // DIDÁTICO: Regra do Gate — calcula quantos trainees ainda estão sem decisão na etapa final
-  const pendingApprovalCount = caseApplicants.filter((a) => a.status === "pendente").length;
-  const isGateUnlocked = pendingApprovalCount === 0 && caseApplicants.length > 0;
+  // Subequipes presentes dentro do escopo ativo
+  const teamFilterOptions = ["Todos", ...new Set(scopedApplicants.map(a => a.team).filter(Boolean))];
+  const effectiveTeamFilter = teamFilterOptions.includes(applicantTeamFilter)
+    ? applicantTeamFilter
+    : "Todos";
+
+  // DIDÁTICO: Regra do Gate — calcula quantos trainees ainda estão sem decisão na etapa final (no escopo exibido)
+  const pendingApprovalCount = scopedApplicants.filter((a) => a.status === "pendente").length;
+  const isGateUnlocked = pendingApprovalCount === 0 && scopedApplicants.length > 0;
 
   // DIDÁTICO: Altera o status da decisão final do candidato no Case e persiste no Firestore
   const handleApplicantStatusChange = async (id, newStatus) => {
     try {
-      const applicant = caseApplicants.find(a => a.id === id);
       const updates = {
         status: newStatus,
         'historicoEtapas.case': {
@@ -138,7 +147,7 @@ export function ManagerCasePage() {
         pendente: "↺ Status retornado para Pendente.",
       };
       showToast(labels[newStatus] || "Status atualizado!");
-    } catch (err) {
+    } catch (_err) {
       // console.error('[ManagerCase] Erro ao atualizar status:', err);
       showToast("❌ Erro ao salvar decisão no banco de dados.");
     }
@@ -151,20 +160,20 @@ export function ManagerCasePage() {
     );
     try {
       await saveManagerNote(id, 'case', noteText);
-    } catch (err) {
+    } catch (_err) {
       // console.warn('[ManagerCase] Erro ao salvar observação:', err);
     }
   };
 
-  // Filtro de busca, equipe e status
-  const filteredApplicants = caseApplicants.filter((applicant) => {
+  // Filtro de busca, subequipe e status dentro do escopo permitido
+  const filteredApplicants = scopedApplicants.filter((applicant) => {
     const matchesSearch =
       applicant.name.toLowerCase().includes(applicantSearch.toLowerCase()) ||
       applicant.email.toLowerCase().includes(applicantSearch.toLowerCase()) ||
       applicant.matricula.toLowerCase().includes(applicantSearch.toLowerCase());
 
     const matchesTeam =
-      applicantTeamFilter === "Todos" || applicant.team === applicantTeamFilter;
+      effectiveTeamFilter === "Todos" || applicant.team === effectiveTeamFilter;
 
     const matchesStatus =
       applicantStatusFilter === "Todos" ||
@@ -218,23 +227,26 @@ export function ManagerCasePage() {
               Case Prático & Admissão Final
             </h2>
             <p className="text-xs text-text-secondary mt-0.5">
-              Avalie o desempenho prático dos trainees e decida quem se tornará Membro Efetivo da equipe.
+              Avalie o desempenho prático dos trainees da sua equipe e decida quem se tornará Membro Efetivo.
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="rounded-2xl bg-white p-3 border border-border/60 text-center shadow-xs">
-              <span className="block text-2xl font-extrabold text-primary">{caseApplicants.length}</span>
+              <span className="block text-2xl font-extrabold text-primary">{scopedApplicants.length}</span>
               <span className="text-[10px] font-bold uppercase text-text-secondary">Trainees no Case</span>
             </div>
             <div className="rounded-2xl bg-white p-3 border border-border/60 text-center shadow-xs">
               <span className="block text-2xl font-extrabold text-success">
-                {caseApplicants.filter(a => a.status === 'aprovado').length}
+                {scopedApplicants.filter(a => a.status === 'aprovado').length}
               </span>
               <span className="text-[10px] font-bold uppercase text-text-secondary">Aprovados (Membros)</span>
             </div>
           </div>
         </Card>
+
+        {/* Seletor de Contexto / Isolamento por Equipe (Etapa 04) */}
+        <TeamContextSelector title="Escopo do Case" />
 
         {/* Feedback Temporário (Toast) */}
         {toastMessage ? (
@@ -256,7 +268,7 @@ export function ManagerCasePage() {
                   : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
               `}
             >
-              <span>Aprovação Final ({caseApplicants.length})</span>
+              <span>Aprovação Final ({scopedApplicants.length})</span>
               {pendingApprovalCount > 0 && (
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[11px] font-bold text-white">
                   {pendingApprovalCount}
@@ -282,7 +294,9 @@ export function ManagerCasePage() {
                   </div>
                   <h3 className="text-lg font-bold text-text-primary mt-1">
                     {isGateUnlocked
-                      ? "✨ Todos os candidatos do Case foram avaliados com sucesso!"
+                      ? (activeTeamScope === GLOBAL_SCOPE
+                          ? "✨ Todos os candidatos do Case foram avaliados com sucesso!"
+                          : "✨ Todos os candidatos da sua equipe no Case foram avaliados!")
                       : `Aguardando decisão para ${pendingApprovalCount} trainee(s) nesta etapa`}
                   </h3>
                   <p className="text-xs text-text-secondary mt-0.5">
@@ -293,12 +307,14 @@ export function ManagerCasePage() {
                 </div>
 
                 <Button
-                  variant={isGateUnlocked ? "primary" : "ghost"}
-                  disabled={!isGateUnlocked}
-                  className={!isGateUnlocked ? "opacity-60 cursor-not-allowed text-xs" : "shadow-md text-xs"}
-                  onClick={() => navigate('/admin')}
+                  variant={isGateUnlocked && isAdmin ? "primary" : "ghost"}
+                  disabled={!isGateUnlocked || !isAdmin}
+                  className={(!isGateUnlocked || !isAdmin) ? "opacity-60 cursor-not-allowed text-xs" : "shadow-md text-xs"}
+                  onClick={() => isAdmin && navigate('/admin')}
                 >
-                  {isGateUnlocked ? "Ir para Painel de Encerramento ➔" : "🔒 Aguardando Avaliações"}
+                  {isGateUnlocked
+                    ? (isAdmin ? "Ir para Painel de Encerramento ➔" : "✅ Equipe Avaliada (Aguardando Admin)")
+                    : "🔒 Aguardando Avaliações"}
                 </Button>
               </div>
             </Card>
@@ -335,7 +351,7 @@ export function ManagerCasePage() {
                 ))}
               </div>
 
-              {/* Filtro por Equipe */}
+              {/* Filtro por Subequipe */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 scrollbar-none">
                 {teamFilterOptions.map((team) => (
                   <button
@@ -344,12 +360,12 @@ export function ManagerCasePage() {
                     onClick={() => setApplicantTeamFilter(team)}
                     className={`
                       shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200
-                      ${applicantTeamFilter === team
+                      ${effectiveTeamFilter === team
                         ? "bg-primary text-white shadow-sm"
                         : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                     `}
                   >
-                    {team}
+                    {team === "Todos" ? "Todos" : getPseTeamOptionLabel(team)}
                   </button>
                 ))}
               </div>
@@ -389,7 +405,7 @@ export function ManagerCasePage() {
                         </p>
 
                         <div className="mt-2 inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
-                          {applicant.team}
+                          {getPseTeamOptionLabel(applicant.team)}
                         </div>
                       </div>
                     </div>
@@ -397,7 +413,7 @@ export function ManagerCasePage() {
                     {/* Observação Exclusiva da Gestão/Banca do Case */}
                     <div className="rounded-xl border border-border/70 bg-background/80 p-3">
                       <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
-                        Parecer da Banca do Case (Visível apenas para Gestores/Admins):
+                        Parecer da Banca do Case (Visível apenas para Liderança/Gestão/Admin):
                       </label>
                       <Input
                         placeholder="Ex: Entregou case exemplar com boa arquitetura. Recomendado para admissão."
@@ -454,8 +470,8 @@ export function ManagerCasePage() {
               ) : (
                 <Card className="col-span-full py-10 text-center text-text-secondary">
                   <p className="text-base font-semibold">
-                    {caseApplicants.length === 0
-                      ? "Nenhum trainee está na etapa de Case no momento. Conclua as etapas de Dinâmica e Entrevista para avançar a turma."
+                    {scopedApplicants.length === 0
+                      ? "Nenhum trainee desta equipe está na etapa de Case no momento."
                       : "Nenhum candidato encontrado com os filtros selecionados."}
                   </p>
                 </Card>

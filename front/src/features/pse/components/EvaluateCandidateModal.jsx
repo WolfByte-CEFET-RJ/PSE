@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Button } from "../../../components/ui/Button/Button";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Badge } from "../../../components/ui/Badge/Badge";
+import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 
 export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
   const [comunicacao, setComunicacao] = useState(candidate?.evaluation?.comunicacao ?? 4);
@@ -57,7 +58,7 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
             <Avatar initials={candidate.initials} size="md" />
             <div>
               <h2 className="text-lg font-bold text-text-primary">{candidate.name}</h2>
-              <p className="text-xs text-text-secondary">{candidate.team} • Matrícula: {candidate.matricula}</p>
+              <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(candidate.team)} • Matrícula: {candidate.matricula}</p>
             </div>
           </div>
           <button

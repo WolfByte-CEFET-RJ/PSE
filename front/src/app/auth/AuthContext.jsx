@@ -28,6 +28,12 @@ import { auth, db } from '../services/firebase';
 
 import { getActivePse } from '../services/pseService';
 import { getSystemConfig, buildFallbackSystemConfig, isEligibleForEvaluator } from '../services/systemService';
+import {
+  GLOBAL_SCOPE,
+  KNOWN_TEAM_ROOTS,
+  NO_TEAM_SCOPE,
+  resolveUserTeamScopes,
+} from '../services/cargosService';
 import { ROLES, ROLE_PERMISSIONS, ROLE_LABELS } from './roles';
 import { PERMISSIONS } from './permissions';
 
@@ -47,6 +53,9 @@ export function AuthProvider({ children }) {
 
   // Configuração Global do Ramo IEEE (/config/system -> semestreAtivo, pchObrigatorio, etc.)
   const [systemConfig, setSystemConfig] = useState(() => buildFallbackSystemConfig());
+
+  // Escopo de equipe selecionado manualmente na sessão (para Admin ou Líder/Gestor multi-equipe)
+  const [selectedTeamScope, setSelectedTeamScope] = useState(null);
 
   // Controla se o Firebase ainda está verificando a sessão e carregando o PSE.
   const [carregando, setCarregando] = useState(true);
@@ -168,12 +177,15 @@ export function AuthProvider({ children }) {
     return () => unsubscribe();
   }, []); // [] = roda só uma vez quando o app inicializa
 
-  // ─── Sistema de Permissões (RBAC) ───────────────────────────
+  // ─── Sistema de Permissões (RBAC) & Escopo de Equipe ──────
   // ⚠️ IMPORTANTE: Todos os hooks (useMemo) devem ficar AQUI,
   // ANTES de qualquer return antecipado (if carregando).
   // Regra do React: hooks sempre precisam rodar na mesma ordem!
 
-  // Calcula as permissões com base no cargo atual do usuário.
+  const activeSemester = systemConfig?.semestreAtivo ?? buildFallbackSystemConfig().semestreAtivo;
+  const isEvaluatorEligible = isEligibleForEvaluator(user?.semestreIngresso, activeSemester, currentRole);
+
+  // Calcula as permissões com base no cargo atual + elegibilidade pós-carência (+6 meses).
   const permissions = useMemo(() => {
     const basePermissions = ROLE_PERMISSIONS[currentRole] ?? [];
 
@@ -191,8 +203,22 @@ export function AuthProvider({ children }) {
       );
     }
 
+    // DIDÁTICO [ETAPA 04]: Membro efetivo que já cumpriu a carência (+6m / 1 semestre completo)
+    // ganha automaticamente permissão para participar da banca de Dinâmica e Entrevista.
+    if (currentRole === ROLES.MEMBRO && isEvaluatorEligible) {
+      return Array.from(
+        new Set([
+          ...basePermissions,
+          PERMISSIONS.VIEW_DYNAMIC,
+          PERMISSIONS.VIEW_INTERVIEW,
+          PERMISSIONS.EVALUATE_INTERVIEW,
+          PERMISSIONS.EVALUATE_CANDIDATE,
+        ])
+      );
+    }
+
     return basePermissions;
-  }, [currentRole, user?.pseStatus]);
+  }, [currentRole, user?.pseStatus, isEvaluatorEligible]);
 
   // Verifica se o usuário tem UMA permissão específica
   const hasPermission = (permission) => {
@@ -206,13 +232,41 @@ export function AuthProvider({ children }) {
     return permissionArray.some((perm) => permissions.includes(perm));
   };
 
+  // Equipes vinculadas ao usuário para isolamento de escopo (/pse/inscritos, /admin/case, /admin/usuarios)
+  const userTeamScopes = useMemo(() => {
+    if (!user) return [];
+    if (currentRole === ROLES.ADMIN) {
+      return KNOWN_TEAM_ROOTS;
+    }
+    return resolveUserTeamScopes(user, currentRole);
+  }, [user, currentRole]);
+
+  // Escopo ativo calculado de forma determinística (evita estados obsoletos entre contas)
+  const activeTeamScope = useMemo(() => {
+    if (!user) return NO_TEAM_SCOPE;
+
+    if (currentRole === ROLES.ADMIN) {
+      const allowedAdminScopes = [GLOBAL_SCOPE, ...userTeamScopes];
+      return allowedAdminScopes.includes(selectedTeamScope)
+        ? selectedTeamScope
+        : GLOBAL_SCOPE;
+    }
+
+    if (userTeamScopes.length === 0) {
+      return NO_TEAM_SCOPE;
+    }
+
+    return userTeamScopes.includes(selectedTeamScope)
+      ? selectedTeamScope
+      : userTeamScopes[0];
+  }, [user, currentRole, userTeamScopes, selectedTeamScope]);
+
+  const canSwitchTeamScope = currentRole === ROLES.ADMIN || userTeamScopes.length > 1;
+
   // ─── Valor do Contexto ───────────────────────────────────────
   // DIDÁTICO [BLINDAGEM VULN-03]: Removida a função 'switchRole' global.
   // O cargo do usuário agora é estritamente derivado do banco de dados (Firestore)
   // e não pode ser manipulado client-side via DevTools.
-  const activeSemester = systemConfig?.semestreAtivo ?? buildFallbackSystemConfig().semestreAtivo;
-  const isEvaluatorEligible = isEligibleForEvaluator(user?.semestreIngresso, activeSemester, currentRole);
-
   const contextValue = useMemo(() => ({
     user: user
       ? {
@@ -220,6 +274,7 @@ export function AuthProvider({ children }) {
           role: currentRole,
           roleLabel: ROLE_LABELS[currentRole],
           isEvaluatorEligible,
+          teamScopes: userTeamScopes,
         }
       : null,
     setUser,
@@ -233,7 +288,22 @@ export function AuthProvider({ children }) {
     permissions,
     hasPermission,
     hasAnyPermission,
-  }), [user, currentRole, activePse, systemConfig, activeSemester, isEvaluatorEligible, permissions]);
+    userTeamScopes,
+    activeTeamScope,
+    setActiveTeamScope: setSelectedTeamScope,
+    canSwitchTeamScope,
+  }), [
+    user,
+    currentRole,
+    activePse,
+    systemConfig,
+    activeSemester,
+    isEvaluatorEligible,
+    permissions,
+    userTeamScopes,
+    activeTeamScope,
+    canSwitchTeamScope,
+  ]);
 
   // ─── Tela de Carregamento ────────────────────────────────────
   // Só AGORA (depois de todos os hooks) podemos fazer o return antecipado.

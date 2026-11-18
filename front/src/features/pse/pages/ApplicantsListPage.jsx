@@ -12,6 +12,9 @@ import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { navigationItems } from "../../../app/config/navigation";
+import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
+import { matchesTeamScope } from "../../../app/services/cargosService";
+import { TeamContextSelector } from "../../../components/composed/TeamContextSelector/TeamContextSelector";
 
 function BackArrowIcon() {
   return (
@@ -40,7 +43,7 @@ const ETAPAS_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
 
 export function ApplicantsListPage() {
   const navigate = useNavigate();
-  const { activePse } = useAuth();
+  const { activePse, activeTeamScope } = useAuth();
   const [applicants, setApplicants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -108,8 +111,14 @@ export function ApplicantsListPage() {
     fetchApplicants();
   }, [activePse]);
 
-  // Extrair equipes únicas dos dados reais
-  const teamFilterOptions = ["Todos", ...new Set(applicants.map(a => a.team).filter(Boolean))];
+  // DIDÁTICO [ETAPA 04]: Gestor enxerga apenas os inscritos da sua equipe; Admin alterna Global/equipes
+  const scopedApplicants = applicants.filter((a) =>
+    matchesTeamScope(a.team, activeTeamScope)
+  );
+
+  // Extrair subequipes únicas dentro do escopo ativo
+  const teamFilterOptions = ["Todos", ...new Set(scopedApplicants.map(a => a.team).filter(Boolean))];
+  const effectiveSelectedTeam = teamFilterOptions.includes(selectedTeam) ? selectedTeam : "Todos";
 
   // Altera o status de um candidato no Firestore e no state local
   const handleStatusChange = async (appId, newStatus) => {
@@ -140,15 +149,15 @@ export function ApplicantsListPage() {
     pendente: { label: "Pendente ⏳", variant: "warning" },
   };
 
-  // Filtra candidatos por busca de texto, equipe selecionada e status
-  const filteredApplicants = applicants.filter((applicant) => {
+  // Filtra candidatos por busca de texto, subequipe selecionada e status dentro do escopo ativo
+  const filteredApplicants = scopedApplicants.filter((applicant) => {
     const matchesSearch =
       applicant.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       applicant.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
       applicant.matricula.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesTeam =
-      selectedTeam === "Todos" || applicant.team === selectedTeam;
+      effectiveSelectedTeam === "Todos" || applicant.team === effectiveSelectedTeam;
 
     const matchesStatus =
       selectedStatus === "Todos" || applicant.status === selectedStatus.toLowerCase();
@@ -192,9 +201,12 @@ export function ApplicantsListPage() {
           </div>
           <div className="rounded-2xl bg-white px-5 py-3 shadow-sm border border-primary/20 text-center min-w-[120px]">
             <span className="text-xs font-bold uppercase tracking-widest text-text-secondary">Inscritos</span>
-            <p className="text-3xl font-headline font-bold text-primary">{applicants.length}</p>
+            <p className="text-3xl font-headline font-bold text-primary">{scopedApplicants.length}</p>
           </div>
         </Card>
+
+        {/* Seletor / Indicador de Escopo por Equipe (Etapa 04) */}
+        <TeamContextSelector title="Escopo de Inscritos" />
 
         {/* Filtros e Busca */}
         <Card className="flex flex-col gap-4 py-4">
@@ -235,7 +247,7 @@ export function ApplicantsListPage() {
             ))}
           </div>
 
-          {/* Filtro por Equipes */}
+          {/* Filtro por Subequipes */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 scrollbar-none">
             {teamFilterOptions.map((team) => (
               <button
@@ -244,12 +256,12 @@ export function ApplicantsListPage() {
                 onClick={() => setSelectedTeam(team)}
                 className={`
                   shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200
-                  ${selectedTeam === team
+                  ${effectiveSelectedTeam === team
                     ? "bg-primary text-white shadow-sm"
                     : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                 `}
               >
-                {team}
+                {team === "Todos" ? "Todos" : getPseTeamOptionLabel(team)}
               </button>
             ))}
           </div>
@@ -291,7 +303,7 @@ export function ApplicantsListPage() {
 
                     <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                       <span className="inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
-                        {applicant.team}
+                        {getPseTeamOptionLabel(applicant.team)}
                       </span>
                       <span className="inline-block rounded-lg bg-surface-muted px-2.5 py-1 text-xs font-bold text-text-secondary">
                         Fase: {ETAPAS_LABELS[applicant.etapaAtual] ?? applicant.etapaAtual}
