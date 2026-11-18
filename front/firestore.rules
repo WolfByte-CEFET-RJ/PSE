@@ -315,7 +315,12 @@ service cloud.firestore {
           !isBloqueado() &&
           resource.data.userId == request.auth.uid &&
           request.resource.data.userId == resource.data.userId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caseDeliveryLink']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'caseDeliveryLink',
+            'pchSlots',
+            'pchTotalHoras',
+            'pchAtualizadoEm'
+          ]) &&
           request.resource.data.status == resource.data.status &&
           request.resource.data.etapaAtual == resource.data.etapaAtual
         )
@@ -495,6 +500,37 @@ service cloud.firestore {
 
       // Impede deleção acidental do catálogo de cargos
       allow delete: if false;
+    }
+
+    // ─── Grade Semanal de Disponibilidade (/pch_disponibilidades/{pchId}) — Etapa 05 ───
+    // ID determinístico: "${userId}_${semestre}" (ex: "uid123_2026.2").
+    // Minimização de dados (LGPD): guarda apenas userId, semestre, tipoUsuario, equipes, slots e totalHorasLivres.
+    match /pch_disponibilidades/{pchId} {
+      // Leitura individual (getDoc): próprio dono ou Banca Avaliadora
+      allow get: if request.auth != null && !isBloqueado() && (
+        isBanca() ||
+        resource == null ||
+        resource.data.userId == request.auth.uid
+      );
+
+      // Listagem para Mapa de Calor / Smart Matching: exclusivo para a Banca Avaliadora
+      allow list: if isBanca();
+
+      // Criação e atualização: apenas o próprio titular autenticado (validando ID determinístico e tipos) ou Admin
+      allow create, update: if request.auth != null && !isBloqueado() && (
+        isAdmin() ||
+        (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.semestre is string &&
+          pchId == (request.auth.uid + '_' + request.resource.data.semestre) &&
+          request.resource.data.slots is list &&
+          request.resource.data.slots.size() <= 84 &&
+          request.resource.data.totalHorasLivres is int &&
+          request.resource.data.totalHorasLivres == request.resource.data.slots.size()
+        )
+      );
+
+      allow delete: if isAdmin();
     }
   }
 }

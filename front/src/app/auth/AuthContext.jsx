@@ -139,6 +139,8 @@ export function AuthProvider({ children }) {
               cargosAtivos: Array.isArray(perfil.cargosAtivos) ? perfil.cargosAtivos : [],
               semestreIngresso: perfil.semestreIngresso ?? null,
               semestreIngressoIndex: perfil.semestreIngressoIndex ?? null,
+              ultimoPchSemestre: perfil.ultimoPchSemestre ?? null,
+              pchTotalHoras: perfil.pchTotalHoras ?? 0,
               genero: perfil.genero,
               pcd: perfil.pcd,
               neurodivergente: perfil.neurodivergente,
@@ -263,6 +265,23 @@ export function AuthProvider({ children }) {
 
   const canSwitchTeamScope = currentRole === ROLES.ADMIN || userTeamScopes.length > 1;
 
+  // DIDÁTICO [ETAPA 05]: Verifica automaticamente se o usuário precisa preencher/renovar o PCH:
+  // - Trainee ativo em um PSE aberto: precisa preencher o PCH da edição atual do PSE;
+  // - Membro efetivo (membro, lider, gestor, admin): precisa renovar quando pchObrigatorio === true
+  //   e o seu ultimoPchSemestre for diferente do Semestre Global ativo.
+  const isPchOutdated = useMemo(() => {
+    if (!user) return false;
+
+    if (currentRole === ROLES.TRAINEE) {
+      if (!activePse?.edition) return false;
+      if (user.pseStatus === 'reprovado' || user.pseStatus === 'desistiu') return false;
+      return String(user.ultimoPchSemestre ?? '') !== String(activePse.edition);
+    }
+
+    if (!systemConfig?.pchObrigatorio) return false;
+    return String(user.ultimoPchSemestre ?? '') !== String(activeSemester);
+  }, [user, currentRole, activePse?.edition, systemConfig?.pchObrigatorio, activeSemester]);
+
   // ─── Valor do Contexto ───────────────────────────────────────
   // DIDÁTICO [BLINDAGEM VULN-03]: Removida a função 'switchRole' global.
   // O cargo do usuário agora é estritamente derivado do banco de dados (Firestore)
@@ -274,6 +293,7 @@ export function AuthProvider({ children }) {
           role: currentRole,
           roleLabel: ROLE_LABELS[currentRole],
           isEvaluatorEligible,
+          isPchOutdated,
           teamScopes: userTeamScopes,
         }
       : null,
@@ -284,6 +304,7 @@ export function AuthProvider({ children }) {
     systemConfig,
     activeSemester,
     isEvaluatorEligible,
+    isPchOutdated,
     reloadSystemConfig,
     permissions,
     hasPermission,
@@ -299,6 +320,7 @@ export function AuthProvider({ children }) {
     systemConfig,
     activeSemester,
     isEvaluatorEligible,
+    isPchOutdated,
     permissions,
     userTeamScopes,
     activeTeamScope,

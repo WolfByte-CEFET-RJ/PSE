@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { collection, query, where, getDocs } from "firebase/firestore";
 import { db } from "../../../../app/services/firebase";
 import { useAuth } from "../../../../app/auth/AuthContext";
@@ -7,6 +8,7 @@ import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemS
 import { CandidateProgressCard } from "../../../../components/composed/CandidateProgressCard/CandidateProgressCard";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
+import { Button } from "../../../../components/ui/Button/Button";
 import { SegmentedFilter } from "../../../../components/ui/SegmentedFilter/SegmentedFilter";
 import {
   filterItems,
@@ -93,7 +95,8 @@ function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
 }
 
 export function HomePage() {
-  const { user, activePse, activeSemester } = useAuth();
+  const navigate = useNavigate();
+  const { user, activePse, activeSemester, isPchOutdated } = useAuth();
   const [activeFilter, setActiveFilter] = useState("all");
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -279,6 +282,38 @@ export function HomePage() {
                 </span>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* DIDÁTICO [ETAPA 05]: Lembrete automático de preenchimento/renovação da grade semanal (PCH) */}
+        {isPchOutdated && (
+          <div className="rounded-2xl border border-warning/40 bg-warning-light/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <span className="text-2xl shrink-0">🗓️</span>
+              <div>
+                <h3 className="text-sm font-bold text-text-primary">
+                  {user?.role === 'trainee'
+                    ? 'Preencha sua Disponibilidade Semanal (PCH)'
+                    : `Renovação de Disponibilidade Semanal (PCH ${activeSemester})`}
+                </h3>
+                <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">
+                  {user?.role === 'trainee'
+                    ? 'Marque seus horários livres na semana para ajudarmos a organizar sua Dinâmica em Grupo e Entrevista.'
+                    : 'O semestre virou! Atualize seus horários livres para reuniões, capacitações e bancas do Ramo.'}
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="primary"
+              className="shrink-0 min-h-[38px] px-4 py-2 text-xs shadow-xs"
+              onClick={() =>
+                navigate(user?.role === 'trainee' ? '/pse/inscricao' : '/perfil')
+              }
+            >
+              {user?.role === 'trainee' ? '🗓️ Preencher Horários ➔' : '🗓️ Atualizar Meu PCH ➔'}
+            </Button>
           </div>
         )}
 

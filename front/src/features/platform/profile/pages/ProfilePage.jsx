@@ -1,12 +1,21 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader"
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
 import { Card } from "../../../../components/ui/Card/Card"
 import { Badge } from "../../../../components/ui/Badge/Badge"
 import { ROLES } from "../../../../app/auth/roles"
-import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService"
+import {
+  getEvaluatorEligibilityDetails,
+  getPreviousSemesterString,
+} from "../../../../app/services/systemService"
 import { formatEquipeDisplayName } from "../../../../app/services/cargosService"
+import {
+  getUserPch,
+  getPreviousSemesterPch,
+  saveUserPch,
+} from "../../../../app/services/pchService"
+import { PchScheduleGrid } from "../../../../components/composed/PchScheduleGrid/PchScheduleGrid"
 import { Button } from "../../../../components/ui/Button/Button"
 import { navigationItems } from "../../../../app/config/navigation"
 import { useAuth } from "../../../../app/auth/AuthContext"
@@ -27,6 +36,97 @@ export const ProfilePage = () => {
   const photoInputRef = useRef(null);
   const [photoError, setPhotoError] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  // Estados do PCH Semestral do Membro (Etapa 05)
+  const isMember = Boolean(user && user.role !== ROLES.TRAINEE);
+  const prevSemesterLabel = getPreviousSemesterString(activeSemester);
+  const isPchUpToDate = String(user?.ultimoPchSemestre ?? "") === String(activeSemester);
+
+  const [pchSlots, setPchSlots] = useState([]);
+  const [loadingPch, setLoadingPch] = useState(false);
+  const [copyingPrevPch, setCopyingPrevPch] = useState(false);
+  const [savingPch, setSavingPch] = useState(false);
+  const [pchMessage, setPchMessage] = useState("");
+  const [pchError, setPchError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !isMember || !activeSemester) return;
+
+    const carregarPch = async () => {
+      setLoadingPch(true);
+      try {
+        const docData = await getUserPch(user.id, activeSemester);
+        if (!active) return;
+        setPchSlots(Array.isArray(docData?.slots) ? docData.slots : []);
+      } catch (_err) {
+        // Mantém lista vazia em caso de falha de rede
+      } finally {
+        if (active) setLoadingPch(false);
+      }
+    };
+
+    carregarPch();
+    return () => {
+      active = false;
+    };
+  }, [user?.id, isMember, activeSemester]);
+
+  const handleCopyFromPreviousSemester = async () => {
+    if (!user?.id || copyingPrevPch) return;
+    setCopyingPrevPch(true);
+    setPchError("");
+    setPchMessage("");
+    try {
+      const { prevSemester, data } = await getPreviousSemesterPch(user.id, activeSemester);
+      if (data && Array.isArray(data.slots) && data.slots.length > 0) {
+        setPchSlots(data.slots);
+        setPchMessage(
+          `📋 ${data.slots.length} horários livres copiados de ${prevSemester}! Revise e clique em Salvar.`
+        );
+      } else {
+        setPchError(`ℹ️ Nenhuma grade salva encontrada no semestre anterior (${prevSemester}).`);
+      }
+    } catch (_err) {
+      setPchError("❌ Não foi possível buscar a grade do semestre anterior.");
+    } finally {
+      setCopyingPrevPch(false);
+    }
+  };
+
+  const handleSaveMemberPch = async () => {
+    if (!user?.id || savingPch) return;
+    setSavingPch(true);
+    setPchError("");
+    setPchMessage("");
+    try {
+      const result = await saveUserPch({
+        userId: user.id,
+        semestre: activeSemester,
+        tipoUsuario: "membro",
+        equipes: user?.teams ?? [],
+        slots: pchSlots,
+      });
+
+      setPchSlots(result.slots);
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              ultimoPchSemestre: activeSemester,
+              pchTotalHoras: result.totalHorasLivres,
+            }
+          : prev
+      );
+      setPchMessage(
+        `✅ PCH do semestre ${activeSemester} salvo com sucesso (${result.totalHorasLivres}h livres)!`
+      );
+    } catch (_err) {
+      setPchError("❌ Erro ao salvar o PCH no banco de dados. Tente novamente.");
+    } finally {
+      setSavingPch(false);
+    }
+  };
 
   async function handlePhotoChange(event) {
     const file = event.target.files?.[0];
@@ -177,31 +277,92 @@ export const ProfilePage = () => {
             </div>
           )}
 
-          {/* Card de Frequência & Desempenho do Trainee na Etapa do Case */}
-          <div className="rounded-2xl border border-primary/20 bg-primary-light/30 p-5 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-primary">Desempenho no Case • Frequência</span>
-                <h3 className="text-lg font-bold text-text-primary mt-0.5">Porcentagem de Presença</h3>
+          {/* Para Membros: Grade Semanal do PCH (Etapa 05). Para Trainees: Card de Frequência no Case */}
+          {isMember ? (
+            <div className="rounded-2xl border border-primary/20 bg-primary-light/15 p-5 flex flex-col gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                    Plano de Capacidade Horária • Semestre {activeSemester}
+                  </span>
+                  <h3 className="text-lg font-bold text-text-primary mt-0.5">
+                    🗓️ Minha Disponibilidade Semanal (PCH)
+                  </h3>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    Marque seus horários livres para reuniões de equipe, capacitações e bancas do PSE neste semestre.
+                  </p>
+                </div>
+
+                <Badge variant={isPchUpToDate ? "success" : "warning"}>
+                  {isPchUpToDate
+                    ? `✅ Em dia (${activeSemester} • ${pchSlots.length}h)`
+                    : `⏳ Pendente em ${activeSemester}`}
+                </Badge>
               </div>
-              <span className="rounded-full bg-success-soft px-3.5 py-1 text-sm font-extrabold text-success border border-success/30">
-                85% Frequência
-              </span>
-            </div>
 
-            {/* Barra de Progresso em Porcentagem */}
-            <div className="w-full bg-surface rounded-full h-3.5 overflow-hidden border border-border/80">
-              <div
-                className="bg-primary h-full rounded-full transition-all duration-500"
-                style={{ width: "85%" }}
-              />
-            </div>
+              {pchMessage && (
+                <div className="rounded-xl border border-success bg-success-light p-3 text-xs font-bold text-success">
+                  {pchMessage}
+                </div>
+              )}
 
-            <div className="flex items-center justify-between text-xs font-medium text-text-secondary pt-1">
-              <span>10 de 12 Aulas Assistidas</span>
-              <span>2 Faltas</span>
+              {pchError && (
+                <div className="rounded-xl border border-warning/50 bg-warning-light/40 p-3 text-xs font-bold text-text-primary">
+                  {pchError}
+                </div>
+              )}
+
+              {loadingPch ? (
+                <p className="text-xs text-text-secondary animate-pulse py-6 text-center">
+                  Carregando sua grade horária de {activeSemester}...
+                </p>
+              ) : (
+                <PchScheduleGrid
+                  value={pchSlots}
+                  onChange={setPchSlots}
+                  onCopyPrevious={handleCopyFromPreviousSemester}
+                  previousSemesterLabel={prevSemesterLabel}
+                  copyLoading={copyingPrevPch}
+                />
+              )}
+
+              <div className="flex items-center justify-end border-t border-border/60 pt-3">
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={savingPch || loadingPch}
+                  onClick={handleSaveMemberPch}
+                >
+                  {savingPch ? "Salvando PCH..." : `💾 Salvar PCH de ${activeSemester}`}
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-2xl border border-primary/20 bg-primary-light/30 p-5 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-primary">Desempenho no Case • Frequência</span>
+                  <h3 className="text-lg font-bold text-text-primary mt-0.5">Porcentagem de Presença</h3>
+                </div>
+                <span className="rounded-full bg-success-soft px-3.5 py-1 text-sm font-extrabold text-success border border-success/30">
+                  85% Frequência
+                </span>
+              </div>
+
+              {/* Barra de Progresso em Porcentagem */}
+              <div className="w-full bg-surface rounded-full h-3.5 overflow-hidden border border-border/80">
+                <div
+                  className="bg-primary h-full rounded-full transition-all duration-500"
+                  style={{ width: "85%" }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs font-medium text-text-secondary pt-1">
+                <span>10 de 12 Aulas Assistidas</span>
+                <span>2 Faltas</span>
+              </div>
+            </div>
+          )}
 
           <MetricsCard
             metrics={[

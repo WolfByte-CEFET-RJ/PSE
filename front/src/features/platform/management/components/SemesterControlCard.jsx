@@ -39,8 +39,10 @@ export function SemesterControlCard() {
   // Estados do Modal de Virada / Definição de Semestre
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [draftSemester, setDraftSemester] = useState('');
+  const [draftPchObrigatorio, setDraftPchObrigatorio] = useState(true);
   const [modalError, setModalError] = useState('');
   const [isSavingSemester, setIsSavingSemester] = useState(false);
+  const [isTogglingPch, setIsTogglingPch] = useState(false);
 
   // Estado do balão de informações (botão "i" no canto superior direito do card)
   const [isInfoOpen, setIsInfoOpen] = useState(false);
@@ -75,7 +77,32 @@ export function SemesterControlCard() {
       : activeSemester;
 
     setDraftSemester(suggested);
+    setDraftPchObrigatorio(true);
     setIsModalOpen(true);
+  };
+
+  // Alterna rapidamente a cobrança semestral de PCH dos membros (exclusivo Admin)
+  const handleTogglePchObrigatorio = async () => {
+    if (!isAdmin || isTogglingPch) return;
+    setIsTogglingPch(true);
+    try {
+      const nextValue = !systemConfig?.pchObrigatorio;
+      await updateSystemConfig({
+        semestreAtivo: activeSemester,
+        pchObrigatorio: nextValue,
+        uid: user?.id ?? null,
+      });
+      await reloadSystemConfig();
+      showToast(
+        nextValue
+          ? `🔔 Cobrança de PCH semestral (${activeSemester}) ativada para todos os membros!`
+          : '🔕 Cobrança de PCH semestral desativada.'
+      );
+    } catch (_err) {
+      showToast('❌ Erro ao alterar cobrança de PCH.');
+    } finally {
+      setIsTogglingPch(false);
+    }
   };
 
   // Confirma e grava o novo Semestre Global no Firestore (/config/system)
@@ -93,7 +120,7 @@ export function SemesterControlCard() {
     try {
       await updateSystemConfig({
         semestreAtivo: parsed.semestreAtivo,
-        pchObrigatorio: Boolean(systemConfig?.pchObrigatorio),
+        pchObrigatorio: Boolean(draftPchObrigatorio),
         uid: user?.id ?? null,
       });
       await reloadSystemConfig();
@@ -126,6 +153,9 @@ export function SemesterControlCard() {
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="info">Calendário Institucional</Badge>
+            {systemConfig?.pchObrigatorio && (
+              <Badge variant="warning">🔔 Coleta de PCH Ativa</Badge>
+            )}
             {isAdmin && (
               systemConfig?.isInitialized ? (
                 <Badge variant="success">Oficializado no Banco</Badge>
@@ -193,9 +223,20 @@ export function SemesterControlCard() {
             <span className="text-primary">{activeSemester}</span>
           </h3>
 
-          {/* Botão de edição visível apenas para o Administrador Geral */}
+          {/* Botões de edição visíveis apenas para o Administrador Geral */}
           {isAdmin && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isTogglingPch}
+                className="min-h-[42px] px-3.5 py-2 text-xs"
+                onClick={handleTogglePchObrigatorio}
+              >
+                {systemConfig?.pchObrigatorio
+                  ? '🔕 Pausar Cobrança de PCH'
+                  : '🔔 Cobrar PCH dos Membros'}
+              </Button>
               <Button
                 variant="primary"
                 className="min-h-[42px] px-4 py-2 text-xs"
@@ -321,6 +362,20 @@ export function SemesterControlCard() {
               </span>
             )}
           </div>
+
+          {/* Opção de ativar cobrança de renovação do PCH no novo semestre */}
+          <label className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-muted/40 p-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draftPchObrigatorio}
+              onChange={(e) => setDraftPchObrigatorio(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+            />
+            <span className="text-xs text-text-primary leading-relaxed">
+              <strong>Solicitar renovação do PCH Semestral:</strong> exibe um lembrete na Home para que todos os membros atualizem seus horários livres para{' '}
+              <strong>{parsedDraft?.semestreAtivo ?? activeSemester}</strong>.
+            </span>
+          </label>
 
           {/* Resumo didático do impacto da mudança */}
           <div className="rounded-xl border border-primary/25 bg-primary-light/30 p-3.5 text-xs text-text-primary flex flex-col gap-1.5">
