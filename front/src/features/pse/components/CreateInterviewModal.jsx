@@ -3,8 +3,19 @@ import { collection, getDocs } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
+import { PchHeatmapPanel } from "./PchHeatmapPanel";
 
-export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
+export function CreateInterviewModal({
+  isOpen,
+  onClose,
+  onCreate,
+  candidates = [], // [ETAPA 06 - 6B] candidatos da etapa de entrevista para o Mapa de Calor
+  pseEdition = "",
+}) {
+  // [ETAPA 06 - 6B] Alterna entre o Mapa de Calor PCH e o preenchimento manual
+  const [panelTab, setPanelTab] = useState("pch");
+  const [pchHint, setPchHint] = useState("");
+
   const [date, setDate] = useState("");
   const [horaInicio, setHoraInicio] = useState("");
   const [horaFim, setHoraFim] = useState("");
@@ -35,7 +46,30 @@ export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
     fetchInterviewers();
   }, [isOpen]);
 
+  // Reinicia o modo ao abrir o modal
+  useEffect(() => {
+    if (!isOpen) return;
+    setPanelTab("pch");
+    setPchHint("");
+    setError("");
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  // [ETAPA 06 - 6B] Pré-preenche o formulário com o horário + entrevistador livre sugerido pelo Mapa de Calor
+  const handleUsePchSlot = (suggestion) => {
+    setDate(suggestion.date);
+    setHoraInicio(suggestion.horaInicio);
+    setHoraFim(suggestion.horaFim);
+    if (suggestion.suggestedLeaderId) {
+      setSelectedInterviewerId(suggestion.suggestedLeaderId);
+      setManualInterviewer("");
+    }
+    setPchHint(
+      `✨ Horário e entrevistador sugeridos pela PCH aplicados (${suggestion.horaInicio}–${suggestion.horaFim}). Escolha Presencial/Online, informe a sala ou link e confirme.`
+    );
+    setPanelTab("manual");
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -90,7 +124,7 @@ export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
 
   return (
     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in overflow-y-auto">
-      <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl my-8">
+      <div className={`w-full ${panelTab === "pch" ? "max-w-3xl" : "max-w-lg"} rounded-3xl border border-white/80 bg-white p-6 shadow-2xl my-8`}>
 
         {/* Cabeçalho */}
         <div className="flex items-center justify-between border-b border-border/60 pb-4">
@@ -109,7 +143,46 @@ export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
           </button>
         </div>
 
+        {/* [ETAPA 06 - 6B] Alternador Mapa de Calor (PCH) vs Manual */}
+        <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-surface-muted/60 p-1">
+          {[
+            { id: "pch", label: "🔥 Melhores Horários (PCH)" },
+            { id: "manual", label: "✏️ Preencher Manualmente" },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setPanelTab(opt.id)}
+              className={`rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
+                panelTab === opt.id
+                  ? "bg-white text-primary shadow-sm"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {panelTab === "pch" ? (
+          <div className="mt-4">
+            <PchHeatmapPanel
+              candidates={candidates}
+              pseEdition={pseEdition}
+              ratio={1}
+              unscheduledLabel="Só quem ainda não agendou entrevista"
+              showTeams
+              onUseSlot={handleUsePchSlot}
+            />
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
+
+          {pchHint && (
+            <div className="rounded-xl border border-primary/30 bg-primary-light/40 p-3 text-xs font-bold text-primary">
+              {pchHint}
+            </div>
+          )}
 
           {error && (
             <div className="rounded-xl border border-danger/40 bg-danger-light p-3 text-xs font-bold text-danger">
@@ -265,6 +338,7 @@ export function CreateInterviewModal({ isOpen, onClose, onCreate }) {
           </div>
 
         </form>
+        )}
 
       </div>
     </div>

@@ -481,7 +481,8 @@ service cloud.firestore {
         request.resource.data.periodo in [1, 2] &&
         request.resource.data.semestreIndex is int &&
         request.resource.data.semestreIndex == (request.resource.data.ano * 2 + (request.resource.data.periodo - 1)) &&
-        request.resource.data.pchObrigatorio is bool;
+        request.resource.data.pchObrigatorio is bool &&
+        (!('pchAlertaHome' in request.resource.data) || request.resource.data.pchAlertaHome is bool);
 
       // Impede deleção acidental do documento global de configuração
       allow delete: if false;
@@ -516,7 +517,9 @@ service cloud.firestore {
       // Listagem para Mapa de Calor / Smart Matching: exclusivo para a Banca Avaliadora
       allow list: if isBanca();
 
-      // Criação e atualização: apenas o próprio titular autenticado (validando ID determinístico e tipos) ou Admin
+      // Criação e atualização: apenas o próprio titular autenticado (validando ID determinístico e tipos) ou Admin.
+      // Para membros, exige que a coleta de PCH esteja aberta em /config/system (pchObrigatorio == true).
+      // Trainees continuam liberados para preencher/editar sua disponibilidade durante o PSE.
       allow create, update: if request.auth != null && !isBloqueado() && (
         isAdmin() ||
         (
@@ -526,7 +529,12 @@ service cloud.firestore {
           request.resource.data.slots is list &&
           request.resource.data.slots.size() <= 84 &&
           request.resource.data.totalHorasLivres is int &&
-          request.resource.data.totalHorasLivres == request.resource.data.slots.size()
+          request.resource.data.totalHorasLivres == request.resource.data.slots.size() &&
+          (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'trainee' ||
+            !exists(/databases/$(database)/documents/config/system) ||
+            get(/databases/$(database)/documents/config/system).data.pchObrigatorio == true
+          )
         )
       );
 

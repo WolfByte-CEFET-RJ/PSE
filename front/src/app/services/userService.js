@@ -83,6 +83,8 @@ export function formatUserRecord(id, u = {}) {
     status: u.status ?? 'ativo',
     semestreIngresso: u.semestreIngresso ?? '',
     semestreIngressoIndex: u.semestreIngressoIndex ?? null,
+    ultimoPchSemestre: u.ultimoPchSemestre ?? null,
+    pchTotalHoras: Number(u.pchTotalHoras ?? 0),
     pcd: Boolean(u.pcd),
     neurodivergente: u.neurodivergente ?? 'Não',
   };

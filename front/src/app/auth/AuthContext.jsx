@@ -264,11 +264,18 @@ export function AuthProvider({ children }) {
   }, [user, currentRole, userTeamScopes, selectedTeamScope]);
 
   const canSwitchTeamScope = currentRole === ROLES.ADMIN || userTeamScopes.length > 1;
+  const isPchCollectionOpen = Boolean(systemConfig?.pchObrigatorio);
+  const isPchHomeAlertEnabled = Boolean(
+    systemConfig?.pchAlertaHome !== undefined
+      ? systemConfig.pchAlertaHome
+      : systemConfig?.pchObrigatorio
+  );
 
-  // DIDÁTICO [ETAPA 05]: Verifica automaticamente se o usuário precisa preencher/renovar o PCH:
+  // DIDÁTICO [ETAPA 05]: Verifica automaticamente se o card de alerta na Home deve aparecer:
   // - Trainee ativo em um PSE aberto: precisa preencher o PCH da edição atual do PSE;
-  // - Membro efetivo (membro, lider, gestor, admin): precisa renovar quando pchObrigatorio === true
-  //   e o seu ultimoPchSemestre for diferente do Semestre Global ativo.
+  // - Membro efetivo (membro, lider, gestor, admin): exibe o card na Home quando a coleta está aberta
+  //   (pchObrigatorio === true), o alerta na Home está ligado (pchAlertaHome === true) e o seu
+  //   ultimoPchSemestre for diferente do Semestre Global ativo.
   const isPchOutdated = useMemo(() => {
     if (!user) return false;
 
@@ -278,9 +285,16 @@ export function AuthProvider({ children }) {
       return String(user.ultimoPchSemestre ?? '') !== String(activePse.edition);
     }
 
-    if (!systemConfig?.pchObrigatorio) return false;
+    if (!isPchCollectionOpen || !isPchHomeAlertEnabled) return false;
     return String(user.ultimoPchSemestre ?? '') !== String(activeSemester);
-  }, [user, currentRole, activePse?.edition, systemConfig?.pchObrigatorio, activeSemester]);
+  }, [
+    user,
+    currentRole,
+    activePse?.edition,
+    isPchCollectionOpen,
+    isPchHomeAlertEnabled,
+    activeSemester,
+  ]);
 
   // ─── Valor do Contexto ───────────────────────────────────────
   // DIDÁTICO [BLINDAGEM VULN-03]: Removida a função 'switchRole' global.
@@ -304,6 +318,7 @@ export function AuthProvider({ children }) {
     systemConfig,
     activeSemester,
     isEvaluatorEligible,
+    isPchCollectionOpen,
     isPchOutdated,
     reloadSystemConfig,
     permissions,
@@ -320,6 +335,7 @@ export function AuthProvider({ children }) {
     systemConfig,
     activeSemester,
     isEvaluatorEligible,
+    isPchCollectionOpen,
     isPchOutdated,
     permissions,
     userTeamScopes,

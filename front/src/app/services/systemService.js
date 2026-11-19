@@ -150,6 +150,7 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
       periodo: parsed.periodo,
       semestreIndex: parsed.semestreIndex,
       pchObrigatorio: false,
+      pchAlertaHome: false,
       isInitialized: false,
       atualizadoEm: null,
       atualizadoPor: null,
@@ -172,33 +173,49 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
       return buildFallbackSystemConfig();
     }
 
+    const pchObrigatorio = Boolean(data.pchObrigatorio);
+    // Se pchAlertaHome ainda não existir no documento antigo, herda o valor de pchObrigatorio
+    const pchAlertaHome =
+      data.pchAlertaHome !== undefined ? Boolean(data.pchAlertaHome) : pchObrigatorio;
+
     return {
       semestreAtivo: parsed.semestreAtivo,
       ano: data.ano ?? parsed.ano,
       periodo: data.periodo ?? parsed.periodo,
       semestreIndex: data.semestreIndex ?? parsed.semestreIndex,
-      pchObrigatorio: Boolean(data.pchObrigatorio),
+      pchObrigatorio,
+      pchAlertaHome,
       isInitialized: true,
       atualizadoEm: data.atualizadoEm ?? null,
       atualizadoPor: data.atualizadoPor ?? null,
     };
   }
 
-  // Cria ou atualiza oficialmente o Semestre Global e a chave de cobrança de PCH.
+  // Cria ou atualiza oficialmente o Semestre Global e as chaves de coleta/alerta de PCH.
   // No servidor, o firestore.rules exige cargo == 'admin' e valida todos os campos.
-  export async function updateSystemConfig({ semestreAtivo, pchObrigatorio, uid }) {
+  export async function updateSystemConfig({
+    semestreAtivo,
+    pchObrigatorio,
+    pchAlertaHome,
+    uid,
+  }) {
     const parsed = parseSemesterString(semestreAtivo);
 
     if (!parsed) {
       throw new Error('Formato de semestre inválido. Use AAAA.1 ou AAAA.2 (ex: 2026.1).');
     }
 
+    const isPchOpen = Boolean(pchObrigatorio);
+    const showHomeAlert =
+      pchAlertaHome !== undefined ? Boolean(pchAlertaHome) : isPchOpen;
+
     const payload = {
       semestreAtivo: parsed.semestreAtivo,
       ano: parsed.ano,
       periodo: parsed.periodo,
       semestreIndex: parsed.semestreIndex,
-      pchObrigatorio: Boolean(pchObrigatorio),
+      pchObrigatorio: isPchOpen,
+      pchAlertaHome: showHomeAlert,
       atualizadoEm: serverTimestamp(),
       atualizadoPor: uid ?? null,
     };

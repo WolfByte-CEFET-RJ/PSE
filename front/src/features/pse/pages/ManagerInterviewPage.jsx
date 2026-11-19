@@ -215,6 +215,8 @@ export function ManagerInterviewPage() {
               // Campos didáticos da trava:
               slotInfo,
               canBeEvaluated,
+              // [ETAPA 06 - 6B] Horários livres (PCH) para o Mapa de Calor na criação de entrevistas
+              pchSlots: Array.isArray(app.pchSlots) ? app.pchSlots : [],
             };
           })
         );
@@ -1495,7 +1497,12 @@ export function ManagerInterviewPage() {
         isOpen={isInterviewModalOpen}
         onClose={() => setIsInterviewModalOpen(false)}
         onCreate={handleCreateInterview}
-        candidates={interviewApplicants}
+        candidates={interviewApplicants.filter(
+          (a) =>
+            a.etapaAtual === 'entrevista' &&
+            !['reprovado', 'desistiu'].includes(a.status)
+        )}
+        pseEdition={activePse?.edition ? String(activePse.edition) : ''}
       />
 
       <BottomNavigation items={navigationItems} />

@@ -11,7 +11,8 @@
 //   Nota: Os controles visuais de coleta semestral do PCH entrarão na Etapa 06.
 // ============================================================================
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card } from '../../../../components/ui/Card/Card';
 import { Badge } from '../../../../components/ui/Badge/Badge';
 import { Button } from '../../../../components/ui/Button/Button';
@@ -20,6 +21,12 @@ import { Modal } from '../../../../components/ui/Modal/Modal';
 import { useAuth } from '../../../../app/auth/AuthContext';
 import { ROLES } from '../../../../app/auth/roles';
 import { formatPseEdition } from '../../../../app/services/pseService';
+import { listAllUsers } from '../../../../app/services/userService';
+import {
+  GLOBAL_SCOPE,
+  formatEquipeDisplayName,
+  matchesTeamScope,
+} from '../../../../app/services/cargosService';
 import {
   getNextSemesterString,
   getPreviousSemesterString,
@@ -28,7 +35,16 @@ import {
 } from '../../../../app/services/systemService';
 
 export function SemesterControlCard() {
-  const { user, currentRole, systemConfig, activeSemester, activePse, reloadSystemConfig } = useAuth();
+  const navigate = useNavigate();
+  const {
+    user,
+    currentRole,
+    systemConfig,
+    activeSemester,
+    activePse,
+    activeTeamScope,
+    reloadSystemConfig,
+  } = useAuth();
 
   // Apenas o Administrador Geral ('admin') possui permissão de escrita em /config/system
   const isAdmin = currentRole === ROLES.ADMIN;
@@ -39,10 +55,55 @@ export function SemesterControlCard() {
   // Estados do Modal de Virada / Definição de Semestre
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [draftSemester, setDraftSemester] = useState('');
-  const [draftPchObrigatorio, setDraftPchObrigatorio] = useState(true);
   const [modalError, setModalError] = useState('');
   const [isSavingSemester, setIsSavingSemester] = useState(false);
   const [isTogglingPch, setIsTogglingPch] = useState(false);
+
+  // Controla a exibição do cardzinho de decisão ao clicar em "Reabrir Coleta de PCH"
+  const [isReopenDecisionOpen, setIsReopenDecisionOpen] = useState(false);
+
+  // Lista de usuários para calcular em tempo real quantos membros ainda não enviaram o PCH
+  const [allUsers, setAllUsers] = useState([]);
+  const [loadingUsersCount, setLoadingUsersCount] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    listAllUsers()
+      .then((list) => {
+        if (active) setAllUsers(list);
+      })
+      .catch(() => {
+        // Mantém contagem segura caso haja falha de rede
+      })
+      .finally(() => {
+        if (active) setLoadingUsersCount(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSemester, user?.ultimoPchSemestre]);
+
+  // Calcula os membros ativos (cargo !== 'trainee' e status === 'ativo') dentro do escopo ativo
+  const pchMetrics = useMemo(() => {
+    const activeMembers = allUsers.filter(
+      (u) =>
+        u.cargo !== ROLES.TRAINEE &&
+        u.status === 'ativo' &&
+        matchesTeamScope(u, activeTeamScope)
+    );
+
+    const submittedCount = activeMembers.filter(
+      (u) => String(u.ultimoPchSemestre ?? '') === String(activeSemester)
+    ).length;
+
+    const pendingCount = activeMembers.length - submittedCount;
+
+    return {
+      totalMembers: activeMembers.length,
+      submittedCount,
+      pendingCount,
+    };
+  }, [allUsers, activeSemester, activeTeamScope]);
 
   // Estado do balão de informações (botão "i" no canto superior direito do card)
   const [isInfoOpen, setIsInfoOpen] = useState(false);
@@ -64,7 +125,7 @@ export function SemesterControlCard() {
 
   const showToast = (message) => {
     setToast(message);
-    setTimeout(() => setToast(''), 4500);
+    setTimeout(() => setToast(''), 5500);
   };
 
   // Abre o modal já sugerindo:
@@ -77,35 +138,61 @@ export function SemesterControlCard() {
       : activeSemester;
 
     setDraftSemester(suggested);
-    setDraftPchObrigatorio(true);
     setIsModalOpen(true);
   };
 
-  // Alterna rapidamente a cobrança semestral de PCH dos membros (exclusivo Admin)
-  const handleTogglePchObrigatorio = async () => {
+  // Encerra a coleta de PCH do semestre atual (trava a edição no Perfil e oculta o card da Home)
+  const handleClosePchCollection = async () => {
     if (!isAdmin || isTogglingPch) return;
     setIsTogglingPch(true);
+    setIsReopenDecisionOpen(false);
     try {
-      const nextValue = !systemConfig?.pchObrigatorio;
       await updateSystemConfig({
         semestreAtivo: activeSemester,
-        pchObrigatorio: nextValue,
+        pchObrigatorio: false,
+        pchAlertaHome: false,
         uid: user?.id ?? null,
       });
       await reloadSystemConfig();
       showToast(
-        nextValue
-          ? `🔔 Cobrança de PCH semestral (${activeSemester}) ativada para todos os membros!`
-          : '🔕 Cobrança de PCH semestral desativada.'
+        `🔒 Coleta de PCH (${activeSemester}) encerrada! A grade no Perfil foi travada e o card da Home ocultado.`
       );
     } catch (_err) {
-      showToast('❌ Erro ao alterar cobrança de PCH.');
+      showToast('❌ Erro ao encerrar a coleta de PCH.');
     } finally {
       setIsTogglingPch(false);
     }
   };
 
-  // Confirma e grava o novo Semestre Global no Firestore (/config/system)
+  // Reabre a coleta de PCH de acordo com a decisão escolhida pelo Admin no cardzinho:
+  // - withHomeAlert = false -> Só libera a edição no Perfil (sem exibir card na Home)
+  // - withHomeAlert = true  -> Libera a edição no Perfil + exibe o card na Home dos pendentes
+  const handleReopenPchCollection = async (withHomeAlert) => {
+    if (!isAdmin || isTogglingPch) return;
+    setIsTogglingPch(true);
+    try {
+      await updateSystemConfig({
+        semestreAtivo: activeSemester,
+        pchObrigatorio: true,
+        pchAlertaHome: Boolean(withHomeAlert),
+        uid: user?.id ?? null,
+      });
+      await reloadSystemConfig();
+      setIsReopenDecisionOpen(false);
+      showToast(
+        withHomeAlert
+          ? `🔔 Coleta de PCH (${activeSemester}) reaberta com alerta ativo na Home para quem ainda não enviou!`
+          : `🔓 Coleta de PCH (${activeSemester}) reaberta silenciosamente no Perfil (sem alerta na Home).`
+      );
+    } catch (_err) {
+      showToast('❌ Erro ao reabrir a coleta de PCH.');
+    } finally {
+      setIsTogglingPch(false);
+    }
+  };
+
+  // Confirma e grava o novo Semestre Global no Firestore (/config/system),
+  // abrindo e disparando o alerta da PCH na Home automaticamente na virada de semestre!
   const handleConfirmSemesterSave = async () => {
     if (!isAdmin || isSavingSemester) return;
 
@@ -120,12 +207,16 @@ export function SemesterControlCard() {
     try {
       await updateSystemConfig({
         semestreAtivo: parsed.semestreAtivo,
-        pchObrigatorio: Boolean(draftPchObrigatorio),
+        pchObrigatorio: true,
+        pchAlertaHome: true,
         uid: user?.id ?? null,
       });
       await reloadSystemConfig();
       setIsModalOpen(false);
-      showToast(`Semestre Global oficializado em ${parsed.semestreAtivo}!`);
+      setIsReopenDecisionOpen(false);
+      showToast(
+        `✅ Semestre ${parsed.semestreAtivo} oficializado! A coleta de PCH foi aberta automaticamente e o card de alerta já está ativo na Home dos membros.`
+      );
     } catch (err) {
       setModalError(
         err?.code === 'permission-denied'
@@ -153,8 +244,14 @@ export function SemesterControlCard() {
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="info">Calendário Institucional</Badge>
-            {systemConfig?.pchObrigatorio && (
-              <Badge variant="warning">🔔 Coleta de PCH Ativa</Badge>
+            {systemConfig?.pchObrigatorio ? (
+              systemConfig?.pchAlertaHome === false ? (
+                <Badge variant="info">🔓 Coleta de PCH Reaberta (Sem Alerta na Home)</Badge>
+              ) : (
+                <Badge variant="warning">🔔 Coleta de PCH Aberta</Badge>
+              )
+            ) : (
+              <Badge variant="primary">🔒 Coleta de PCH Encerrada</Badge>
             )}
             {isAdmin && (
               systemConfig?.isInitialized ? (
@@ -216,7 +313,7 @@ export function SemesterControlCard() {
           </div>
         </div>
 
-        {/* Linha Principal: Título do Semestre Global + Botão de Ação */}
+        {/* Linha Principal: Título do Semestre Global + Botões de Ação */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="font-headline text-xl font-bold text-text-primary">
             Semestre Global do Aplicativo:{' '}
@@ -226,17 +323,27 @@ export function SemesterControlCard() {
           {/* Botões de edição visíveis apenas para o Administrador Geral */}
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={isTogglingPch}
-                className="min-h-[42px] px-3.5 py-2 text-xs"
-                onClick={handleTogglePchObrigatorio}
-              >
-                {systemConfig?.pchObrigatorio
-                  ? '🔕 Pausar Cobrança de PCH'
-                  : '🔔 Cobrar PCH dos Membros'}
-              </Button>
+              {systemConfig?.pchObrigatorio ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={isTogglingPch}
+                  className="min-h-[42px] px-3.5 py-2 text-xs"
+                  onClick={handleClosePchCollection}
+                >
+                  🔒 Fechar Coleta de PCH
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={isTogglingPch}
+                  className="min-h-[42px] px-3.5 py-2 text-xs"
+                  onClick={() => setIsReopenDecisionOpen((prev) => !prev)}
+                >
+                  🔓 Reabrir Coleta de PCH
+                </Button>
+              )}
               <Button
                 variant="primary"
                 className="min-h-[42px] px-4 py-2 text-xs"
@@ -247,6 +354,88 @@ export function SemesterControlCard() {
             </div>
           )}
         </div>
+
+        {/* Faixa de Informações Rápidas da PCH do Semestre + Botão direto para filtro em /admin/usuarios */}
+        <div className="rounded-2xl border border-border/80 bg-surface-muted/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-text-primary leading-relaxed">
+            <span className="font-bold text-primary">
+              📊 Status PCH {activeSemester}
+              {activeTeamScope !== GLOBAL_SCOPE
+                ? ` (${formatEquipeDisplayName(activeTeamScope)})`
+                : ''}
+              :{' '}
+            </span>
+            {loadingUsersCount ? (
+              <span className="text-text-secondary">Calculando envios dos membros...</span>
+            ) : (
+              <>
+                <strong className={pchMetrics.pendingCount > 0 ? 'text-warning' : 'text-success'}>
+                  {pchMetrics.pendingCount}{' '}
+                  {pchMetrics.pendingCount === 1
+                    ? 'membro ainda não enviou'
+                    : 'membros ainda não enviaram'}
+                </strong>{' '}
+                <span className="text-text-secondary">
+                  ({pchMetrics.submittedCount} em dia de {pchMetrics.totalMembers} membros ativos).
+                </span>
+              </>
+            )}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            className="shrink-0 min-h-[34px] px-3 py-1.5 text-xs font-bold text-primary border border-primary/25 bg-white hover:bg-primary-light/50"
+            onClick={() => navigate('/admin/usuarios?pch=pendente')}
+          >
+            📋 Ver sem envio ({pchMetrics.pendingCount}) ➔
+          </Button>
+        </div>
+
+        {/* Cardzinho / Target de Decisão ao clicar em "Reabrir Coleta de PCH" */}
+        {isAdmin && isReopenDecisionOpen && !systemConfig?.pchObrigatorio && (
+          <div className="rounded-2xl border-2 border-warning/50 bg-warning-light/30 p-4 flex flex-col gap-3">
+            <div>
+              <h4 className="text-sm font-bold text-text-primary flex items-center gap-1.5">
+                ⚠️ Como deseja reabrir a Coleta de PCH do semestre {activeSemester}?
+              </h4>
+              <p className="text-xs text-text-secondary mt-1 leading-relaxed">
+                Atualmente existem <strong>{pchMetrics.pendingCount} membros ativos</strong> sem envio de PCH em{' '}
+                <strong>{activeSemester}</strong>. Você pode apenas destravar a edição lá no Perfil (para correções pontuais sem avisar todo mundo) ou reabrir exibindo novamente o card de alerta na aba Home dos membros pendentes.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={isTogglingPch}
+                className="min-h-[36px] px-3 py-1.5 text-xs"
+                onClick={() => setIsReopenDecisionOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isTogglingPch}
+                className="min-h-[36px] px-3.5 py-1.5 text-xs"
+                onClick={() => handleReopenPchCollection(false)}
+              >
+                🔓 Só Reabrir no Perfil (Sem Alerta)
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={isTogglingPch}
+                className="min-h-[36px] px-3.5 py-1.5 text-xs"
+                onClick={() => handleReopenPchCollection(true)}
+              >
+                🔔 Reabrir + Alerta na Home ({pchMetrics.pendingCount})
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Alerta caso haja PSE aberto em outra edição */}
         {hasEditionMismatch && (
@@ -363,19 +552,15 @@ export function SemesterControlCard() {
             )}
           </div>
 
-          {/* Opção de ativar cobrança de renovação do PCH no novo semestre */}
-          <label className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-muted/40 p-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={draftPchObrigatorio}
-              onChange={(e) => setDraftPchObrigatorio(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
-            />
-            <span className="text-xs text-text-primary leading-relaxed">
-              <strong>Solicitar renovação do PCH Semestral:</strong> exibe um lembrete na Home para que todos os membros atualizem seus horários livres para{' '}
-              <strong>{parsedDraft?.semestreAtivo ?? activeSemester}</strong>.
+          {/* Card informativo do disparo automático da PCH ao virar o semestre */}
+          <div className="rounded-xl border border-warning/50 bg-warning-light/30 p-3.5 text-xs text-text-primary flex flex-col gap-1">
+            <span className="font-bold text-text-primary flex items-center gap-1.5">
+              📢 Disparo Automático da PCH ({parsedDraft?.semestreAtivo ?? activeSemester})
             </span>
-          </label>
+            <p className="text-text-secondary leading-relaxed">
+              Ao confirmar a mudança de semestre, a coleta da PCH será <strong>aberta automaticamente</strong> e todos os membros ativos verão o card de alerta no topo da aba <strong>Home</strong> redirecionando-os para preencher os horários no Perfil.
+            </p>
+          </div>
 
           {/* Resumo didático do impacto da mudança */}
           <div className="rounded-xl border border-primary/25 bg-primary-light/30 p-3.5 text-xs text-text-primary flex flex-col gap-1.5">

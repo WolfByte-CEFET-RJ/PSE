@@ -15,7 +15,7 @@
 //     -> Documento minúsculo (~0,6 KB por pessoa).
 // ============================================================================
 
-import { doc, getDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { getPreviousSemesterString } from './systemService';
 
@@ -137,4 +137,22 @@ export async function saveUserPch({
 
   await batch.commit();
   return { slots: cleanSlots, totalHorasLivres };
+}
+
+/**
+ * [ETAPA 06] Lista todos os PCHs de um semestre/edição em UMA única consulta.
+ * Retorna um mapa { [userId]: slots[] } para cruzamento instantâneo no Mapa de Calor.
+ * Pelo firestore.rules, apenas a Banca (isBanca) pode listar esta coleção.
+ */
+export async function listPchBySemester(semestre) {
+  if (!semestre) return {};
+  const snap = await getDocs(
+    query(collection(db, PCH_COLLECTION), where('semestre', '==', String(semestre)))
+  );
+  const map = {};
+  snap.forEach((d) => {
+    const data = d.data();
+    if (data?.userId) map[data.userId] = sanitizeSlots(data.slots);
+  });
+  return map;
 }

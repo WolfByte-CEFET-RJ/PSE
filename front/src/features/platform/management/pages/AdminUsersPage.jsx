@@ -11,7 +11,7 @@
 // ============================================================
 
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../../components/ui/Card/Card";
@@ -113,6 +113,7 @@ function getEligibilityBadgeInfo(semestreIngresso, activeSemester, cargo) {
 
 export function AdminUsersPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user: loggedUser, hasPermission, activeSemester, activeTeamScope } = useAuth();
 
   // Apenas 'admin' possui PERMISSIONS.MANAGE_USERS; Gestor e Líder ficam em modo visualização
@@ -149,10 +150,31 @@ export function AdminUsersPage() {
   }, []);
 
   // Estado de busca e filtros da listagem
+  // Se a URL vier com ?pch=pendente (atalho do SemesterControlCard), já abre filtrado!
   const [searchTerm, setSearchTerm] = useState("");
   const [cargoFilter, setCargoFilter] = useState("todos");
   const [statusFilter, setStatusFilter] = useState("todos");
   const [teamFilter, setTeamFilter] = useState("todas");
+  const [pchFilter, setPchFilter] = useState(() => {
+    const param = searchParams.get("pch");
+    return param === "pendente" || param === "em_dia" ? param : "todos";
+  });
+
+  useEffect(() => {
+    const param = searchParams.get("pch");
+    setPchFilter(param === "pendente" || param === "em_dia" ? param : "todos");
+  }, [searchParams]);
+
+  const handleSelectPchFilter = (nextFilter) => {
+    setPchFilter(nextFilter);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextFilter === "todos") {
+      nextParams.delete("pch");
+    } else {
+      nextParams.set("pch", nextFilter);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   // Controle do Modal de Edição
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -342,6 +364,16 @@ export function AdminUsersPage() {
     }
   };
 
+  // ─ Funções auxiliares para checar envio da PCH no semestre atual ─
+  const isUserPchSubmitted = (u) =>
+    String(u.ultimoPchSemestre ?? "") === String(activeSemester);
+
+  const isMemberPendingPch = (u) =>
+    u.cargo !== ROLES.TRAINEE && u.status === "ativo" && !isUserPchSubmitted(u);
+
+  const isMemberDonePch = (u) =>
+    u.cargo !== ROLES.TRAINEE && u.status === "ativo" && isUserPchSubmitted(u);
+
   // ─ Filtragem da lista de usuários dentro do escopo ativo ─
   const filteredUsers = scopedUsers.filter((u) => {
     const q = searchTerm.toLowerCase();
@@ -357,11 +389,18 @@ export function AdminUsersPage() {
       teamFilter === "todas" ||
       matchesTeamScope(u, teamFilter);
 
-    return matchesSearch && matchesCargo && matchesStatus && matchesTeam;
+    const matchesPch =
+      pchFilter === "todos" ||
+      (pchFilter === "pendente" && isMemberPendingPch(u)) ||
+      (pchFilter === "em_dia" && isMemberDonePch(u));
+
+    return matchesSearch && matchesCargo && matchesStatus && matchesTeam && matchesPch;
   });
 
   const totalAtivos = scopedUsers.filter((u) => u.status === "ativo").length;
   const totalTrainees = scopedUsers.filter((u) => u.cargo === ROLES.TRAINEE).length;
+  const totalPchPendentes = scopedUsers.filter(isMemberPendingPch).length;
+  const totalPchEmDia = scopedUsers.filter(isMemberDonePch).length;
   const getCargoLabel = (cargo) => ROLE_LABELS[cargo] ?? cargo;
 
   // Prévia em tempo real da elegibilidade dentro do modal de edição
@@ -414,7 +453,7 @@ export function AdminUsersPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="rounded-2xl bg-white px-4 py-2.5 shadow-sm border border-primary/20 text-center">
               <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Total</span>
               <p className="text-2xl font-bold text-primary">{scopedUsers.length}</p>
@@ -427,6 +466,23 @@ export function AdminUsersPage() {
               <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Trainees</span>
               <p className="text-2xl font-bold text-info">{totalTrainees}</p>
             </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectPchFilter(pchFilter === "pendente" ? "todos" : "pendente")
+              }
+              title="Filtrar membros sem envio de PCH neste semestre"
+              className={`rounded-2xl bg-white px-4 py-2.5 shadow-sm border text-center transition-all cursor-pointer ${
+                pchFilter === "pendente"
+                  ? "border-warning ring-2 ring-warning/30"
+                  : "border-warning/30 hover:border-warning"
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">
+                Sem PCH ({activeSemester})
+              </span>
+              <p className="text-2xl font-bold text-warning">{totalPchPendentes}</p>
+            </button>
           </div>
         </Card>
 
@@ -508,6 +564,37 @@ export function AdminUsersPage() {
               </button>
             ))}
           </div>
+
+          {/* Filtro por Envio da PCH do Semestre Ativo */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            <span className="text-xs font-bold text-text-secondary shrink-0">
+              PCH ({activeSemester}):
+            </span>
+            {[
+              { value: "todos", label: "Todos" },
+              {
+                value: "pendente",
+                label: `⚠️ Sem envio de PCH (${totalPchPendentes})`,
+              },
+              {
+                value: "em_dia",
+                label: `✅ PCH em Dia (${totalPchEmDia})`,
+              },
+            ].map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleSelectPchFilter(opt.value)}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 cursor-pointer ${
+                  pchFilter === opt.value
+                    ? "bg-primary text-white shadow-sm"
+                    : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </Card>
 
         {/* ── Grid de cards de usuários ─────────────────────── */}
@@ -571,12 +658,23 @@ export function AdminUsersPage() {
                             ))}
                         </div>
 
-                        {/* Aptidão de Banca (Carência / Isenção) + Acessibilidade (PCD / Neurodivergência) */}
+                        {/* Aptidão de Banca + Status de Envio da PCH + Acessibilidade */}
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
                           {eligibilityBadge && (
                             <Badge variant={eligibilityBadge.variant} className="py-0.5 px-2.5 text-[10px]">
                               {eligibilityBadge.text}
                             </Badge>
+                          )}
+                          {u.cargo !== ROLES.TRAINEE && (
+                            isUserPchSubmitted(u) ? (
+                              <Badge variant="success" className="py-0.5 px-2.5 text-[10px]">
+                                🗓️ PCH {activeSemester} ({u.pchTotalHoras}h livres)
+                              </Badge>
+                            ) : (
+                              <Badge variant="warning" className="py-0.5 px-2.5 text-[10px]">
+                                ⚠️ Sem envio de PCH ({activeSemester})
+                              </Badge>
+                            )
                           )}
                           {u.semestreIngresso && (
                             <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">

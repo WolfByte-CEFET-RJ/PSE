@@ -27,7 +27,7 @@ import { atualizarFotoPerfil, fazerLogout } from "../../../../app/services/authS
 export const ProfilePage = () => {
   const navigate = useNavigate();
   // Pega o usuário logado e o cargo do contexto global (AuthContext)
-  const { user, setUser, activeSemester } = useAuth();
+  const { user, setUser, activeSemester, isPchCollectionOpen } = useAuth();
   const eligibility = getEvaluatorEligibilityDetails(
     user?.semestreIngresso,
     activeSemester,
@@ -293,12 +293,23 @@ export const ProfilePage = () => {
                   </p>
                 </div>
 
-                <Badge variant={isPchUpToDate ? "success" : "warning"}>
-                  {isPchUpToDate
-                    ? `✅ Em dia (${activeSemester} • ${pchSlots.length}h)`
-                    : `⏳ Pendente em ${activeSemester}`}
-                </Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={isPchCollectionOpen ? "info" : "warning"}>
+                    {isPchCollectionOpen ? "🔓 Coleta Aberta" : "🔒 Coleta Encerrada"}
+                  </Badge>
+                  <Badge variant={isPchUpToDate ? "success" : "warning"}>
+                    {isPchUpToDate
+                      ? `✅ Em dia (${activeSemester} • ${pchSlots.length}h)`
+                      : `⏳ Pendente em ${activeSemester}`}
+                  </Badge>
+                </div>
               </div>
+
+              {!isPchCollectionOpen && (
+                <div className="rounded-xl border border-warning/40 bg-warning-light/30 p-3 text-xs text-text-primary leading-relaxed">
+                  🔒 <strong>Coleta de PCH ({activeSemester}) fechada:</strong> sua grade está em modo de visualização. Caso precise corrigir algum horário, solicite ao Administrador a reabertura da coleta.
+                </div>
+              )}
 
               {pchMessage && (
                 <div className="rounded-xl border border-success bg-success-light p-3 text-xs font-bold text-success">
@@ -320,22 +331,25 @@ export const ProfilePage = () => {
                 <PchScheduleGrid
                   value={pchSlots}
                   onChange={setPchSlots}
-                  onCopyPrevious={handleCopyFromPreviousSemester}
+                  readOnly={!isPchCollectionOpen}
+                  onCopyPrevious={isPchCollectionOpen ? handleCopyFromPreviousSemester : undefined}
                   previousSemesterLabel={prevSemesterLabel}
                   copyLoading={copyingPrevPch}
                 />
               )}
 
-              <div className="flex items-center justify-end border-t border-border/60 pt-3">
-                <Button
-                  type="button"
-                  variant="primary"
-                  disabled={savingPch || loadingPch}
-                  onClick={handleSaveMemberPch}
-                >
-                  {savingPch ? "Salvando PCH..." : `💾 Salvar PCH de ${activeSemester}`}
-                </Button>
-              </div>
+              {isPchCollectionOpen && (
+                <div className="flex items-center justify-end border-t border-border/60 pt-3">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={savingPch || loadingPch}
+                    onClick={handleSaveMemberPch}
+                  >
+                    {savingPch ? "Salvando PCH..." : `💾 Salvar PCH de ${activeSemester}`}
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="rounded-2xl border border-primary/20 bg-primary-light/30 p-5 flex flex-col gap-3">

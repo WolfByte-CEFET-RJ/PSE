@@ -278,6 +278,8 @@ export function ManagerDynamicPage() {
               managerNote: privateNotes.dinamica ?? app.historicoEtapas?.dinamica?.observacaoGestor ?? app.observacaoGestor ?? '',
               evaluations: candidateEvals,
               sessionInfo: sessInfo,
+              // [ETAPA 06] Horários livres (PCH) usados pelo Mapa de Calor
+              pchSlots: Array.isArray(app.pchSlots) ? app.pchSlots : [],
               canBeEvaluated,
               hasMissed,
               missedHistory: Array.isArray(app.faltasDinamica) && app.faltasDinamica.length > 0
@@ -1348,6 +1350,12 @@ export function ManagerDynamicPage() {
         editingSession={editingSession}
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
+        heatmapCandidates={dynamicApplicants.filter(
+          (a) =>
+            a.etapaAtual === 'dinamica' &&
+            !['reprovado', 'desistiu'].includes(a.status)
+        )}
+        pseEdition={activePse?.edition ? String(activePse.edition) : ''}
       />
 
 
