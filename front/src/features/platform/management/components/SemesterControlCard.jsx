@@ -131,7 +131,14 @@ export function SemesterControlCard() {
   // Abre o modal já sugerindo:
   // - O semestre atual, caso /config/system ainda nunca tenha sido oficializado no banco;
   // - O próximo semestre acadêmico (ex: 2026.1 -> 2026.2), caso já esteja oficializado.
+  // [ETAPA 07] Bloqueia abrir o modal se houver um PSE ativo em andamento.
   const handleOpenSemesterModal = () => {
+    if (activePse) {
+      showToast(
+        `🔒 Não é possível mudar o Semestre Global enquanto o PSE ${formatPseEdition(activePse.edition)} estiver ativo. Encerre o PSE primeiro.`
+      );
+      return;
+    }
     setModalError('');
     const suggested = systemConfig?.isInitialized
       ? getNextSemesterString(activeSemester)
@@ -195,6 +202,10 @@ export function SemesterControlCard() {
   // abrindo e disparando o alerta da PCH na Home automaticamente na virada de semestre!
   const handleConfirmSemesterSave = async () => {
     if (!isAdmin || isSavingSemester) return;
+    if (activePse) {
+      setModalError('Encerre o PSE em andamento antes de alterar o Semestre Global.');
+      return;
+    }
 
     setModalError('');
     const parsed = parseSemesterString(draftSemester);
@@ -346,10 +357,18 @@ export function SemesterControlCard() {
               )}
               <Button
                 variant="primary"
+                disabled={Boolean(activePse)}
+                title={
+                  activePse
+                    ? `Encerre o PSE ${activePseFormatted} antes de virar o Semestre Global.`
+                    : 'Alterar o Semestre Global do aplicativo'
+                }
                 className="min-h-[42px] px-4 py-2 text-xs"
                 onClick={handleOpenSemesterModal}
               >
-                📅 {systemConfig?.isInitialized ? 'Virar / Ajustar Semestre' : 'Oficializar Semestre'}
+                {activePse
+                  ? '🔒 Semestre Travado (PSE Ativo)'
+                  : `📅 ${systemConfig?.isInitialized ? 'Virar / Ajustar Semestre' : 'Oficializar Semestre'}`}
               </Button>
             </div>
           )}
@@ -437,13 +456,14 @@ export function SemesterControlCard() {
           </div>
         )}
 
-        {/* Alerta caso haja PSE aberto em outra edição */}
-        {hasEditionMismatch && (
-          <div className="rounded-xl border border-warning/40 bg-warning-light/40 p-3 text-xs text-text-primary">
-            ⚠️ <strong>Atenção:</strong> Existe um PSE ativo na edição{' '}
-            <strong>{activePseFormatted}</strong>, enquanto o Semestre Global está em{' '}
-            <strong>{activeSemester}</strong>. O processo em andamento mantém sua edição própria, e novos PSEs usarão{' '}
-            <strong>{activeSemester}</strong> como sugestão padrão.
+        {/* Trava informativa quando há PSE ativo em andamento (Etapa 07) */}
+        {activePse && (
+          <div className="rounded-xl border border-primary/25 bg-primary-light/30 p-3 text-xs text-text-primary">
+            🔒 <strong>Virada de Semestre bloqueada:</strong> existe um PSE ativo na edição{' '}
+            <strong>{activePseFormatted}</strong>. Encerre o processo seletivo atual antes de mudar o Semestre Global para garantir que os novos membros tomem posse com o semestre de ingresso e a carência de banca corretos.
+            {hasEditionMismatch && (
+              <span> (Edição do PSE: <strong>{activePseFormatted}</strong> • Semestre Global atual: <strong>{activeSemester}</strong>).</span>
+            )}
           </div>
         )}
 

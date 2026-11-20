@@ -419,7 +419,12 @@ service cloud.firestore {
 
     match /interview_slots/{slotId} {
       allow read: if request.auth != null && !isBloqueado();
-      allow create, delete: if isStaff();
+      // DIDÁTICO [ETAPA 07 - LGPD]: Garante no servidor que novos slots nunca nasçam expondo nome, e-mail ou matrícula
+      allow create: if isStaff() &&
+        (!('candidateEmail' in request.resource.data) || request.resource.data.candidateEmail == null) &&
+        (!('candidateName' in request.resource.data) || request.resource.data.candidateName == null) &&
+        (!('candidateMatricula' in request.resource.data) || request.resource.data.candidateMatricula == null);
+      allow delete: if isStaff();
 
       // Trainee só pode agendar horário vago (disponivel), gravando apenas candidateId e status: 'agendada'.
       // Impede sobrescrever horários alheios, alterar datas, horários ou locais.
