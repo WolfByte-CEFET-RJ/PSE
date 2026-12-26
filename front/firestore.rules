@@ -26,14 +26,96 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'lider';
     }
 
-    // DIDÁTICO [BLINDAGEM LGPD]: Apenas quem realmente avalia candidatos faz parte da Banca.
-    // O 'membro' comum NÃO entra aqui para não poder listar perfis sensíveis (/users com PcD/neurodivergência)
-    // nem ler notas e pareceres confidenciais (/evaluations e /applications).
-    function isBanca() {
-      return request.auth != null && 
+    function isAvaliadorRole() {
+      return request.auth != null &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin', 'avaliador', 'lider'];
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'avaliador';
+    }
+
+    // DIDÁTICO [ETAPA 04 - CARÊNCIA PARA BANCA]:
+    // Membro efetivo comum que já cumpriu 1 semestre completo no Ramo (+6 meses)
+    // (ex: ingressou em 2026.2 -> libera automaticamente em 2027.2, quando diff >= 2)
+    // entra automaticamente na Banca Avaliadora nos servidores do Google.
+    function isMembroApto() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'membro' &&
+        'semestreIngressoIndex' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.semestreIngressoIndex is int &&
+        exists(/databases/$(database)/documents/config/system) &&
+        'semestreIndex' in get(/databases/$(database)/documents/config/system).data &&
+        get(/databases/$(database)/documents/config/system).data.semestreIndex is int &&
+        (get(/databases/$(database)/documents/config/system).data.semestreIndex - get(/databases/$(database)/documents/users/$(request.auth.uid)).data.semestreIngressoIndex) >= 2;
+    }
+
+    // DIDÁTICO [ETAPA 04]: Apenas Gestor, Líder ou Admin podem aprovar/reprovar
+    // candidatos nas etapas do PSE e registrar observações internas de gestão.
+    function canApproveStage() {
+      return isStaff() || isLider();
+    }
+
+    // Verifica se um item de cargosAtivos confere liderança/gestão na equipe raiz ('CS' ou 'RAS')
+    function isLiderOrGestorInCargoItem(item, targetTeam) {
+      return item.equipe == targetTeam && item.nivelAcesso in ['lider', 'gestor', 'admin'];
+    }
+
+    // DIDÁTICO [ETAPA 04 - ESCOPO DE EQUIPE NO SERVIDOR]:
+    // Verifica se o Gestor/Líder logado realmente exerce cargo de Liderança/Gestão
+    // na equipe raiz ('CS' = WolfByte ou 'RAS' = WolfBotz), ignorando cargos onde seja apenas 'membro'.
+    function hasTeamScopeOnServer(targetTeam) {
+      let userData = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return isAdmin() || (
+        ('cargosAtivos' in userData && userData.cargosAtivos is list && userData.cargosAtivos.size() > 0)
+        ? (
+            (userData.cargosAtivos.size() >= 1 && isLiderOrGestorInCargoItem(userData.cargosAtivos[0], targetTeam)) ||
+            (userData.cargosAtivos.size() >= 2 && isLiderOrGestorInCargoItem(userData.cargosAtivos[1], targetTeam)) ||
+            (userData.cargosAtivos.size() >= 3 && isLiderOrGestorInCargoItem(userData.cargosAtivos[2], targetTeam)) ||
+            (userData.cargosAtivos.size() >= 4 && isLiderOrGestorInCargoItem(userData.cargosAtivos[3], targetTeam)) ||
+            (userData.cargosAtivos.size() >= 5 && isLiderOrGestorInCargoItem(userData.cargosAtivos[4], targetTeam))
+          )
+        : ('equipes' in userData && userData.equipes is list && targetTeam in userData.equipes)
+      );
+    }
+
+    // Traduz a equipeDesejada da inscrição ('WolfByte*' -> 'CS', 'WolfBotz*' -> 'RAS')
+    // e exige que o Líder/Gestor pertença àquela equipe para aprovar nas etapas restritas ('inscricao' e 'case').
+    function canManageCandidateTeam(equipeDesejada) {
+      return isAdmin() || (
+        equipeDesejada is string && (
+          ((equipeDesejada == 'CS' || equipeDesejada.matches('^WolfByte.*')) && hasTeamScopeOnServer('CS')) ||
+          ((equipeDesejada == 'RAS' || equipeDesejada.matches('^WolfBotz.*')) && hasTeamScopeOnServer('RAS'))
+        )
+      );
+    }
+
+    // DIDÁTICO [ETAPA 3.1 - VALIDAÇÃO DE EQUIPE E CARGO INICIAL NO CADASTRO]:
+    // Garante que no /signup (e na re-inscrição) o candidato só possa gravar 1 única equipe
+    // ('CS' ou 'RAS') e que ela seja idêntica à equipe do seu único cargo de Trainee.
+    function isValidInitialTraineeBinding(data) {
+      return (
+        !('cargosAtivos' in data) &&
+        (!('equipes' in data) || (data.equipes is list && data.equipes.size() == 0))
+      ) || (
+        'cargosAtivos' in data &&
+        data.cargosAtivos is list &&
+        data.cargosAtivos.size() == 1 &&
+        data.cargosAtivos[0].id in ['CS-TEC-GER-TRA', 'RAS-TEC-GER-TRA'] &&
+        data.cargosAtivos[0].nivelAcesso == 'trainee' &&
+        data.cargosAtivos[0].equipe in ['CS', 'RAS'] &&
+        'equipes' in data &&
+        data.equipes is list &&
+        data.equipes.size() == 1 &&
+        data.equipes[0] == data.cargosAtivos[0].equipe
+      );
+    }
+
+    // DIDÁTICO [BLINDAGEM LGPD]: Apenas quem realmente avalia candidatos faz parte da Banca
+    // (Admin, Gestor, Líder, Avaliador e Membros aptos pós-carência de 1 semestre efetivo).
+    // Trainee e Membro em carência (< 1 semestre) ficam bloqueados.
+    function isBanca() {
+      return isStaff() || isLider() || isAvaliadorRole() || isMembroApto();
     }
 
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
@@ -82,35 +164,65 @@ service cloud.firestore {
       // que precisam visualizar os inscritos nas chamadas e nas telas de aprovação.
       allow read: if request.auth != null && (request.auth.uid == userId || isBanca());
 
-      // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS]:
-      // Todo novo perfil criado DEVE nascer obrigatoriamente como 'trainee'
-      // e sem status privilegiados (pseStatus/status), impedindo que atacantes
-      // forjem contas 'admin' ou 'gestor' diretamente via API do Firebase Auth.
+            // DIDÁTICO [BLINDAGEM CONTRA ELEVAÇÃO DE PRIVILÉGIOS + VÍNCULO TRAINEE NA INSCRIÇÃO]:
+      // Todo novo perfil criado DEVE nascer obrigatoriamente como 'trainee',
+      // sem status ou antiguidade privilegiada, e com 'equipes' + 'cargosAtivos'
+      // travados em 1 única equipe ('CS' ou 'RAS') estritamente como Trainee.
       allow create: if request.auth != null &&
         request.auth.uid == userId &&
         request.resource.data.cargo == 'trainee' &&
         !('pseStatus' in request.resource.data) &&
-        !('status' in request.resource.data);
+        !('status' in request.resource.data) &&
+        !('semestreIngresso' in request.resource.data) &&
+        !('semestreIngressoIndex' in request.resource.data) &&
+        isValidInitialTraineeBinding(request.resource.data);
 
-      // DIDÁTICO:
-      // 1. Apenas o Administrador Geral ('admin') pode alterar qualquer campo (incluindo 'cargo').
-      // 2. Gestores ('isStaff') podem editar dados de equipe/gestão, mas NUNCA o campo 'cargo' (evita auto-promoção).
-      // 3. O próprio usuário só edita dados cadastrais permitidos, bloqueando campos sensíveis.
-      //    (Permite apenas a re-inscrição legítima limpando 'pseStatus' de 'bloqueado' para null).
+      // DIDÁTICO [REGRA DA ETAPA 03 / 3.1 - GESTÃO DE USUÁRIOS E INSCRIÇÃO]:
+      // 1. Apenas o Administrador Geral ('admin') pode alterar qualquer campo
+      //    (incluindo 'cargo', 'cargosAtivos', 'equipes' e 'semestreIngresso').
+      // 2. Gestores ('isStaff') podem manter fluxos do PSE, mas NUNCA alterar
+      //    'cargo', 'cargosAtivos', 'semestreIngresso' ou 'semestreIngressoIndex'.
+      // 3. O próprio usuário só edita dados cadastrais permitidos (foto, telefone, nome...),
+      //    bloqueando todos os campos sensíveis de hierarquia, equipe e antiguidade.
+      // 4. Na re-inscrição de candidato bloqueado (pseStatus: 'bloqueado' -> null),
+      //    permite atualizar 'equipes' e 'cargosAtivos' APENAS para 1 único cargo/equipe de Trainee.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
           isStaff() &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo'])
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'cargo',
+            'cargosAtivos',
+            'semestreIngresso',
+            'semestreIngressoIndex'
+          ])
         ) ||
         (
           request.auth.uid == userId &&
           (
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'pseStatus', 'matricula', 'status', 'equipes', 'semestreIngresso', 'semestreIngressoIndex']) ||
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'cargo',
+              'cargosAtivos',
+              'pseStatus',
+              'matricula',
+              'status',
+              'equipes',
+              'semestreIngresso',
+              'semestreIngressoIndex'
+            ]) ||
             (
               resource.data.pseStatus == 'bloqueado' &&
               request.resource.data.pseStatus == null &&
-              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cargo', 'matricula', 'status', 'equipes', 'semestreIngresso', 'semestreIngressoIndex'])
+              resource.data.cargo == 'trainee' &&
+              request.resource.data.cargo == 'trainee' &&
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                'cargo',
+                'matricula',
+                'status',
+                'semestreIngresso',
+                'semestreIngressoIndex'
+              ]) &&
+              isValidInitialTraineeBinding(request.resource.data)
             )
           )
         )
@@ -169,20 +281,46 @@ service cloud.firestore {
       );
 
       // Atualização:
-      // - Admin controla o avanço de fase ('etapaAtual');
-      // - Banca (avaliadores/gestores) altera apenas avaliações/status dentro da etapa atual;
-      // - Candidato só pode alterar sua equipe desejada ou link do case mantendo status e etapa travados.
+      // - Admin controla o avanço de fase ('etapaAtual') e pode corrigir qualquer campo;
+      // - Na Dinâmica e Entrevista ('dinamica' | 'entrevista'): Gestor, Líder e Admin ('canApproveStage')
+      //   aprovam/reprovam candidatos de qualquer equipe (alterando apenas campos de avaliação/status);
+      // - Na Inscrição ('inscricao'): apenas Gestor ('isStaff') da MESMA equipe do candidato aprova/reprova;
+      // - No Case ('case'): apenas Gestor ou Líder ('canApproveStage') da MESMA equipe do candidato aprova/reprova;
+      // - Membro apto (+6m) / Avaliador ('isBanca') só pode registrar faltas na dinâmica ('faltasDinamica') sem alterar status;
+      // - Candidato só pode enviar/atualizar o link do case ('caseDeliveryLink'), mantendo equipeDesejada, status e etapa travados.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
+          canApproveStage() &&
+          request.resource.data.etapaAtual == resource.data.etapaAtual &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'historicoEtapas',
+            'observacaoGestor',
+            'faltasDinamica'
+          ]) &&
+          (
+            resource.data.etapaAtual in ['dinamica', 'entrevista'] ||
+            (resource.data.etapaAtual == 'inscricao' && isStaff() && canManageCandidateTeam(resource.data.equipeDesejada)) ||
+            (resource.data.etapaAtual == 'case' && canManageCandidateTeam(resource.data.equipeDesejada))
+          )
+        ) ||
+        (
           isBanca() &&
-          request.resource.data.etapaAtual == resource.data.etapaAtual
+          request.resource.data.etapaAtual == resource.data.etapaAtual &&
+          request.resource.data.status == resource.data.status &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['faltasDinamica'])
         ) ||
         (
           !isBloqueado() &&
           resource.data.userId == request.auth.uid &&
           request.resource.data.userId == resource.data.userId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['equipeDesejada', 'caseDeliveryLink']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'caseDeliveryLink',
+            'pchSlots',
+            'pchTotalHoras',
+            'pchAtualizadoEm'
+          ]) &&
           request.resource.data.status == resource.data.status &&
           request.resource.data.etapaAtual == resource.data.etapaAtual
         )
@@ -190,9 +328,16 @@ service cloud.firestore {
 
       allow delete: if isAdmin();
 
-      // Subcoleção de anotações internas exclusivas da Banca (pareceres/notas confidenciais)
+      // Subcoleção de anotações internas exclusivas da Banca/Gestão (pareceres/notas confidenciais)
       match /private/{docId} {
-        allow read, write: if isBanca();
+        allow read: if isBanca();
+        allow write: if isAdmin() || (
+          canApproveStage() &&
+          (
+            !('case' in request.resource.data) ||
+            canManageCandidateTeam(get(/databases/$(database)/documents/applications/$(appId)).data.equipeDesejada)
+          )
+        );
       }
     }
 
@@ -209,7 +354,10 @@ service cloud.firestore {
 
     match /dynamic_sessions/{sessionId} {
       allow read: if request.auth != null && !isBloqueado();
-      allow write: if isBanca();
+      // DIDÁTICO: Apenas Gestores e Admins ('isStaff') podem criar ou excluir sessões de dinâmica;
+      // a Banca ('isBanca') atualiza presença, líder do dia, formação de grupos e encerramento.
+      allow create, delete: if isStaff();
+      allow update: if isBanca();
 
       // Subcoleção de Grupos: trainees nunca leem ou alteram; apenas a Banca
       match /groups/{groupId} {
@@ -271,7 +419,12 @@ service cloud.firestore {
 
     match /interview_slots/{slotId} {
       allow read: if request.auth != null && !isBloqueado();
-      allow create, delete: if isStaff();
+      // DIDÁTICO [ETAPA 07 - LGPD]: Garante no servidor que novos slots nunca nasçam expondo nome, e-mail ou matrícula
+      allow create: if isStaff() &&
+        (!('candidateEmail' in request.resource.data) || request.resource.data.candidateEmail == null) &&
+        (!('candidateName' in request.resource.data) || request.resource.data.candidateName == null) &&
+        (!('candidateMatricula' in request.resource.data) || request.resource.data.candidateMatricula == null);
+      allow delete: if isStaff();
 
       // Trainee só pode agendar horário vago (disponivel), gravando apenas candidateId e status: 'agendada'.
       // Impede sobrescrever horários alheios, alterar datas, horários ou locais.
@@ -333,7 +486,8 @@ service cloud.firestore {
         request.resource.data.periodo in [1, 2] &&
         request.resource.data.semestreIndex is int &&
         request.resource.data.semestreIndex == (request.resource.data.ano * 2 + (request.resource.data.periodo - 1)) &&
-        request.resource.data.pchObrigatorio is bool;
+        request.resource.data.pchObrigatorio is bool &&
+        (!('pchAlertaHome' in request.resource.data) || request.resource.data.pchAlertaHome is bool);
 
       // Impede deleção acidental do documento global de configuração
       allow delete: if false;
@@ -352,6 +506,44 @@ service cloud.firestore {
 
       // Impede deleção acidental do catálogo de cargos
       allow delete: if false;
+    }
+
+    // ─── Grade Semanal de Disponibilidade (/pch_disponibilidades/{pchId}) — Etapa 05 ───
+    // ID determinístico: "${userId}_${semestre}" (ex: "uid123_2026.2").
+    // Minimização de dados (LGPD): guarda apenas userId, semestre, tipoUsuario, equipes, slots e totalHorasLivres.
+    match /pch_disponibilidades/{pchId} {
+      // Leitura individual (getDoc): próprio dono ou Banca Avaliadora
+      allow get: if request.auth != null && !isBloqueado() && (
+        isBanca() ||
+        resource == null ||
+        resource.data.userId == request.auth.uid
+      );
+
+      // Listagem para Mapa de Calor / Smart Matching: exclusivo para a Banca Avaliadora
+      allow list: if isBanca();
+
+      // Criação e atualização: apenas o próprio titular autenticado (validando ID determinístico e tipos) ou Admin.
+      // Para membros, exige que a coleta de PCH esteja aberta em /config/system (pchObrigatorio == true).
+      // Trainees continuam liberados para preencher/editar sua disponibilidade durante o PSE.
+      allow create, update: if request.auth != null && !isBloqueado() && (
+        isAdmin() ||
+        (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.semestre is string &&
+          pchId == (request.auth.uid + '_' + request.resource.data.semestre) &&
+          request.resource.data.slots is list &&
+          request.resource.data.slots.size() <= 84 &&
+          request.resource.data.totalHorasLivres is int &&
+          request.resource.data.totalHorasLivres == request.resource.data.slots.size() &&
+          (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'trainee' ||
+            !exists(/databases/$(database)/documents/config/system) ||
+            get(/databases/$(database)/documents/config/system).data.pchObrigatorio == true
+          )
+        )
+      );
+
+      allow delete: if isAdmin();
     }
   }
 }

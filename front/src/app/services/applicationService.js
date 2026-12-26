@@ -14,6 +14,11 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import { db } from './firebase';
+import { getCargosCatalog } from './cargosService';
+import { extractTeamsFromCargos, sanitizeCargoLinks } from './userService';
+import { resolveInitialTraineeCargo } from '../config/pseTeams';
+import { buildPchDocId, sanitizeSlots } from './pchService';
+import { getDefaultSemesterFromDate, parseSemesterString } from './systemService';
 
 const APPS_COL = 'applications';
 const USERS_COL = 'users';
@@ -117,93 +122,224 @@ export async function avancarEtapa(edition, etapaAtual, proximaEtapa) {
   return count;
 }
 
-/**
- * Fecha o PSE, salva o histórico nos usuários e limpa as coleções de edição.
- */
-export async function fecharPSE(edition) {
-  const batch = writeBatch(db);
+const BATCH_CHUNK_LIMIT = 400;
 
-  // 1. Atualizar histórico nos usuários e marcar applications para deleção
-  const appsQuery = query(collection(db, APPS_COL), where('edition', '==', edition));
-  const appsSnap = await getDocs(appsQuery);
+/**
+ * Executa operações de escrita/deleção em lotes de até 400 itens,
+ * evitando estourar o limite máximo de 500 operações por batch do Firestore.
+ */
+async function commitOperationsInChunks(operations = []) {
+  for (let i = 0; i < operations.length; i += BATCH_CHUNK_LIMIT) {
+    const chunk = operations.slice(i, i + BATCH_CHUNK_LIMIT);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      if (op.type === 'set') batch.set(op.ref, op.data, { merge: true });
+      else if (op.type === 'update') batch.update(op.ref, op.data);
+      else if (op.type === 'delete') batch.delete(op.ref);
+    }
+    await batch.commit();
+  }
+}
+
+/**
+ * Resolve o cargo de Membro correspondente à equipe/subequipe aprovada no PSE
+ * usando o catálogo `/config/cargos` (com fallback seguro se não houver item específico).
+ */
+function resolvePromotedMemberCargo(catalogCargos = [], equipeDesejada) {
+  const { equipe, subequipe } = resolveInitialTraineeCargo(equipeDesejada);
+  const memberCargos = catalogCargos.filter(
+    (c) => c.equipe === equipe && String(c.nivelAcesso ?? '').toLowerCase() === 'membro'
+  );
+
+  const exactMatch =
+    memberCargos.find(
+      (c) => String(c.subequipe ?? '').trim().toLowerCase() === String(subequipe ?? '').trim().toLowerCase()
+    ) ?? memberCargos[0];
+
+  if (exactMatch) {
+    return {
+      equipe,
+      cargoItem: {
+        id: exactMatch.id,
+        equipe: exactMatch.equipe,
+        subequipe: exactMatch.subequipe || subequipe || 'Geral',
+        area: exactMatch.area || 'Geral',
+        nome: exactMatch.nome || 'Membro',
+        nivelAcesso: 'membro',
+      },
+    };
+  }
+
+  return {
+    equipe,
+    cargoItem: {
+      id: equipe === 'RAS' ? 'RAS-TEC-GER-MEM' : 'CS-TEC-GER-MEM',
+      equipe,
+      subequipe: subequipe || 'Geral',
+      area: 'Geral',
+      nome: 'Membro',
+      nivelAcesso: 'membro',
+    },
+  };
+}
+
+/**
+ * [ETAPA 07] Fecha o PSE, realiza a posse completa dos aprovados no Case,
+ * grava o histórico enxuto (`pseHistory`) e executa a limpeza LGPD de coleções temporárias.
+ */
+export async function fecharPSE(edition, { activeSemester = '' } = {}) {
+  const parsedSemestre =
+    parseSemesterString(activeSemester) ||
+    parseSemesterString(edition) ||
+    parseSemesterString(getDefaultSemesterFromDate());
+  const semestreIngresso = parsedSemestre.semestreAtivo;
+  const semestreIngressoIndex = parsedSemestre.semestreIndex;
+
+  const catalog = await getCargosCatalog();
+  const catalogCargos = catalog?.cargos ?? [];
+
+  const editionStr = String(edition);
+  const operations = [];
+  const closedCandidateIds = new Set();
+  const closedSlotIds = new Set();
+  let promotedCount = 0;
+  let blockedCount = 0;
+
+  // 1. Posse de aprovados / bloqueio de reprovados + histórico enxuto em /users
+  const appsSnap = await getDocs(query(collection(db, APPS_COL), where('edition', '==', edition)));
 
   for (const applicationDoc of appsSnap.docs) {
     const appData = applicationDoc.data();
+    if (appData.userId) closedCandidateIds.add(appData.userId);
+    closedCandidateIds.add(applicationDoc.id);
 
-    // Atualiza o histórico no usuário correspondente
     const userRef = doc(db, USERS_COL, appData.userId);
     const userSnap = await getDoc(userRef);
 
-
     if (userSnap.exists()) {
       const userData = userSnap.data();
-      const currentHistory = userData.pseHistory || [];
+      const currentHistory = Array.isArray(userData.pseHistory) ? userData.pseHistory : [];
       const newHistoryItem = {
         edition: appData.edition,
         status: appData.status,
         lastStage: appData.etapaAtual,
-        team: appData.equipeDesejada
+        team: appData.equipeDesejada,
       };
 
       const updateData = {
-        pseHistory: [...currentHistory, newHistoryItem]
+        pseHistory: [...currentHistory, newHistoryItem],
       };
 
-      // COMO VAI FICAR:
-      // Se passou da última etapa com sucesso, vira membro automaticamente
+      // Aprovado na etapa final ('case') -> Posse completa como Membro Ativo
       if (appData.status === 'aprovado' && appData.etapaAtual === 'case') {
+        const { equipe, cargoItem } = resolvePromotedMemberCargo(
+          catalogCargos,
+          appData.equipeDesejada
+        );
+        const existingNonTrainee = sanitizeCargoLinks(userData.cargosAtivos).filter(
+          (c) => String(c.nivelAcesso).toLowerCase() !== 'trainee'
+        );
+        const promotedCargos = sanitizeCargoLinks([...existingNonTrainee, cargoItem]);
+        const promotedTeams = extractTeamsFromCargos(promotedCargos, [equipe]);
+
         updateData.cargo = 'membro';
-      } else {
-        // Qualquer outro candidato não-aprovado será totalmente bloqueado da plataforma
+        updateData.status = 'ativo';
+        updateData.pseStatus = deleteField();
+        updateData.semestreIngresso = semestreIngresso;
+        updateData.semestreIngressoIndex = semestreIngressoIndex;
+        updateData.cargosAtivos = promotedCargos;
+        updateData.equipes = promotedTeams;
+
+        // Preserva/sincroniza os horários livres preenchidos no PSE para a ficha de membro
+        const cleanPchSlots = sanitizeSlots(appData.pchSlots ?? []);
+        if (cleanPchSlots.length > 0) {
+          updateData.ultimoPchSemestre = semestreIngresso;
+          updateData.pchTotalHoras = cleanPchSlots.length;
+          operations.push({
+            type: 'set',
+            ref: doc(db, 'pch_disponibilidades', buildPchDocId(appData.userId, semestreIngresso)),
+            data: {
+              userId: appData.userId,
+              semestre: semestreIngresso,
+              tipoUsuario: 'membro',
+              equipes: promotedTeams,
+              slots: cleanPchSlots,
+              totalHorasLivres: cleanPchSlots.length,
+              atualizadoEm: serverTimestamp(),
+            },
+          });
+        }
+
+        promotedCount += 1;
+      } else if (!userData.cargo || userData.cargo === 'trainee') {
+        // Não aprovado / desistente tem conta bloqueada (nunca bloqueia membro interno por acidente)
         updateData.pseStatus = 'bloqueado';
+        blockedCount += 1;
       }
-      batch.update(userRef, updateData);
 
-
-    } else {
-      // console.warn(`[fecharPSE] Usuário não encontrado para a inscrição ${applicationDoc.id}. Pulando.`);
+      operations.push({ type: 'update', ref: userRef, data: updateData });
     }
 
-    // Marca a inscrição e suas anotações privadas da banca para deletar
-    batch.delete(doc(db, APPS_COL, applicationDoc.id, 'private', 'notes'));
-    batch.delete(applicationDoc.ref);
+    // Remove a inscrição temporária e as anotações privadas da banca
+    operations.push({ type: 'delete', ref: doc(db, APPS_COL, applicationDoc.id, 'private', 'notes') });
+    operations.push({ type: 'delete', ref: applicationDoc.ref });
   }
 
-  // 2. Limpar Avaliações Dinâmicas
-  const dynEvalQ = query(collection(db, 'dynamic_evaluations'), where('edition', '==', edition));
-  const dynEvalSnap = await getDocs(dynEvalQ);
-  dynEvalSnap.forEach(d => batch.delete(d.ref));
+  // 2. Limpar Avaliações da Dinâmica em Grupo
+  const dynEvalSnap = await getDocs(
+    query(collection(db, 'dynamic_evaluations'), where('edition', '==', edition))
+  );
+  dynEvalSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
 
-  // 3. Limpar Sessões Dinâmicas e Subcoleções
-  const dynSessQ = query(collection(db, 'dynamic_sessions'), where('edition', '==', edition));
-  const dynSessSnap = await getDocs(dynSessQ);
-
+  // 3. Limpar Sessões de Dinâmica e Subcoleções (groups / attendance)
+  const dynSessSnap = await getDocs(
+    query(collection(db, 'dynamic_sessions'), where('edition', '==', edition))
+  );
   for (const sessionDoc of dynSessSnap.docs) {
-    const sessionId = sessionDoc.id;
+    const groupsSnap = await getDocs(collection(db, `dynamic_sessions/${sessionDoc.id}/groups`));
+    groupsSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
 
-    // Deletar subcoleção groups
-    const groupsSnap = await getDocs(collection(db, `dynamic_sessions/${sessionId}/groups`));
-    groupsSnap.forEach(d => batch.delete(d.ref));
+    const attendanceSnap = await getDocs(collection(db, `dynamic_sessions/${sessionDoc.id}/attendance`));
+    attendanceSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
 
-    // Deletar subcoleção attendance
-    const attendanceSnap = await getDocs(collection(db, `dynamic_sessions/${sessionId}/attendance`));
-    attendanceSnap.forEach(d => batch.delete(d.ref));
-
-    // Deletar a sessão em si
-    batch.delete(sessionDoc.ref);
+    operations.push({ type: 'delete', ref: sessionDoc.ref });
   }
 
-  // 4. Limpar Slots de Entrevista (incluindo links privados de videochamada)
-  const intSessQ = query(collection(db, 'interview_slots'), where('edition', '==', edition));
-  const intSessSnap = await getDocs(intSessQ);
-  // (Nota: as interview_evaluations precisariam ser apagadas. 
-  // No modelo não tem edition nela explicitamente, então buscaríamos por slotId.
-  // Fica como tarefa avançada caso existam muitos dados).
+  // 4. Limpar Slots de Entrevista e links privados (/private/access)
+  const editionFilters = Array.from(new Set([edition, editionStr]));
+  const intSessSnap = await getDocs(
+    query(collection(db, 'interview_slots'), where('edition', 'in', editionFilters))
+  );
   intSessSnap.forEach((d) => {
-    batch.delete(doc(db, 'interview_slots', d.id, 'private', 'access'));
-    batch.delete(d.ref);
+    closedSlotIds.add(d.id);
+    operations.push({ type: 'delete', ref: doc(db, 'interview_slots', d.id, 'private', 'access') });
+    operations.push({ type: 'delete', ref: d.ref });
   });
 
-  // 5. Commit de todas as exclusões e atualizações
-  await batch.commit();
+  // 5. [ETAPA 07 - LGPD] Limpar solicitações de remarcação e avaliações individuais da entrevista
+  const reschedSnap = await getDocs(
+    query(collection(db, 'reschedule_requests'), where('edition', 'in', editionFilters))
+  );
+  reschedSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
+
+  const intEvalSnap = await getDocs(collection(db, 'interview_evaluations'));
+  intEvalSnap.forEach((d) => {
+    const ev = d.data();
+    if (
+      String(ev.edition ?? '') === editionStr ||
+      (ev.slotId && closedSlotIds.has(ev.slotId)) ||
+      (ev.candidateId && closedCandidateIds.has(ev.candidateId))
+    ) {
+      operations.push({ type: 'delete', ref: d.ref });
+    }
+  });
+
+  await commitOperationsInChunks(operations);
+
+  return {
+    promotedCount,
+    blockedCount,
+    cleanedCount: operations.length,
+    semestreIngresso,
+  };
 }

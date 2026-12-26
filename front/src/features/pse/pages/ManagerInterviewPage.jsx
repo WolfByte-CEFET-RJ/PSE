@@ -26,9 +26,11 @@ import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Modal } from "../../../components/ui/Modal/Modal";
 
 import { navigationItems } from "../../../app/config/navigation";
+import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
+import { ROLES } from "../../../app/auth/roles";
 import { CreateInterviewModal } from "../components/CreateInterviewModal";
 
 function BackArrowIcon() {
@@ -58,6 +60,8 @@ export function ManagerInterviewPage() {
   const location = useLocation();
   const { user, hasPermission, activePse } = useAuth();
   const isManager = hasPermission(PERMISSIONS.MANAGE_INTERVIEW);
+  // canApprove: Gestor, Líder e Admin podem aprovar/reprovar trainees na etapa de Entrevista
+  const canApprove = hasPermission(PERMISSIONS.APPROVE_PSE_STAGE);
 
   const [activeTab, setActiveTab] = useState(location.state?.tab || "sessoes");
   const [slots, setSlots] = useState([]);
@@ -211,6 +215,8 @@ export function ManagerInterviewPage() {
               // Campos didáticos da trava:
               slotInfo,
               canBeEvaluated,
+              // [ETAPA 06 - 6B] Horários livres (PCH) para o Mapa de Calor na criação de entrevistas
+              pchSlots: Array.isArray(app.pchSlots) ? app.pchSlots : [],
             };
           })
         );
@@ -570,7 +576,16 @@ export function ManagerInterviewPage() {
             <BackArrowIcon />
           </IconButton>
           <div className="min-w-0 flex-1">
-            <DashboardHeader title={isManager ? "Gestão de Entrevistas" : "Agenda de Entrevistas"} initials="RF" />
+            <DashboardHeader
+              title={
+                isManager
+                  ? "Gestão de Entrevistas"
+                  : canApprove
+                    ? "Entrevistas & Aprovações"
+                    : "Agenda de Entrevistas"
+              }
+              initials="RF"
+            />
           </div>
         </div>
 
@@ -654,8 +669,8 @@ export function ManagerInterviewPage() {
               </button>
             </Can>
 
-            {/* DIDÁTICO: Aba de Aprovação de Trainees na Etapa de Entrevista */}
-            <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
+            {/* DIDÁTICO [ETAPA 04]: Aba de Aprovação de Trainees liberada para Gestor, Líder e Admin (todas as equipes) */}
+            <Can permission={PERMISSIONS.APPROVE_PSE_STAGE}>
               <button
                 type="button"
                 onClick={() => setActiveTab("aprovacao")}
@@ -1056,15 +1071,17 @@ export function ManagerInterviewPage() {
 
                 <Button
                   variant={isGateUnlocked ? "primary" : "ghost"}
-                  disabled={!isGateUnlocked}
-                  className={!isGateUnlocked ? "opacity-60 cursor-not-allowed" : "shadow-md"}
+                  disabled={!isGateUnlocked || user?.role !== ROLES.ADMIN}
+                  className={(!isGateUnlocked || user?.role !== ROLES.ADMIN) ? "opacity-60 cursor-not-allowed" : "shadow-md"}
                   onClick={() => {
-                    if (isGateUnlocked) {
+                    if (isGateUnlocked && user?.role === ROLES.ADMIN) {
                       navigate('/admin');
                     }
                   }}
                 >
-                  {isGateUnlocked ? "Avançar para Etapa 4 (Case) ➔" : "🔒 Transição Bloqueada"}
+                  {isGateUnlocked
+                    ? (user?.role === ROLES.ADMIN ? "Avançar para Etapa 4 (Case) ➔" : "✅ Gate Liberado (Aguardando Admin)")
+                    : "🔒 Transição Bloqueada"}
                 </Button>
               </div>
             </Card>
@@ -1115,7 +1132,7 @@ export function ManagerInterviewPage() {
                         : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                     `}
                   >
-                    {team}
+                    {team === "Todos" ? "Todos" : getPseTeamOptionLabel(team)}
                   </button>
                 ))}
               </div>
@@ -1156,7 +1173,7 @@ export function ManagerInterviewPage() {
 
                         <div className="mt-2 flex items-center gap-1.5 flex-wrap">
                           <span className="inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
-                            {applicant.team}
+                            {getPseTeamOptionLabel(applicant.team)}
                           </span>
                           {applicant.evaluations?.length > 0 && applicant.evaluations[0]?.notaFinal !== null && applicant.evaluations[0]?.notaFinal !== undefined && (
                             <span className="inline-block rounded-lg bg-primary-light text-primary px-2.5 py-0.5 text-xs font-bold border border-primary/20">
@@ -1480,7 +1497,12 @@ export function ManagerInterviewPage() {
         isOpen={isInterviewModalOpen}
         onClose={() => setIsInterviewModalOpen(false)}
         onCreate={handleCreateInterview}
-        candidates={interviewApplicants}
+        candidates={interviewApplicants.filter(
+          (a) =>
+            a.etapaAtual === 'entrevista' &&
+            !['reprovado', 'desistiu'].includes(a.status)
+        )}
+        pseEdition={activePse?.edition ? String(activePse.edition) : ''}
       />
 
       <BottomNavigation items={navigationItems} />

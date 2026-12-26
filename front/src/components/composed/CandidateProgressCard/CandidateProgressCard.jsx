@@ -141,13 +141,13 @@ function TimelineStep({ step, isLast }) {
 
   const handleClick = () => {
     if (!step.route) return;
-    if (step.id === "inscricao" && hasPermission(PERMISSIONS.VIEW_ADMIN)) {
+    if (step.id === "inscricao" && hasPermission(PERMISSIONS.VIEW_APPLICANTS)) {
       navigate("/pse/inscritos");
     } else if (step.id === "dinamica" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
       navigate("/admin/dinamicas");
-    } else if (step.id === "entrevista" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+    } else if (step.id === "entrevista" && hasPermission(PERMISSIONS.EVALUATE_INTERVIEW)) {
       navigate("/admin/entrevistas");
-    } else if (step.id === "case" && hasPermission(PERMISSIONS.EVALUATE_CANDIDATE)) {
+    } else if (step.id === "case" && hasPermission(PERMISSIONS.EVALUATE_CASE)) {
       navigate("/admin/case");
     } else {
       navigate(step.route);

@@ -18,6 +18,8 @@ export const PERMISSIONS = {
   MANAGE_CASE: 'manage_case',
 
   EVALUATE_CANDIDATE: 'eval_candidate',
+  APPROVE_PSE_STAGE: 'approve_pse_stage', // Aprovar/Reprovar na Dinâmica e Entrevista (Gestor, Líder, Admin)
+  EVALUATE_CASE: 'eval_case',             // Acessar e avaliar/aprovar o Case (Gestor, Líder da equipe, Admin)
   VIEW_METRICS: 'view_metrics',
 
   // Permissões granulares do Painel Admin (controlam visibilidade de abas, cards e rotas)

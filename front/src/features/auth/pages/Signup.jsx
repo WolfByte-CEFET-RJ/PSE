@@ -10,6 +10,7 @@ import { Button } from "../../../components/ui/Button/Button";
 import { Select } from "../../../components/ui/Select/Select";
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
 import { formatPseEdition } from "../../../app/services/pseService";
+import { PSE_TEAM_OPTIONS } from "../../../app/config/pseTeams";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { signupSchema } from "../schemas/signupSchema";
 
@@ -69,21 +70,9 @@ export function Signup() {
     { value: "nao", label: "Não" },
   ];
 
-  const teams = [
-    { value: "WolfByteIA", label: "WolfByte - IA" },
-    { value: "WolfByteWeb", label: "WolfByte - Web" },
-    { value: "WolfByteHardware", label: "WolfByte - Hardware" },
-    { value: "WolfByteGames", label: "WolfByte - Games" },
-    { value: "FotonWolf", label: "FótonWolf" },
-    { value: "RocketWolf", label: "RocketWolf" },
-    { value: "WolfPower", label: "WolfPower" },
-    { value: "Gestão", label: "Gestão" },
-    { value: "SocialWolf", label: "SocialWolf" },
-    { value: "WIE", label: "WIE" },
-    { value: "WolfBotzSeguidorDeLinha", label: "WolfBotz - Seguidor de Linha" },
-    { value: "WolfBotzCombate", label: "WolfBotz - Combate" },
-    { value: "WolfBotzMiniSumo", label: "WolfBotz - Mini Sumô" },
-  ];
+  // DIDÁTICO [ETAPA 3.1]: Importa a lista única de subequipes abertas do PSE
+  // (WolfByte e WolfBotz) centralizada em src/app/config/pseTeams.js.
+  const teams = PSE_TEAM_OPTIONS;
 
   const genero = [
     { value: "masculino", label: "Masculino" },

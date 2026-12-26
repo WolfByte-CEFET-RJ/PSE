@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { doc, getDoc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
+import { doc, updateDoc, getDocs, query, collection, where, limit } from "firebase/firestore";
 import { verifyBeforeUpdateEmail } from "firebase/auth";
 import { auth, db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -12,9 +12,11 @@ import { Card } from "../../../components/ui/Card/Card";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
-import { Select } from "../../../components/ui/Select/Select";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
+import { PchScheduleGrid } from "../../../components/composed/PchScheduleGrid/PchScheduleGrid";
 import { navigationItems } from "../../../app/config/navigation";
+import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
+import { getUserPch, saveUserPch } from "../../../app/services/pchService";
 import { useAuth } from "../../../app/auth/AuthContext";
 
 const applicationSchema = z.object({
@@ -27,7 +29,7 @@ const applicationSchema = z.object({
       'Use seu e-mail institucional (ex: nome.sobrenome@aluno.cefet-rj.br).'
     ),
   matricula: z.string().optional(),
-  team: z.string().min(1, 'Selecione uma equipe.'),
+  team: z.string().optional(),
   phone: z
     .string()
     .min(1, 'O telefone é obrigatório.')
@@ -51,25 +53,9 @@ function BackArrowIcon() {
   );
 }
 
-const teamOptions = [
-  { value: "WolfByteIA", label: "WolfByte - IA" },
-  { value: "WolfByteWeb", label: "WolfByte - Web" },
-  { value: "WolfByteHardware", label: "WolfByte - Hardware" },
-  { value: "WolfByteGames", label: "WolfByte - Games" },
-  { value: "FotonWolf", label: "FótonWolf" },
-  { value: "RocketWolf", label: "RocketWolf" },
-  { value: "WolfPower", label: "WolfPower" },
-  { value: "Gestão", label: "Gestão" },
-  { value: "SocialWolf", label: "SocialWolf" },
-  { value: "WIE", label: "WIE" },
-  { value: "WolfBotzSeguidorDeLinha", label: "WolfBotz - Seguidor de Linha" },
-  { value: "WolfBotzCombate", label: "WolfBotz - Combate" },
-  { value: "WolfBotzMiniSumo", label: "WolfBotz - Mini Sumô" },
-];
-
 export function ApplicationSummaryPage() {
   const navigate = useNavigate();
-  const { user, setUser } = useAuth();
+  const { user, setUser, activePse, activeSemester } = useAuth();
 
   const [isEditing, setIsEditing] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -77,7 +63,14 @@ export function ApplicationSummaryPage() {
   const [saveError, setSaveError] = useState('');
 
   const [appId, setAppId] = useState(null);
+  const [appEdition, setAppEdition] = useState(null);
   const [applicationDate, setApplicationDate] = useState(null);
+
+  // Estados da Grade Semanal do Candidato (PCH — Etapa 05)
+  const [pchSlots, setPchSlots] = useState([]);
+  const [savingPch, setSavingPch] = useState(false);
+  const [pchToast, setPchToast] = useState('');
+  const [pchError, setPchError] = useState('');
 
   // Puxa dados reais do usuário logado; template só se o campo não existir
   const [savedData, setSavedData] = useState({
@@ -125,7 +118,7 @@ export function ApplicationSummaryPage() {
     mode: 'onChange',
   });
 
-  // Busca a inscrição na coleção applications
+  // Busca a inscrição na coleção applications + grade semanal (PCH)
   useEffect(() => {
     if (user?.id) {
       const fetchApp = async () => {
@@ -133,11 +126,27 @@ export function ApplicationSummaryPage() {
         const snap = await getDocs(q);
         if (!snap.empty) {
           const appDoc = snap.docs[0];
-          setAppId(appDoc.id);
           const appData = appDoc.data();
+          const editionStr = String(appData.edition || activePse?.edition || activeSemester);
+
+          setAppId(appDoc.id);
+          setAppEdition(editionStr);
 
           if (appData.inscritoEm) {
             setApplicationDate(appData.inscritoEm);
+          }
+
+          if (Array.isArray(appData.pchSlots) && appData.pchSlots.length > 0) {
+            setPchSlots(appData.pchSlots);
+          } else {
+            try {
+              const pchDoc = await getUserPch(user.id, editionStr);
+              if (pchDoc && Array.isArray(pchDoc.slots)) {
+                setPchSlots(pchDoc.slots);
+              }
+            } catch (_err) {
+              // Falha silenciosa mantendo grade vazia
+            }
           }
 
           const newSavedData = {
@@ -150,7 +159,44 @@ export function ApplicationSummaryPage() {
       };
       fetchApp();
     }
-  }, [user]);
+  }, [user?.id, activePse?.edition, activeSemester]);
+
+  // Salva a grade semanal (PCH) do Trainee no Firestore
+  const handleSaveTraineePch = async () => {
+    if (!user?.id || savingPch) return;
+    setSavingPch(true);
+    setPchError('');
+    setPchToast('');
+
+    try {
+      const targetSemestre = String(appEdition || activePse?.edition || activeSemester);
+      const result = await saveUserPch({
+        userId: user.id,
+        semestre: targetSemestre,
+        tipoUsuario: 'trainee',
+        equipes: user?.teams ?? [],
+        slots: pchSlots,
+        applicationId: appId,
+      });
+
+      setPchSlots(result.slots);
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              ultimoPchSemestre: targetSemestre,
+              pchTotalHoras: result.totalHorasLivres,
+            }
+          : prev
+      );
+      setPchToast(`✅ Disponibilidade semanal salva com sucesso (${result.totalHorasLivres}h livres)!`);
+      setTimeout(() => setPchToast(''), 5000);
+    } catch (_err) {
+      setPchError('❌ Erro ao salvar sua disponibilidade. Tente novamente.');
+    } finally {
+      setSavingPch(false);
+    }
+  };
 
   // Register do telefone com máscara
   const phoneField = register('phone');
@@ -182,7 +228,8 @@ export function ApplicationSummaryPage() {
         await verifyBeforeUpdateEmail(auth.currentUser, data.email);
       }
 
-      // DIDÁTICO: A matrícula é imutável pelas regras de negócio e de segurança.
+      // DIDÁTICO [ETAPA 3.1]: Tanto a matrícula quanto a equipe escolhida no cadastro
+      // são imutáveis pelo candidato após a inscrição (somente Admin pode alterar equipe/cargo).
       // O usuário atualiza apenas nome, telefone e e-mail.
       const firestoreData = {
         nome: data.name,
@@ -196,24 +243,20 @@ export function ApplicationSummaryPage() {
       // Atualiza coleção users
       await updateDoc(doc(db, 'users', user.id), firestoreData);
 
-      // DIDÁTICO [BLINDAGEM VULN-02]: Candidato altera apenas a equipe desejada; não altera status
-      if (appId) {
-        await updateDoc(doc(db, 'applications', appId), {
-          equipeDesejada: data.team,
-        });
-      }
-
       // Atualiza o estado global do usuário (AuthContext)
       setUser((prev) => ({
         ...prev,
         name: data.name,
         email: emailChanged ? prev.email : data.email, // Mantém antigo até confirmar
-        teams: [data.team],
         telefone: data.phone,
       }));
 
       // Mantém o estado local sincronizado (reseta o input do email para o antigo se não confirmou ainda)
-      const updatedSavedData = { ...data, matricula: savedData.matricula };
+      const updatedSavedData = {
+        ...data,
+        matricula: savedData.matricula,
+        team: savedData.team,
+      };
       if (emailChanged) {
         updatedSavedData.email = savedData.email;
       }
@@ -353,20 +396,23 @@ export function ApplicationSummaryPage() {
                 )}
               </div>
 
-              {/* Equipe Desejada */}
+              {/* Equipe Desejada (Imutável pelo candidato após o cadastro) */}
               <div className="flex flex-col">
                 <span className="text-xs font-semibold uppercase text-text-secondary mb-1.5">Equipe Desejada</span>
                 {isEditing ? (
                   <>
-                    <Select
-                      options={teamOptions}
-                      {...register("team")}
+                    <Input
+                      value={getPseTeamOptionLabel(savedData.team)}
+                      disabled
+                      className="opacity-70 cursor-not-allowed bg-card-secondary/40 font-bold"
                     />
-                    {errors.team && <p className="mt-1 text-xs text-error">{errors.team.message}</p>}
+                    <span className="text-[11px] text-text-secondary mt-1">
+                      A equipe escolhida no cadastro não pode ser alterada pelo candidato. Contate a Administração em caso de erro.
+                    </span>
                   </>
                 ) : (
                   <div className="rounded-xl border border-border/60 bg-background/60 p-3.5 font-bold text-primary text-base">
-                    {formData.team}
+                    {getPseTeamOptionLabel(savedData.team || formData.team)}
                   </div>
                 )}
               </div>
@@ -438,6 +484,53 @@ export function ApplicationSummaryPage() {
               )}
             </div>
           </form>
+        </Card>
+
+        {/* Card da Grade Semanal de Disponibilidade (PCH — Etapa 05) */}
+        <Card className="flex flex-col gap-5 py-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/70 pb-4">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-bold text-text-primary">
+                  🗓️ Minha Disponibilidade Semanal (PCH)
+                </h2>
+                <Badge variant={pchSlots.length > 0 ? "success" : "warning"}>
+                  {pchSlots.length > 0 ? `${pchSlots.length}h livres registradas` : "Preenchimento pendente"}
+                </Badge>
+              </div>
+              <p className="text-sm text-text-secondary mt-1">
+                Marque os horários em que você está livre para participarmos da sua Dinâmica em Grupo e Entrevista.
+              </p>
+            </div>
+          </div>
+
+          {pchToast && (
+            <div className="rounded-xl border border-success bg-success-light p-3.5 text-xs font-bold text-success">
+              {pchToast}
+            </div>
+          )}
+
+          {pchError && (
+            <div className="rounded-xl border border-error/40 bg-error-light/30 p-3.5 text-xs font-bold text-error">
+              {pchError}
+            </div>
+          )}
+
+          <PchScheduleGrid
+            value={pchSlots}
+            onChange={setPchSlots}
+          />
+
+          <div className="flex items-center justify-end border-t border-border/70 pt-4">
+            <Button
+              type="button"
+              variant="primary"
+              disabled={savingPch}
+              onClick={handleSaveTraineePch}
+            >
+              {savingPch ? "Salvando horários..." : "💾 Salvar Disponibilidade"}
+            </Button>
+          </div>
         </Card>
 
       </div>

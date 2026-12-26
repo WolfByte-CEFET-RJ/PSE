@@ -1,11 +1,14 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { collection, query, where, getDocs } from "firebase/firestore";
 import { db } from "../../../../app/services/firebase";
 import { useAuth } from "../../../../app/auth/AuthContext";
 import { formatPseEdition } from "../../../../app/services/pseService";
+import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService";
 import { CandidateProgressCard } from "../../../../components/composed/CandidateProgressCard/CandidateProgressCard";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
+import { Button } from "../../../../components/ui/Button/Button";
 import { SegmentedFilter } from "../../../../components/ui/SegmentedFilter/SegmentedFilter";
 import {
   filterItems,
@@ -38,12 +41,20 @@ const ETAPAS_MANAGER_ROUTES = {
   case: '/admin/case',
 };
 
-// 3. Avaliador atua a partir da Dinâmica (Etapas 2, 3 e 4); na Etapa 1 fica apenas informativo (route: null).
-const ETAPAS_EVALUATOR_ROUTES = {
+// 3. Líder atua na Dinâmica, Entrevista (aprova e avalia) e Case da própria equipe (/admin/case).
+const ETAPAS_LIDER_ROUTES = {
   inscricao: null,
   dinamica: '/admin/dinamicas',
   entrevista: '/admin/entrevistas',
   case: '/admin/case',
+};
+
+// 4. Membro apto (+6 meses) e Avaliador atuam livremente na Dinâmica e Entrevista (Case fica restrito a Líder/Gestor/Admin).
+const ETAPAS_EVALUATOR_ROUTES = {
+  inscricao: null,
+  dinamica: '/admin/dinamicas',
+  entrevista: '/admin/entrevistas',
+  case: null,
 };
 
 function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
@@ -63,27 +74,37 @@ function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
       result = app.status === 'aprovado' ? 'aprovado' : 'em_avaliacao';
     }
 
+    const route = routesMap[etapa] ?? null;
+    const isRestrictedStage = routesMap !== ETAPAS_TRAINEE_ROUTES && route === null;
+
     return {
       id: etapa,
       title: ETAPAS_LABELS[etapa],
-      description: status === 'completed'
-        ? 'Etapa concluída.'
-        : status === 'current'
-          ? 'Etapa em andamento.'
-          : 'Aguardando liberação.',
+      description: isRestrictedStage
+        ? (etapa === 'case' ? 'Avaliação exclusiva de Liderança, Gestão e Admin.' : 'Acesso informativo.')
+        : status === 'completed'
+          ? 'Etapa concluída.'
+          : status === 'current'
+            ? 'Etapa em andamento.'
+            : 'Aguardando liberação.',
       status,
-      route: routesMap[etapa] ?? null,
+      route,
       result,
     };
   });
 }
 
 export function HomePage() {
-  const { user, activePse } = useAuth();
+  const navigate = useNavigate();
+  const { user, activePse, activeSemester, isPchOutdated } = useAuth();
   const [activeFilter, setActiveFilter] = useState("all");
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [latestApp, setLatestApp] = useState(null);
+
+  const memberEligibility = user?.role === 'membro'
+    ? getEvaluatorEligibilityDetails(user?.semestreIngresso, activeSemester, user?.role)
+    : null;
 
   useEffect(() => {
     const fetchLatestApp = async () => {
@@ -147,8 +168,29 @@ export function HomePage() {
           return;
         }
 
-        if (user.role === 'avaliador' || user.role === 'lider') {
-          // DIDÁTICO: Avaliador e Líder acompanham o andamento do PSE e acessam os painéis de banca (Dinâmica, Entrevista e Case)
+        if (user.role === 'lider') {
+          // DIDÁTICO [ETAPA 04]: Líder avalia/aprova Dinâmica e Entrevista (abertas) + Case da sua equipe
+          const steps = buildStepsFromApplication(
+            {
+              etapaAtual: activePse.activeStageId,
+              status: 'aprovado',
+            },
+            ETAPAS_LIDER_ROUTES
+          );
+
+          setProgressData({
+            title: 'Visão Liderança: PSE Ativo',
+            actionLabel: 'Abrir painel de avaliação',
+            steps,
+            nextActivity: null,
+          });
+          setLoading(false);
+          return;
+        }
+
+        if (user.role === 'avaliador' || (user.role === 'membro' && user.isEvaluatorEligible)) {
+          // DIDÁTICO [ETAPA 04]: Qualquer membro com +6 meses (1 semestre efetivo) ou avaliador
+          // participa da banca de Dinâmica em Grupo e Entrevista sem restrição de equipe.
           const steps = buildStepsFromApplication(
             {
               etapaAtual: activePse.activeStageId,
@@ -158,7 +200,7 @@ export function HomePage() {
           );
 
           setProgressData({
-            title: user.role === 'lider' ? 'Visão Liderança: PSE Ativo' : 'Visão Avaliador: PSE Ativo',
+            title: 'Visão Banca Avaliadora: PSE Ativo',
             actionLabel: 'Abrir painel de avaliação',
             steps,
             nextActivity: null,
@@ -168,7 +210,7 @@ export function HomePage() {
         }
 
         if (user.role === 'membro') {
-          // Membros efetivos não participam do PSE como candidatos
+          // Membros em carência (< 1 semestre completo) não acessam as bancas do PSE
           setProgressData(null);
           setLoading(false);
           return;
@@ -214,7 +256,7 @@ export function HomePage() {
       }
     };
     fetchProgress();
-  }, [user?.id, user?.role, user?.pseStatus, activePse]);
+  }, [user?.id, user?.role, user?.pseStatus, user?.isEvaluatorEligible, activePse]);
 
   const initials = (user?.name ?? user?.nome ?? 'U')
     .split(' ')
@@ -240,6 +282,38 @@ export function HomePage() {
                 </span>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* DIDÁTICO [ETAPA 05]: Lembrete automático de preenchimento/renovação da grade semanal (PCH) */}
+        {isPchOutdated && (
+          <div className="rounded-2xl border border-warning/40 bg-warning-light/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <span className="text-2xl shrink-0">🗓️</span>
+              <div>
+                <h3 className="text-sm font-bold text-text-primary">
+                  {user?.role === 'trainee'
+                    ? 'Preencha sua Disponibilidade Semanal (PCH)'
+                    : `Renovação de Disponibilidade Semanal (PCH ${activeSemester})`}
+                </h3>
+                <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">
+                  {user?.role === 'trainee'
+                    ? 'Marque seus horários livres na semana para ajudarmos a organizar sua Dinâmica em Grupo e Entrevista.'
+                    : 'O semestre virou! Atualize seus horários livres para reuniões, capacitações e bancas do Ramo.'}
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="primary"
+              className="shrink-0 min-h-[38px] px-4 py-2 text-xs shadow-xs"
+              onClick={() =>
+                navigate(user?.role === 'trainee' ? '/pse/inscricao' : '/perfil')
+              }
+            >
+              {user?.role === 'trainee' ? '🗓️ Preencher Horários ➔' : '🗓️ Atualizar Meu PCH ➔'}
+            </Button>
           </div>
         )}
 
@@ -283,24 +357,29 @@ export function HomePage() {
                 </p>
               </div>
             </div>
-          ) : user?.role === 'avaliador' && !activePse ? (
+          ) : (user?.role === 'avaliador' || user?.role === 'lider') && !activePse ? (
             <div className="rounded-2xl border border-primary/30 bg-primary/5 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
               <span className="text-5xl mt-2">📋</span>
               <div>
-                <h3 className="text-2xl font-bold text-text-primary mt-1">Painel da Banca Avaliadora</h3>
+                <h3 className="text-2xl font-bold text-text-primary mt-1">
+                  {user?.role === 'lider' ? 'Painel de Liderança' : 'Painel da Banca Avaliadora'}
+                </h3>
                 <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
-                  Não há nenhum Processo Seletivo ativo no momento. Quando uma nova edição iniciar, você poderá acompanhar as etapas de avaliação por aqui.
+                  Não há nenhum Processo Seletivo ativo no momento. Quando uma nova edição iniciar, você poderá acompanhar e avaliar as etapas por aqui.
                 </p>
               </div>
             </div>
-          ) : user?.role === 'membro' ? (
+          ) : user?.role === 'membro' && !progressData ? (
             <div className="rounded-2xl border border-success/30 bg-success-light/20 p-8 text-center flex flex-col items-center gap-3 shadow-sm">
               <span className="text-5xl animate-bounce mt-2">🐺</span>
               <div>
                 <h3 className="text-2xl font-bold text-text-primary mt-1">Olá, Membro(a)!</h3>
                 <p className="text-sm text-text-secondary mt-2 max-w-md mx-auto">
-                  Bem-vindo de volta ao portal. Como membro ativo, você não precisa se inscrever no Processo Seletivo.
-                  Fique de olho nas suas responsabilidades internas!
+                  {user?.isEvaluatorEligible
+                    ? 'Bem-vindo de volta ao portal. Não há nenhum PSE em andamento no momento — fique de olho nas suas responsabilidades internas!'
+                    : memberEligibility?.reason === 'in_grace_period'
+                      ? `Bem-vindo ao portal! Você está em período de vivência no Ramo e poderá avaliar candidatos no PSE automaticamente a partir de ${memberEligibility.unlockSemester}.`
+                      : 'Bem-vindo de volta ao portal. Como membro ativo, você não precisa se inscrever no Processo Seletivo. Fique de olho nas suas responsabilidades internas!'}
                 </p>
               </div>
             </div>

@@ -50,6 +50,7 @@ export function PseScheduleCard() {
   // Estados para o Encerramento do PSE
   const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [closeSummary, setCloseSummary] = useState({ promoted: 0, blocked: 0 });
   // DIDÁTICO: Trava de segurança (Gate) do encerramento do PSE
   const [closeBlockReason, setCloseBlockReason] = useState(null); // { type: 'not_case' | 'pending_candidates', title, message, count? }
   const [isCheckingCloseGate, setIsCheckingCloseGate] = useState(false);
@@ -268,7 +269,18 @@ export function PseScheduleCard() {
         return;
       }
 
-      // Tudo certo! Ambas as condições foram atendidas: abre o modal de confirmação
+      // Tudo certo! Calcula a prévia exata da posse e abre o modal de confirmação
+      const allAppsSnap = await getDocs(
+        query(collection(db, 'applications'), where('edition', '==', activePse.edition))
+      );
+      let promoted = 0;
+      let blocked = 0;
+      allAppsSnap.forEach((d) => {
+        const app = d.data();
+        if (app.etapaAtual === 'case' && app.status === 'aprovado') promoted += 1;
+        else blocked += 1;
+      });
+      setCloseSummary({ promoted, blocked });
       setIsCloseModalOpen(true);
     } catch (err) {
       // console.error('[PseScheduleCard] Erro ao validar trava de encerramento:', err);
@@ -282,15 +294,18 @@ export function PseScheduleCard() {
     if (!isAdmin) return;
     setIsClosing(true);
     try {
-      // 1. Marca a edição como fechada na coleção pse_editions
+      // 1. Roda primeiro a posse dos novos membros, preservação do PCH e limpeza LGPD (Etapa 07)
+      //    Se houver falha de rede/permissão aqui, o PSE permanece aberto para nova tentativa segura.
+      const { fecharPSE } = await import('../../../../app/services/applicationService');
+      const result = await fecharPSE(activePse.edition, { activeSemester });
+
+      // 2. Marca a edição como fechada na coleção pse_editions somente após concluir a limpeza
       await closePse(activePse.id);
 
-      // 2. Roda o script de limpeza e atualização de status 
-      const { fecharPSE } = await import('../../../../app/services/applicationService');
-      await fecharPSE(activePse.edition);
-
       await reloadPse();
-      showFeedback(`PSE ${activePse.edition} encerrado com sucesso!`);
+      showFeedback(
+        `✅ PSE ${activePse.edition} encerrado! ${result.promotedCount} novo(s) membro(s) empossado(s) no semestre ${result.semestreIngresso} e ${result.cleanedCount} registros temporários limpos.`
+      );
       setIsCloseModalOpen(false);
     } catch (err) {
       // console.error(err);
@@ -605,8 +620,25 @@ export function PseScheduleCard() {
             <p className="text-sm text-text-secondary">
               Você tem certeza de que deseja encerrar o <strong className="text-red-500">PSE {formatPseEdition(activePse.edition)}</strong>?
             </p>
+            <div className="rounded-xl border border-primary/25 bg-primary-light/30 p-3.5 text-xs text-text-primary text-left flex flex-col gap-1.5">
+              <span className="font-bold text-primary">
+                📋 Prévia da Posse e Limpeza ({activeSemester || formatPseEdition(activePse.edition)}):
+              </span>
+              <ul className="list-disc pl-4 space-y-1 text-text-secondary">
+                <li>
+                  <strong className="text-success">{closeSummary.promoted}</strong> aprovado(s) no Case tomarão posse como{' '}
+                  <strong>Membro Ativo</strong> (ingresso <strong>{activeSemester || formatPseEdition(activePse.edition)}</strong> e PCH preservado).
+                </li>
+                <li>
+                  <strong>{closeSummary.blocked}</strong> candidato(s) não aprovado(s) terão o acesso encerrado (histórico salvo em <code>pseHistory</code>).
+                </li>
+                <li>
+                  Inscrições, sessões, slots e avaliações individuais desta edição serão limpos.
+                </li>
+              </ul>
+            </div>
             <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 text-left">
-              <strong>Atenção:</strong> Isso removerá a visualização do processo da tela de todos os candidatos e moverá os dados para o Histórico. Esta ação não pode ser desfeita.
+              <strong>Atenção:</strong> Esta ação encerra definitivamente a edição atual e não pode ser desfeita.
             </div>
             <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
               <Button type="button" variant="ghost" onClick={() => setIsCloseModalOpen(false)}>Cancelar</Button>

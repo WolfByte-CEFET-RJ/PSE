@@ -54,8 +54,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="/interview" element={<ProtectedRoute><TraineeInterviewPage /></ProtectedRoute>} />
             <Route path="/entrevista" element={<ProtectedRoute><TraineeInterviewPage /></ProtectedRoute>} />
             <Route path="/entrevistas" element={<ProtectedRoute><TraineeInterviewPage /></ProtectedRoute>} />
+            <Route path="/admin/entrevistas" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_INTERVIEW}><ManagerInterviewPage /></ProtectedRoute>} />
+            <Route path="/admin/entrevistas/:id/conduzir" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_INTERVIEW}><ConductInterviewPage /></ProtectedRoute>} />
+            <Route path="/admin/entrevistas/conduzir/:id" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_INTERVIEW}><ConductInterviewPage /></ProtectedRoute>} />
             <Route path="/case" element={<ProtectedRoute><TraineeCasePage /></ProtectedRoute>} />
-            <Route path="/admin/case" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CANDIDATE}><ManagerCasePage /></ProtectedRoute>} />
+            <Route path="/admin/case" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CASE}><ManagerCasePage /></ProtectedRoute>} />
             <Route path="/agenda" element={<ProtectedRoute permission={PERMISSIONS.VIEW_AGENDA}><AgendaPage /></ProtectedRoute>} />
             <Route path="/perfil" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
             <Route path="/notificacoes" element={<ProtectedRoute permission={PERMISSIONS.VIEW_NOTIFICATIONS}><NotificationsPage /></ProtectedRoute>} />

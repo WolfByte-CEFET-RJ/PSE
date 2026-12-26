@@ -8,6 +8,7 @@ import { PERMISSIONS } from "../../../../app/auth/permissions";
 import { AdminShortcutCard } from "../components/AdminShortcutCard";
 import { PseScheduleCard } from "../components/PseScheduleCard";
 import { SemesterControlCard } from "../components/SemesterControlCard";
+import { TeamContextSelector } from "../../../../components/composed/TeamContextSelector/TeamContextSelector";
 
 function TrainingIcon() {
   return (
@@ -141,6 +142,9 @@ export function AdminPage() {
             </div>
           </div>
         )}
+
+        {/* Seletor / Indicador de Equipe de Trabalho logo na entrada da aba Admin (Etapa 04) */}
+        <TeamContextSelector title="Equipe de Trabalho" />
 
         {/* Semestre Global: Admin edita; Gestor e Líder apenas visualizam */}
         <SemesterControlCard />

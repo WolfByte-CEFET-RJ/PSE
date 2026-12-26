@@ -35,6 +35,7 @@ import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 
 // Importa os 2 serviços que configuramos no firebase.js
 import { auth, db, storage } from './firebase';
+import { resolveInitialTraineeCargo } from '../config/pseTeams';
 
 // ─────────────────────────────────────────────────────────────
 // FUNÇÃO 1: cadastrarUsuario
@@ -43,10 +44,15 @@ import { auth, db, storage } from './firebase';
 // O que ela faz (em ordem):
 //   1. Cria a conta de autenticação no Firebase Auth (e-mail + senha)
 //   2. Pega o UID único gerado para esse usuário
-//   3. Salva o perfil completo no banco de dados Firestore
-//   4. Retorna o usuário criado (ou lança um erro se falhar)
+//   3. Monta automaticamente o vínculo de Trainee da equipe/subequipe escolhida
+//   4. Salva o perfil completo no banco de dados Firestore
+//   5. Retorna o usuário criado (ou lança um erro se falhar)
 // ─────────────────────────────────────────────────────────────
 export async function cadastrarUsuario(dados) {
+  // DIDÁTICO [ETAPA 3.1]: Resolve a equipe-mãe ('CS' ou 'RAS'), a subequipe ('IA', 'Combate', etc.)
+  // e o cargo inicial de Trainee ('CS-TEC-GER-TRA' ou 'RAS-TEC-GER-TRA') a partir da opção escolhida.
+  const vinculoTrainee = resolveInitialTraineeCargo(dados.team);
+
   // Passo 1: Verifica se a matrícula já está em uso na Tabela Espelho.
   const matriculaRef = doc(db, 'public_matriculas', dados.matricula);
   const matriculaSnap = await getDoc(matriculaRef);
@@ -68,7 +74,7 @@ export async function cadastrarUsuario(dados) {
       const existingStatus = existingUserSnap.data()?.pseStatus;
 
       if (existingStatus === 'bloqueado') {
-        // Re-inscrição detectada: limpa o bloqueio e atualiza os dados pessoais
+        // Re-inscrição detectada: limpa o bloqueio, atualiza dados pessoais e vínculo de Trainee da nova equipe
         isReenrollment = true;
         await updateDoc(doc(db, 'users', uid), {
           nome: dados.name,
@@ -77,6 +83,8 @@ export async function cadastrarUsuario(dados) {
           dataNascimento: dados.dataNascimento,
           pcd: dados.pcd === 'sim',
           neurodivergente: dados.neurodivergente,
+          equipes: [vinculoTrainee.equipe],
+          cargosAtivos: [vinculoTrainee.cargoItem],
           pseStatus: null
         });
       } else {
@@ -94,7 +102,7 @@ export async function cadastrarUsuario(dados) {
   }
 
   if (!isReenrollment) {
-    // Passo 3: Matrícula nova — cria conta no Firebase Auth e perfil no Firestore.
+    // Passo 3: Matrícula nova — cria conta no Firebase Auth e perfil no Firestore já vinculado como Trainee da subequipe.
     const credencial = await createUserWithEmailAndPassword(auth, dados.email, dados.password);
     uid = credencial.user.uid;
 
@@ -103,7 +111,8 @@ export async function cadastrarUsuario(dados) {
       email: dados.email,
       matricula: dados.matricula,
       telefone: dados.telefone,
-      equipes: [],
+      equipes: [vinculoTrainee.equipe],
+      cargosAtivos: [vinculoTrainee.cargoItem],
       genero: dados.genero,
       dataNascimento: dados.dataNascimento,
       pcd: dados.pcd === 'sim',

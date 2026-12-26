@@ -15,9 +15,11 @@ import { Input } from "../../../components/ui/Input/Input";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../../app/config/navigation";
+import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
+import { ROLES } from "../../../app/auth/roles";
 import { CreateDynamicModal } from "../components/CreateDynamicModal";
 
 function BackArrowIcon() {
@@ -46,8 +48,10 @@ export function ManagerDynamicPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { hasPermission, activePse, user } = useAuth();
-  // isManager: Admin/Gestor pode criar sessões e aprovar candidatos
+  // isManager: Admin/Gestor cria sessões e gerencia remarcações
   const isManager = hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
+  // canApprove: Gestor, Líder e Admin podem aprovar/reprovar trainees na etapa de Dinâmica
+  const canApprove = hasPermission(PERMISSIONS.APPROVE_PSE_STAGE);
   // canManage: alias para uso no JSX (botão Nova Dinâmica)
   const canManage = isManager;
 
@@ -274,6 +278,8 @@ export function ManagerDynamicPage() {
               managerNote: privateNotes.dinamica ?? app.historicoEtapas?.dinamica?.observacaoGestor ?? app.observacaoGestor ?? '',
               evaluations: candidateEvals,
               sessionInfo: sessInfo,
+              // [ETAPA 06] Horários livres (PCH) usados pelo Mapa de Calor
+              pchSlots: Array.isArray(app.pchSlots) ? app.pchSlots : [],
               canBeEvaluated,
               hasMissed,
               missedHistory: Array.isArray(app.faltasDinamica) && app.faltasDinamica.length > 0
@@ -696,15 +702,25 @@ export function ManagerDynamicPage() {
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-primary/20 bg-primary-light/30 py-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-primary">
-              {isManager ? `PSE ${formatPseEdition(activePse?.edition)} • Painel do Gestor` : `PSE ${formatPseEdition(activePse?.edition)} • Painel do Avaliador`}
+              {isManager
+                ? `PSE ${formatPseEdition(activePse?.edition)} • Painel do Gestor`
+                : canApprove
+                  ? `PSE ${formatPseEdition(activePse?.edition)} • Liderança e Banca`
+                  : `PSE ${formatPseEdition(activePse?.edition)} • Painel do Avaliador`}
             </span>
             <h2 className="text-2xl font-bold text-text-primary mt-1">
-              {isManager ? "Dinâmicas em Grupo Organizadas" : "Sua Agenda de Avaliações"}
+              {isManager
+                ? "Dinâmicas em Grupo Organizadas"
+                : canApprove
+                  ? "Dinâmicas em Grupo & Aprovações"
+                  : "Agenda de Avaliações da Dinâmica"}
             </h2>
             <p className="text-xs text-text-secondary mt-0.5">
               {isManager
                 ? "Gerencie os dias de avaliação, avaliadores, remarcações e aprovações de trainees."
-                : "Visualize as sessões de dinâmica em grupo atribuídas a você."}
+                : canApprove
+                  ? "Participe das sessões de dinâmica em grupo e defina a aprovação dos trainees da etapa."
+                  : "Acesse as sessões de dinâmica em grupo e registre suas notas e pareceres."}
 
             </p>
           </div>
@@ -788,8 +804,8 @@ export function ManagerDynamicPage() {
               </button>
             </Can>
 
-            {/* DIDÁTICO: Aba de Aprovação de Trainees para a Etapa de Dinâmicas */}
-            <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
+            {/* DIDÁTICO [ETAPA 04]: Aba de Aprovação de Trainees liberada para Gestor, Líder e Admin (todas as equipes) */}
+            <Can permission={PERMISSIONS.APPROVE_PSE_STAGE}>
               <button
                 type="button"
                 onClick={() => setActiveTab("aprovacao")}
@@ -1012,15 +1028,17 @@ export function ManagerDynamicPage() {
 
                 <Button
                   variant={isGateUnlocked ? "primary" : "ghost"}
-                  disabled={!isGateUnlocked}
-                  className={!isGateUnlocked ? "opacity-60 cursor-not-allowed" : "shadow-md"}
+                  disabled={!isGateUnlocked || user?.role !== ROLES.ADMIN}
+                  className={(!isGateUnlocked || user?.role !== ROLES.ADMIN) ? "opacity-60 cursor-not-allowed" : "shadow-md"}
                   onClick={() => {
-                    if (isGateUnlocked) {
+                    if (isGateUnlocked && user?.role === ROLES.ADMIN) {
                       navigate('/admin');
                     }
                   }}
                 >
-                  {isGateUnlocked ? "Avançar para Etapa 3 (Entrevistas) ➔" : "🔒 Transição Bloqueada"}
+                  {isGateUnlocked
+                    ? (user?.role === ROLES.ADMIN ? "Avançar para Etapa 3 (Entrevistas) ➔" : "✅ Gate Liberado (Aguardando Admin)")
+                    : "🔒 Transição Bloqueada"}
                 </Button>
               </div>
             </Card>
@@ -1071,7 +1089,7 @@ export function ManagerDynamicPage() {
                         : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
                     `}
                   >
-                    {team}
+                    {team === "Todos" ? "Todos" : getPseTeamOptionLabel(team)}
                   </button>
                 ))}
               </div>
@@ -1112,7 +1130,7 @@ export function ManagerDynamicPage() {
                         </p>
 
                         <div className="mt-2 inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
-                          {applicant.team}
+                          {getPseTeamOptionLabel(applicant.team)}
                         </div>
                       </div>
                     </div>
@@ -1332,6 +1350,12 @@ export function ManagerDynamicPage() {
         editingSession={editingSession}
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
+        heatmapCandidates={dynamicApplicants.filter(
+          (a) =>
+            a.etapaAtual === 'dinamica' &&
+            !['reprovado', 'desistiu'].includes(a.status)
+        )}
+        pseEdition={activePse?.edition ? String(activePse.edition) : ''}
       />
 
 

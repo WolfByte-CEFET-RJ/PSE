@@ -11,6 +11,8 @@ import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { navigationItems } from "../../../app/config/navigation";
+import { formatEquipeDisplayName, getPseTeamOptionLabel } from "../../../app/config/pseTeams";
+import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { EvaluateCandidateModal } from "../components/EvaluateCandidateModal";
 import { useAuth } from "../../../app/auth/AuthContext";
 
@@ -31,7 +33,7 @@ function BackArrowIcon() {
 export function DynamicExecutionPage() {
   const navigate = useNavigate();
   const { id } = useParams();
-  const { user, activePse } = useAuth();
+  const { user, activePse, activeSemester } = useAuth();
 
   const [sessionInfo, setSessionInfo] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -179,26 +181,33 @@ export function DynamicExecutionPage() {
         );
         setCandidates(candidatesData);
 
-        // Buscar avaliadores (usuários com cargo gestor/avaliador)
+        // Buscar avaliadores aptos (Admin, Gestor, Líder, Avaliador e Membros pós-carência +6m)
         const evalQ = query(
           collection(db, 'users'),
-          where('cargo', 'in', ['gestor', 'avaliador', 'admin'])
+          where('cargo', 'in', ['gestor', 'avaliador', 'admin', 'lider', 'membro'])
         );
         const evalSnap = await getDocs(evalQ);
-        const evaluatorsData = evalSnap.docs.map(d => {
-          const data = d.data();
-          const nome = data.nome ?? 'Avaliador';
-          const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
-          const isPresentSaved = attendanceMap[d.id] ? attendanceMap[d.id].presente !== false : true;
+        const evaluatorsData = evalSnap.docs
+          .filter((d) => {
+            const data = d.data();
+            if (data.status === 'inativo') return false;
+            return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
+          })
+          .map((d) => {
+            const data = d.data();
+            const nome = data.nome ?? 'Avaliador';
+            const initials = nome.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+            const isPresentSaved = attendanceMap[d.id] ? attendanceMap[d.id].presente !== false : true;
+            const rawTeam = (data.equipes ?? [])[0];
 
-          return {
-            id: d.id,
-            name: nome,
-            team: (data.equipes ?? [])[0] ?? 'Ramo IEEE',
-            initials,
-            isPresent: isPresentSaved,
-          };
-        });
+            return {
+              id: d.id,
+              name: nome,
+              team: rawTeam ? formatEquipeDisplayName(rawTeam) : 'Ramo IEEE',
+              initials,
+              isPresent: isPresentSaved,
+            };
+          });
         setEvaluators(evaluatorsData);
 
         // Buscar avaliações já salvas no Firestore para restaurar notas
@@ -223,7 +232,7 @@ export function DynamicExecutionPage() {
       }
     };
     fetchSessionData();
-  }, [id, activePse]);
+  }, [id, activePse, activeSemester]);
 
   // Grupo atualmente em edição/avaliação na tela
   const [evaluatingGroupId, setEvaluatingGroupId] = useState(null);
@@ -818,7 +827,7 @@ export function DynamicExecutionPage() {
                           <Avatar initials={c.initials} size="sm" />
                           <div>
                             <p className="font-bold text-text-primary text-sm">{c.name}</p>
-                            <p className="text-xs text-text-secondary">{c.team}</p>
+                            <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(c.team)}</p>
                           </div>
                         </div>
                         {c.isPresent ? (
@@ -1060,7 +1069,7 @@ export function DynamicExecutionPage() {
                                           <Badge variant="success">Nota: {evalData.notaFinal ?? evalData.finalScore}</Badge>
                                         ) : null}
                                       </div>
-                                      <p className="text-xs text-text-secondary">{member.team}</p>
+                                      <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(member.team)}</p>
                                     </div>
                                   </div>
 

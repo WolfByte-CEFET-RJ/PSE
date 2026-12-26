@@ -3,6 +3,7 @@ import { collection, getDocs } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
+import { PchHeatmapPanel } from "./PchHeatmapPanel";
 
 export function CreateDynamicModal({
   isOpen,
@@ -10,8 +11,14 @@ export function CreateDynamicModal({
   onCreate,
   editingSession = null,
   onUpdate,
+  heatmapCandidates = [], // [ETAPA 06] candidatos da dinâmica para o Mapa de Calor
+  pseEdition = "",
 }) {
   const isEditing = Boolean(editingSession);
+
+  // [ETAPA 06] Modo do modal: 'pch' (Mapa de Calor) ou 'manual' (formulário)
+  const [mode, setMode] = useState("pch");
+  const [pchHint, setPchHint] = useState("");
 
   const [date, setDate] = useState("");
   const [horaInicio, setHoraInicio] = useState("");
@@ -47,6 +54,9 @@ export function CreateDynamicModal({
   useEffect(() => {
     if (!isOpen) return;
     setError("");
+    setPchHint("");
+    // Edição abre direto no formulário; criação abre no Mapa de Calor
+    setMode(editingSession ? "manual" : "pch");
 
     if (editingSession) {
       let isoDate = "";
@@ -81,6 +91,19 @@ export function CreateDynamicModal({
   }, [isOpen, editingSession]);
 
   if (!isOpen) return null;
+
+  // [ETAPA 06] Recebe a sugestão do Mapa de Calor e pré-preenche o formulário (tudo editável)
+  const handleUsePchSlot = (suggestion) => {
+    setDate(suggestion.date);
+    setHoraInicio(suggestion.horaInicio);
+    setHoraFim(suggestion.horaFim);
+    setAvailableSeats(String(suggestion.suggestedSeats));
+    setLiderBancaId(suggestion.suggestedLeaderId);
+    setPchHint(
+      `✨ Horário sugerido pela PCH aplicado (${suggestion.horaInicio}–${suggestion.horaFim}). Revise, informe a sala e confirme.`
+    );
+    setMode("manual");
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -163,8 +186,8 @@ export function CreateDynamicModal({
     : 1;
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in">
-      <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in overflow-y-auto">
+      <div className={`w-full ${mode === "pch" && !isEditing ? "max-w-3xl" : "max-w-lg"} rounded-3xl border border-white/80 bg-white p-6 shadow-2xl my-8`}>
 
         {/* Cabeçalho do Modal */}
         <div className="flex items-center justify-between border-b border-border/60 pb-4">
@@ -187,7 +210,43 @@ export function CreateDynamicModal({
           </button>
         </div>
 
+        {/* [ETAPA 06] Seletor de modo (somente na criação) */}
+        {!isEditing && (
+          <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-surface-muted/60 p-1">
+            {[
+              { id: "pch", label: "🔥 Melhores Horários (PCH)" },
+              { id: "manual", label: "✏️ Preencher Manualmente" },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMode(opt.id)}
+                className={`rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
+                  mode === opt.id ? "bg-white text-primary shadow-sm" : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!isEditing && mode === "pch" ? (
+          <div className="mt-4">
+            <PchHeatmapPanel
+              candidates={heatmapCandidates}
+              pseEdition={pseEdition}
+              onUseSlot={handleUsePchSlot}
+            />
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
+
+          {pchHint ? (
+            <div className="rounded-xl border border-primary/30 bg-primary-light/40 p-3 text-xs font-bold text-primary">
+              {pchHint}
+            </div>
+          ) : null}
 
           {error ? (
             <div className="rounded-xl border border-error/40 bg-error-light p-3 text-xs font-bold text-error">
@@ -272,6 +331,7 @@ export function CreateDynamicModal({
           </div>
 
         </form>
+        )}
 
       </div>
     </div>
