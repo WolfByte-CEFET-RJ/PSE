@@ -633,7 +633,7 @@ export function PseScheduleCard() {
                   <strong>{closeSummary.blocked}</strong> candidato(s) não aprovado(s) terão o acesso encerrado (histórico salvo em <code>pseHistory</code>).
                 </li>
                 <li>
-                  Inscrições, sessões, slots e avaliações individuais desta edição serão limpos pela LGPD.
+                  Inscrições, sessões, slots e avaliações individuais desta edição serão limpos.
                 </li>
               </ul>
             </div>
