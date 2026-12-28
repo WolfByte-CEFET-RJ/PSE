@@ -81,19 +81,24 @@ export function ApplicationSummaryPage() {
     phone: user?.telefone || "",
   });
 
-  // Formata a data de inscrição a partir do campo inscritoEm da application ou criadoEm salvo no Firestore
+  // Formata a data de inscrição no formato compacto DD/MM (ex: "28/12")
   const dataInscricao = (() => {
     const dataRef = applicationDate || user?.criadoEm;
-    if (!dataRef) return 'Data não disponível';
-    // Se for string ISO (cadastros antigos)
+    if (!dataRef) return '--/--';
+    let parsedDate = null;
     if (typeof dataRef === 'string') {
-      return new Date(dataRef).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+      parsedDate = new Date(dataRef);
+    } else if (typeof dataRef?.toDate === 'function') {
+      parsedDate = dataRef.toDate();
+    } else if (typeof dataRef?.seconds === 'number') {
+      parsedDate = new Date(dataRef.seconds * 1000);
+    } else if (dataRef instanceof Date) {
+      parsedDate = dataRef;
     }
-    // Se for Timestamp do Firebase (cadastros novos)
-    if (dataRef.toDate) {
-      return dataRef.toDate().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
-    }
-    return 'Data inválida';
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) return '--/--';
+    const day = String(parsedDate.getDate()).padStart(2, '0');
+    const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
+    return `${day}/${month}`;
   })();
 
   // Máscara de telefone: formata automaticamente enquanto digita

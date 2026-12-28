@@ -81,8 +81,6 @@ export async function cadastrarUsuario(dados) {
           telefone: dados.telefone,
           genero: dados.genero,
           dataNascimento: dados.dataNascimento,
-          pcd: dados.pcd === 'sim',
-          neurodivergente: dados.neurodivergente,
           equipes: [vinculoTrainee.equipe],
           cargosAtivos: [vinculoTrainee.cargoItem],
           pseStatus: null
@@ -115,8 +113,6 @@ export async function cadastrarUsuario(dados) {
       cargosAtivos: [vinculoTrainee.cargoItem],
       genero: dados.genero,
       dataNascimento: dados.dataNascimento,
-      pcd: dados.pcd === 'sim',
-      neurodivergente: dados.neurodivergente,
       cargo: 'trainee',
       pseHistory: [],
       criadoEm: serverTimestamp(),

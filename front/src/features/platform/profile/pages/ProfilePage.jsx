@@ -439,6 +439,31 @@ export const ProfilePage = () => {
                   </Button>
                 </div>
               )}
+
+              {/* Atalho para o Formulário de Saúde Anual junto da PCH */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-border/70 bg-white/80 px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-lg">🩺</span>
+                  <div>
+                    <p className="text-xs font-bold text-text-primary">
+                      Formulário de Saúde Anual ({new Date().getFullYear()})
+                    </p>
+                    <p className="text-[11px] text-text-secondary">
+                      {String(user?.ultimoFormSaudeAno ?? "") === String(new Date().getFullYear())
+                        ? "Atualizado neste ano."
+                        : "PCD, neurodivergência e contato de emergência — renovação anual."}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="shrink-0 !min-h-[36px] !py-1.5 !px-3 text-xs"
+                  onClick={() => navigate("/perfil/saude")}
+                >
+                  Abrir Formulário ➔
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="rounded-2xl border border-primary/20 bg-primary-light/20 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

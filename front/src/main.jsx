@@ -12,6 +12,7 @@ import { Signup } from './features/auth/pages/Signup'
 import { HomePage } from './features/platform/home/pages/HomePage'
 import { AgendaPage } from './features/platform/agenda/pages/AgendaPage'
 import { ProfilePage } from './features/platform/profile/pages/ProfilePage'
+import { HealthFormPage } from './features/platform/profile/pages/HealthFormPage'
 import { NotificationsPage } from './features/platform/notifications/pages/NotificationsPage'
 import { AdminPage } from './features/platform/management/pages/AdminPage'
 import { AdminTrainingFirestorePage } from './features/platform/management/pages/AdminTrainingFirestorePage'
@@ -61,6 +62,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="/admin/case" element={<ProtectedRoute permission={PERMISSIONS.EVALUATE_CASE}><ManagerCasePage /></ProtectedRoute>} />
             <Route path="/agenda" element={<ProtectedRoute permission={PERMISSIONS.VIEW_AGENDA}><AgendaPage /></ProtectedRoute>} />
             <Route path="/perfil" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
+            <Route path="/perfil/saude" element={<ProtectedRoute><HealthFormPage /></ProtectedRoute>} />
             <Route path="/notificacoes" element={<ProtectedRoute permission={PERMISSIONS.VIEW_NOTIFICATIONS}><NotificationsPage /></ProtectedRoute>} />
             {/* Tela principal /admin (abre para Admin, Gestor e Líder — o conteúdo é filtrado no AdminPage) */}
             <Route path="/admin" element={<ProtectedRoute permission={PERMISSIONS.VIEW_ADMIN}><AdminPage /></ProtectedRoute>} />

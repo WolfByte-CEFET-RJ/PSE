@@ -96,7 +96,7 @@ function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { user, activePse, activeSemester, isPchOutdated } = useAuth();
+  const { user, activePse, activeSemester, isPchOutdated, isHealthFormOutdated } = useAuth();
   const [activeFilter, setActiveFilter] = useState("all");
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -318,6 +318,26 @@ export function HomePage() {
               }
             >
               {user?.role === 'trainee' ? '🗓️ Preencher Horários ➔' : '🗓️ Atualizar Meu PCH ➔'}
+            </Button>
+          </div>
+        )}
+
+        {/* Lembrete discreto de atualização anual do Formulário de Saúde (apenas membros) */}
+        {isHealthFormOutdated && (
+          <div className="rounded-xl border border-border/80 bg-surface px-4 py-2.5 flex items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-base shrink-0">🩺</span>
+              <p className="text-xs text-text-secondary truncate">
+                <strong className="text-text-primary">Formulário de Saúde ({new Date().getFullYear()}):</strong> atualização anual pendente.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="shrink-0 !min-h-[32px] !px-3 !py-1 text-xs"
+              onClick={() => navigate('/perfil/saude')}
+            >
+              Preencher ➔
             </Button>
           </div>
         )}

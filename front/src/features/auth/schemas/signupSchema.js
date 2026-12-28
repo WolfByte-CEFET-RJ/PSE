@@ -35,14 +35,6 @@ export const signupSchema = z.object({
       'Formato inválido. Use (XX) XXXXX-XXXX.'
     ),
 
-  neurodivergente: z
-    .string()
-    .min(1, 'Selecione uma opção.'),
-
-  pcd: z
-    .string()
-    .min(1, 'Selecione uma opção.'),
-
   team: z
     .string()
     .min(1, 'Selecione uma equipe.'),

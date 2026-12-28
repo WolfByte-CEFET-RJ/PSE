@@ -142,6 +142,8 @@ export function AuthProvider({ children }) {
               ultimoPchSemestre: perfil.ultimoPchSemestre ?? null,
               pchTotalHoras: perfil.pchTotalHoras ?? 0,
               pseHistory: Array.isArray(perfil.pseHistory) ? perfil.pseHistory : [],
+              ultimoFormSaudeAno: perfil.ultimoFormSaudeAno ?? null,
+              saude: perfil.saude ?? {},
               genero: perfil.genero,
               pcd: perfil.pcd,
               neurodivergente: perfil.neurodivergente,
@@ -297,6 +299,12 @@ export function AuthProvider({ children }) {
     activeSemester,
   ]);
 
+  const currentYear = String(new Date().getFullYear());
+  const isHealthFormOutdated = useMemo(() => {
+    if (!user || currentRole === ROLES.TRAINEE) return false;
+    return String(user.ultimoFormSaudeAno ?? '') !== currentYear;
+  }, [user, currentRole, currentYear]);
+
   // ─── Valor do Contexto ───────────────────────────────────────
   // DIDÁTICO [BLINDAGEM VULN-03]: Removida a função 'switchRole' global.
   // O cargo do usuário agora é estritamente derivado do banco de dados (Firestore)
@@ -309,6 +317,7 @@ export function AuthProvider({ children }) {
           roleLabel: ROLE_LABELS[currentRole],
           isEvaluatorEligible,
           isPchOutdated,
+          isHealthFormOutdated,
           teamScopes: userTeamScopes,
         }
       : null,
@@ -321,6 +330,7 @@ export function AuthProvider({ children }) {
     isEvaluatorEligible,
     isPchCollectionOpen,
     isPchOutdated,
+    isHealthFormOutdated,
     reloadSystemConfig,
     permissions,
     hasPermission,
@@ -338,6 +348,7 @@ export function AuthProvider({ children }) {
     isEvaluatorEligible,
     isPchCollectionOpen,
     isPchOutdated,
+    isHealthFormOutdated,
     permissions,
     userTeamScopes,
     activeTeamScope,
