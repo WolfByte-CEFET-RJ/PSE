@@ -19,7 +19,8 @@ import { extractTeamsFromCargos, sanitizeCargoLinks } from './userService';
 import { resolveInitialTraineeCargo } from '../config/pseTeams';
 import { buildPchDocId, sanitizeSlots } from './pchService';
 import { getDefaultSemesterFromDate, parseSemesterString } from './systemService';
-import { formatPseEdition } from './pseService';
+import { buildEditionFilters } from './pseService';
+import { getPseTeamOptionLabel } from '../config/pseTeams';
 
 const APPS_COL = 'applications';
 const USERS_COL = 'users';
@@ -184,18 +185,79 @@ function resolvePromotedMemberCargo(catalogCargos = [], equipeDesejada) {
   };
 }
 
-function buildEditionFilters(edition) {
-  const raw = String(edition ?? '').trim();
-  const formatted = formatPseEdition(raw);
-  const short = /^20(\d{2}\.\d+)$/.test(formatted) ? formatted.replace(/^20/, '') : null;
-  const num = Number(raw);
-  const values = [edition, raw];
-  if (formatted && formatted !== '---') values.push(formatted);
-  if (short) values.push(short);
-  if (Number.isFinite(num) && raw !== '') values.push(num);
-  return Array.from(
-    new Set(values.filter((v) => v !== null && v !== undefined && v !== '' && v !== '---'))
-  );
+const STAGE_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
+const STAGE_LABELS = {
+  inscricao: '1. Inscrição',
+  dinamica: '2. Dinâmica em grupo',
+  entrevista: '3. Entrevista',
+  case: '4. Case',
+};
+
+/**
+ * Monta o resumo consolidado (métricas, equipes e funil) a partir de inscrições
+ * ou registros de `pseHistory` para arquivar em `pse_editions/{id}` antes da limpeza LGPD.
+ */
+export function buildEditionSummaryFromEntries(entries = []) {
+  const totalInscritos = entries.length;
+  let totalAprovados = 0;
+  let totalReprovados = 0;
+  let totalDesistentes = 0;
+  const teamsSet = new Set();
+
+  entries.forEach((entry) => {
+    const status = String(entry.status ?? '').toLowerCase();
+    const lastStage = entry.lastStage ?? entry.etapaAtual ?? 'inscricao';
+    if (status === 'aprovado' && lastStage === 'case') totalAprovados += 1;
+    else if (status === 'reprovado') totalReprovados += 1;
+    else if (status === 'desistiu') totalDesistentes += 1;
+
+    const rawTeam = entry.team ?? entry.equipeDesejada;
+    if (rawTeam && rawTeam !== '---') {
+      teamsSet.add(getPseTeamOptionLabel(rawTeam));
+    }
+  });
+
+  const funnel = STAGE_ORDER.map((stageKey, idx) => {
+    const reached = entries.filter((entry) => {
+      const stageIdx = STAGE_ORDER.indexOf(entry.lastStage ?? entry.etapaAtual ?? 'inscricao');
+      return stageIdx >= idx;
+    });
+    const total = reached.length;
+    const reprovados = reached.filter(
+      (entry) =>
+        (entry.lastStage ?? entry.etapaAtual ?? 'inscricao') === stageKey &&
+        String(entry.status ?? '').toLowerCase() === 'reprovado'
+    ).length;
+    const desistentes = reached.filter(
+      (entry) =>
+        (entry.lastStage ?? entry.etapaAtual ?? 'inscricao') === stageKey &&
+        String(entry.status ?? '').toLowerCase() === 'desistiu'
+    ).length;
+    const retidos = reached.filter((entry) => {
+      const stageIdx = STAGE_ORDER.indexOf(entry.lastStage ?? entry.etapaAtual ?? 'inscricao');
+      if (stageIdx > idx) return true;
+      return stageKey === 'case' && String(entry.status ?? '').toLowerCase() === 'aprovado';
+    }).length;
+    const pct = total > 0 ? `${((retidos / total) * 100).toFixed(1)}%` : '0%';
+
+    return {
+      etapa: STAGE_LABELS[stageKey],
+      total,
+      retidos,
+      reprovados,
+      desistentes,
+      pct,
+    };
+  });
+
+  return {
+    totalInscritos,
+    totalAprovados,
+    totalReprovados,
+    totalDesistentes,
+    equipesParticipantes: Array.from(teamsSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    funnel,
+  };
 }
 
 /**
@@ -218,6 +280,7 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   const operations = [];
   const closedCandidateIds = new Set();
   const closedSlotIds = new Set();
+  const summaryEntries = [];
   let promotedCount = 0;
   let blockedCount = 0;
 
@@ -228,6 +291,11 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
 
   for (const applicationDoc of appsSnap.docs) {
     const appData = applicationDoc.data();
+    summaryEntries.push({
+      status: appData.status,
+      lastStage: appData.etapaAtual,
+      team: appData.equipeDesejada,
+    });
     if (appData.userId) closedCandidateIds.add(appData.userId);
     closedCandidateIds.add(applicationDoc.id);
 
@@ -358,5 +426,6 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
     blockedCount,
     cleanedCount: operations.length,
     semestreIngresso,
+    summary: buildEditionSummaryFromEntries(summaryEntries),
   };
 }

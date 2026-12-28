@@ -146,14 +146,41 @@ export async function updatePseConfig(id, data) {
   });
 }
 
-// Encerra oficialmente o PSE atual
-export async function closePse(id) {
+// Gera variações normalizadas de uma edição (ex: "2026.2", "26.2", número) para compatibilidade com registros antigos
+export function buildEditionFilters(edition) {
+  const raw = String(edition ?? "").trim();
+  const formatted = formatPseEdition(raw);
+  const short = /^20(\d{2}\.\d+)$/.test(formatted) ? formatted.replace(/^20/, "") : null;
+  const num = Number(raw);
+  const values = [edition, raw];
+  if (formatted && formatted !== "---") values.push(formatted);
+  if (short) values.push(short);
+  if (Number.isFinite(num) && raw !== "") values.push(num);
+  return Array.from(
+    new Set(values.filter((v) => v !== null && v !== undefined && v !== "" && v !== "---"))
+  );
+}
+
+// Encerra oficialmente o PSE atual, salvando o resumo consolidado (métricas, equipes e funil) no documento da edição
+export async function closePse(id, summary = null) {
   const ref = doc(db, "pse_editions", id);
-  await updateDoc(ref, {
+  const payload = {
     status: "closed",
     closedAt: serverTimestamp(),
-  });
-  // Futuramente, a lógica de limpeza de coleções e gravação em usuários será acionada aqui ou via Cloud Functions
+  };
+
+  if (summary && typeof summary === "object") {
+    payload.totalInscritos = Number(summary.totalInscritos ?? 0);
+    payload.totalAprovados = Number(summary.totalAprovados ?? 0);
+    payload.totalReprovados = Number(summary.totalReprovados ?? 0);
+    payload.totalDesistentes = Number(summary.totalDesistentes ?? 0);
+    payload.equipesParticipantes = Array.isArray(summary.equipesParticipantes)
+      ? summary.equipesParticipantes
+      : [];
+    payload.funnel = Array.isArray(summary.funnel) ? summary.funnel : [];
+  }
+
+  await updateDoc(ref, payload);
 }
 
 // Atualiza o nome e edição do PSE garantindo unicidade e atualizando as inscrições vinculadas
