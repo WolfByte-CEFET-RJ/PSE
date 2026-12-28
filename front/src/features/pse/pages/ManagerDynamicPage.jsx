@@ -5,6 +5,8 @@ import { db } from "../../../app/services/firebase";
 import { getSessionsByEdition, createSession, updateSession } from "../../../app/services/dynamicService";
 import { formatPseEdition } from "../../../app/services/pseService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
+import { listPchBySemester, getSessionPchSlotIds, sanitizeSlots } from "../../../app/services/pchService";
+import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -15,7 +17,7 @@ import { Input } from "../../../components/ui/Input/Input";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../../app/config/navigation";
-import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
+import { formatEquipeDisplayName, getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
@@ -47,7 +49,7 @@ function PlusIcon() {
 export function ManagerDynamicPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { hasPermission, activePse, user } = useAuth();
+  const { hasPermission, activePse, activeSemester, user } = useAuth();
   // isManager: Admin/Gestor cria sessões e gerencia remarcações
   const isManager = hasPermission(PERMISSIONS.MANAGE_DYNAMIC);
   // canApprove: Gestor, Líder e Admin podem aprovar/reprovar trainees na etapa de Dinâmica
@@ -59,6 +61,14 @@ export function ManagerDynamicPage() {
   const [sessions, setSessions] = useState([]);
   const [reschedules, setReschedules] = useState([]);
   const [loading, setLoading] = useState(true);
+  // DIDÁTICO: Mapa geral da PCH do semestre, avaliadores aptos e controle do Modal de Detalhes
+  const [myPchSlots, setMyPchSlots] = useState([]);
+  const [pchByUserMap, setPchByUserMap] = useState({});
+  const [eligibleEvaluators, setEligibleEvaluators] = useState([]);
+  const [evaluatorActionLoadingId, setEvaluatorActionLoadingId] = useState(null);
+  const [selectedSessionIdForDetails, setSelectedSessionIdForDetails] = useState(null);
+  const [detailsModalTab, setDetailsModalTab] = useState("evaluators");
+  const [extraTraineeProfiles, setExtraTraineeProfiles] = useState({});
 
   // Estado do gerenciamento de aprovação dos candidatos na Etapa de Dinâmica
   const [dynamicApplicants, setDynamicApplicants] = useState([]);
@@ -85,15 +95,87 @@ export function ManagerDynamicPage() {
       const candidateSessionMap = {};
       const candidateMissedHistoryMap = {};
       try {
-        const sessionsData = await getSessionsByEdition(String(activePse.edition));
+        const targetSemester = activeSemester || activePse.edition;
+        const evalUsersQ = query(
+          collection(db, 'users'),
+          where('cargo', 'in', ['gestor', 'avaliador', 'admin', 'lider', 'membro'])
+        );
+        const [sessionsData, loadedPchMap, evalUsersSnap] = await Promise.all([
+          getSessionsByEdition(String(activePse.edition)),
+          targetSemester
+            ? listPchBySemester(targetSemester).catch(() => ({}))
+            : Promise.resolve({}),
+          getDocs(evalUsersQ).catch(() => null),
+        ]);
+
+        const safePchMap = loadedPchMap && typeof loadedPchMap === 'object' ? loadedPchMap : {};
+        setPchByUserMap(safePchMap);
+        setMyPchSlots(user?.id && Array.isArray(safePchMap[user.id]) ? sanitizeSlots(safePchMap[user.id]) : []);
+
+        const loadedEvaluators = evalUsersSnap
+          ? evalUsersSnap.docs
+              .filter((d) => {
+                const data = d.data();
+                if (data.status === 'inativo') return false;
+                return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
+              })
+              .map((d) => {
+                const data = d.data();
+                const nome = data.nome ?? 'Avaliador';
+                const initials = nome.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+                const rawTeam = (data.equipes ?? [])[0];
+                return {
+                  id: d.id,
+                  name: nome,
+                  initials,
+                  team: rawTeam ? formatEquipeDisplayName(rawTeam) : 'Ramo IEEE',
+                  role: data.cargo,
+                };
+              })
+          : [];
+        setEligibleEvaluators(loadedEvaluators);
+
         const enrichedSessions = await Promise.all(
           sessionsData.map(async (sess) => {
             let count = sess.inscritosCount || 0;
+            let myEvalAtt = null;
+            let volunteerCount = 0;
+            let evalAttList = [];
+            let traineeAttList = [];
             try {
-              const attQ = query(collection(db, `dynamic_sessions/${sess.id}/attendance`), where('tipo', '==', 'trainee'));
-              const attSnap = await getDocs(attQ);
-              const activeAttDocs = attSnap.docs.filter((d) => d.data().statusRemarcacao !== 'remarcado');
+              // DIDÁTICO: Lê toda a subcoleção attendance da sessão de uma vez e separa trainees vs avaliadores em memória
+              const attSnap = await getDocs(collection(db, `dynamic_sessions/${sess.id}/attendance`));
+              const activeAttDocs = attSnap.docs.filter(
+                (d) => d.data().tipo === 'trainee' && d.data().statusRemarcacao !== 'remarcado'
+              );
               count = activeAttDocs.length;
+              traineeAttList = activeAttDocs.map((d) => {
+                const attData = d.data();
+                return {
+                  id: d.id,
+                  userId: attData.userId || d.id,
+                  presente: attData.presente === true,
+                  faltaComputada: attData.faltaComputada === true,
+                };
+              });
+
+              const evaluatorDocs = attSnap.docs.filter((d) => d.data().tipo === 'evaluator');
+              const myEvalDoc = user?.id
+                ? evaluatorDocs.find((d) => d.id === user.id || d.data().userId === user.id)
+                : null;
+              myEvalAtt = myEvalDoc ? myEvalDoc.data() : null;
+              evalAttList = evaluatorDocs
+                .map((d) => {
+                  const attData = d.data();
+                  return {
+                    id: d.id,
+                    userId: attData.userId || d.id,
+                    confirmadoPrevia: attData.confirmadoPrevia === true,
+                    presente: attData.presente === true,
+                  };
+                })
+                .filter((e) => e.confirmadoPrevia || e.presente);
+              volunteerCount = evalAttList.length;
 
               // Registra histórico de faltas computadas (mesmo quando remarcadas para outro dia)
               attSnap.docs.forEach((d) => {
@@ -126,6 +208,10 @@ export function ManagerDynamicPage() {
               ...sess,
               totalCandidates: count,
               maxLimit: sess.maxVagas || sess.availableSeats || 10,
+              myEvalAtt,
+              volunteerCount,
+              evalAttList,
+              traineeAttList,
             };
           })
         );
@@ -296,7 +382,7 @@ export function ManagerDynamicPage() {
       }
     };
     fetchData();
-  }, [activePse]);
+  }, [activePse, activeSemester, user?.id]);
 
   // Extrair equipes únicas dos dados reais
   const teamFilterOptions = ["Todos", ...new Set(dynamicApplicants.map(a => a.team).filter(Boolean))];
@@ -316,11 +402,139 @@ export function ManagerDynamicPage() {
       };
       const docRef = await createSession(sessionData, user?.id);
 
-      setSessions((prev) => [{ id: docRef.id, ...sessionData }, ...prev]);
+      setSessions((prev) => [{ id: docRef.id, ...sessionData, myEvalAtt: null, volunteerCount: 0, evalAttList: [], traineeAttList: [] }, ...prev]);
       showToast(`✨ Dinâmica "${newSession.date}" criada com sucesso!`);
     } catch (err) {
       // console.error("Erro ao criar dinâmica", err);
       showToast("❌ Erro ao salvar dinâmica no banco de dados.");
+    }
+  };
+
+  // DIDÁTICO: Registra pré-confirmação (RSVP para controle da gestão), sem conceder presença real na sala
+  const handleJoinAsEvaluator = async (sessionId) => {
+    if (!user?.id || !sessionId) return;
+    const targetSession = sessions.find((s) => s.id === sessionId);
+    if (!targetSession || targetSession.status === "concluida") return;
+
+    setEvaluatorActionLoadingId(sessionId);
+    try {
+      const currentPresent = targetSession.myEvalAtt?.presente === true;
+      await setDoc(
+        doc(db, `dynamic_sessions/${sessionId}/attendance`, user.id),
+        {
+          userId: user.id,
+          tipo: "evaluator",
+          presente: currentPresent,
+          confirmadoPrevia: true,
+          confirmadoEm: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s;
+          const prevList = Array.isArray(s.evalAttList) ? s.evalAttList : [];
+          const nextEntry = {
+            id: user.id,
+            userId: user.id,
+            presente: currentPresent,
+            confirmadoPrevia: true,
+          };
+          const exists = prevList.some((e) => e.userId === user.id || e.id === user.id);
+          const nextList = exists
+            ? prevList.map((e) => (e.userId === user.id || e.id === user.id ? nextEntry : e))
+            : [...prevList, nextEntry];
+
+          return {
+            ...s,
+            myEvalAtt: {
+              userId: user.id,
+              tipo: "evaluator",
+              presente: currentPresent,
+              confirmadoPrevia: true,
+            },
+            evalAttList: nextList,
+            volunteerCount: nextList.length,
+          };
+        })
+      );
+      showToast("Participação pré-confirmada na banca desta dinâmica.");
+    } catch (err) {
+      console.error("[ManagerDynamic] Erro ao confirmar interesse na banca:", err);
+      showToast("Erro ao confirmar interesse na banca.");
+    } finally {
+      setEvaluatorActionLoadingId(null);
+    }
+  };
+
+  // DIDÁTICO: Remove a pré-confirmação (RSVP) caso o avaliador ainda não tenha recebido presença na sala
+  const handleLeaveAsEvaluator = async (sessionId) => {
+    if (!user?.id || !sessionId) return;
+    const targetSession = sessions.find((s) => s.id === sessionId);
+    if (!targetSession || targetSession.status === "concluida") return;
+    if (targetSession.myEvalAtt?.presente === true) {
+      showToast("Você já foi marcado como presente nesta sessão.");
+      return;
+    }
+
+    setEvaluatorActionLoadingId(sessionId);
+    try {
+      await deleteDoc(doc(db, `dynamic_sessions/${sessionId}/attendance`, user.id));
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s;
+          const nextList = (Array.isArray(s.evalAttList) ? s.evalAttList : []).filter(
+            (e) => e.userId !== user.id && e.id !== user.id
+          );
+          return {
+            ...s,
+            myEvalAtt: null,
+            evalAttList: nextList,
+            volunteerCount: nextList.length,
+          };
+        })
+      );
+      showToast("Confirmação removida desta dinâmica.");
+    } catch (err) {
+      console.error("[ManagerDynamic] Erro ao remover confirmação na banca:", err);
+      showToast("Erro ao remover confirmação na banca.");
+    } finally {
+      setEvaluatorActionLoadingId(null);
+    }
+  };
+
+  // Abre o modal de Detalhes reaproveitando perfis já carregados em dynamicApplicants e buscando eventuais ausentes sob demanda
+  const handleOpenSessionDetails = async (session) => {
+    setDetailsModalTab("evaluators");
+    setSelectedSessionIdForDetails(session.id);
+
+    const applicantIds = new Set(dynamicApplicants.map((a) => a.userId));
+    const missingTraineeIds = (session.traineeAttList || [])
+      .map((t) => t.userId)
+      .filter((uid) => uid && !applicantIds.has(uid) && !extraTraineeProfiles[uid]);
+
+    if (missingTraineeIds.length > 0) {
+      const fetched = {};
+      await Promise.all(
+        missingTraineeIds.map(async (uid) => {
+          try {
+            const snap = await getDoc(doc(db, "users", uid));
+            if (snap.exists()) {
+              const d = snap.data();
+              const nome = d.nome || "Candidato";
+              fetched[uid] = {
+                name: nome,
+                initials: nome.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
+                team: (d.equipes ?? [])[0] ? formatEquipeDisplayName(d.equipes[0]) : "Ramo IEEE",
+              };
+            }
+          } catch { /* fallback para candidato */ }
+        })
+      );
+      if (Object.keys(fetched).length > 0) {
+        setExtraTraineeProfiles((prev) => ({ ...prev, ...fetched }));
+      }
     }
   };
 
@@ -829,16 +1043,86 @@ export function ManagerDynamicPage() {
         </Card>
 
         {/* CONTEÚDO DA ABA 1: SESSÕES CRIADAS */}
-        {activeTab === "sessoes" && (
-          <div className="grid gap-4 md:grid-cols-3">
-            {sessions.map((session) => (
+        {activeTab === "sessoes" && (() => {
+          const safeMyPchSlots = Array.isArray(myPchSlots) ? myPchSlots : [];
+          const myPchMatchedSessions = sessions.filter((sess) => {
+            if (sess.status === "concluida") return false;
+            const sessSlots = getSessionPchSlotIds(sess);
+            return sessSlots.some((slot) => safeMyPchSlots.includes(slot));
+          });
+
+          return (
+          <div className="flex flex-col gap-4">
+            {/* Faixa informativa dos dias cruzados com a PCH do usuário logado */}
+            <Card className="border-primary/25 bg-primary-light/20 py-4 px-5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-sm font-bold text-text-primary">
+                  Disponibilidade Cruzada pela PCH
+                </p>
+                <Badge variant="info">Semestre {activeSemester || activePse?.edition || "---"}</Badge>
+              </div>
+              {myPchMatchedSessions.length > 0 ? (
+                <>
+                  <p className="text-xs text-text-secondary">
+                    Dias e horários das dinâmicas em aberto em que você possui horário livre na PCH:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {myPchMatchedSessions.map((matched) => (
+                      <button
+                        key={matched.id}
+                        type="button"
+                        onClick={() => handleOpenSessionDetails(matched)}
+                        className="rounded-full border border-primary/30 bg-white px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary-light/40 transition-colors cursor-pointer"
+                      >
+                        {matched.date} • {matched.time} ({matched.location || matched.local || "Sala a definir"})
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-text-secondary">
+                  Nenhuma dinâmica em aberto coincide com a sua PCH neste semestre. Caso possa apoiar, confirme sua participação nos cards abaixo.
+                </p>
+              )}
+            </Card>
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {sessions.map((session) => {
+              const sessionSlots = getSessionPchSlotIds(session);
+              const isMyPchMatch = sessionSlots.some((slot) => safeMyPchSlots.includes(slot));
+              const isSessionLeader = Boolean(user?.id && session.liderBancaId === user.id);
+              const isVolunteerConfirmed = Boolean(
+                session.myEvalAtt && (session.myEvalAtt.confirmadoPrevia === true || session.myEvalAtt.presente === true)
+              );
+              const isAlreadyPresent = session.myEvalAtt?.presente === true;
+              const isConcluded = session.status === "concluida";
+
+              // Cruzamento nominal e numérico da banca nesta sessão via PCH + confirmações prévias
+              const pchMatchedIds = new Set();
+              const pchFreeEvaluators = eligibleEvaluators.filter((ev) => {
+                const slots = pchByUserMap[ev.id] || [];
+                const matched = sessionSlots.some((slot) => slots.includes(slot));
+                if (matched) pchMatchedIds.add(ev.id);
+                return matched;
+              });
+              const evalList = Array.isArray(session.evalAttList) ? session.evalAttList : [];
+              const confirmedPchCount = evalList.filter((e) => pchMatchedIds.has(e.userId)).length;
+              const confirmedExtraCount = evalList.filter((e) => !pchMatchedIds.has(e.userId)).length;
+
+              // Qualquer avaliador apto (com ou sem PCH) pode confirmar participação prévia antes da dinâmica
+              const canToggleInterest = Boolean(
+                user?.id && user?.role !== ROLES.TRAINEE && !isConcluded && !isSessionLeader && !isAlreadyPresent
+              );
+
+              return (
               <Card
                 key={session.id}
-                className="flex flex-col justify-between gap-5 p-5 border-border/80 hover:border-primary/40 transition-all duration-200"
+                className="min-w-0 overflow-hidden flex flex-col justify-between gap-4 p-4 sm:p-5 border-border/80 hover:border-primary/40 transition-all duration-200"
               >
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col gap-3 min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
                     <Badge
+                      className="shrink-0"
                       variant={
                         session.status === "em_andamento"
                           ? "primary"
@@ -853,62 +1137,130 @@ export function ManagerDynamicPage() {
                           ? "Concluída"
                           : "Agendada"}
                     </Badge>
-                    <span className="text-xs font-bold text-text-secondary">#Sessão {session.id}</span>
+                    <span
+                      className="text-xs font-bold text-text-secondary truncate min-w-0 text-right"
+                      title={`#Sessão ${session.id}`}
+                    >
+                      #Sessão {session.id}
+                    </span>
                   </div>
 
-                  <div>
-                    <h3 className="font-bold text-text-primary text-base">{session.title}</h3>
+                  {/* Selos de vínculo do avaliador logado com esta sessão */}
+                  {(isSessionLeader || isMyPchMatch || isVolunteerConfirmed) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isSessionLeader && <Badge variant="primary">Líder da Sessão</Badge>}
+                      {!isSessionLeader && isMyPchMatch && <Badge variant="info">Seu horário na PCH</Badge>}
+                      {!isSessionLeader && isAlreadyPresent && (
+                        <Badge variant="success">Presença confirmada</Badge>
+                      )}
+                      {!isSessionLeader && !isAlreadyPresent && isVolunteerConfirmed && (
+                        <Badge variant="success">Pré-confirmado</Badge>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-text-primary text-base truncate">{session.title}</h3>
                     <p className="text-xs text-text-secondary mt-1">{session.date} • {session.time}</p>
-                    <p className="text-xs text-text-secondary mt-0.5">📍 {session.location}</p>
+                    <p className="text-xs text-text-secondary mt-0.5 truncate">📍 {session.location}</p>
                   </div>
 
-                  <div className="rounded-xl bg-background p-3 border border-border/60 text-xs space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-text-secondary">Candidatos inscritos:</span>
-                      <span className="font-bold text-text-primary">
+                  <div className="rounded-xl bg-background p-3 border border-border/60 text-xs space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-text-secondary shrink-0">Candidatos inscritos:</span>
+                      <span className="font-bold text-text-primary text-right">
                         {session.totalCandidates ?? 0}/{session.maxLimit ?? session.maxVagas ?? session.availableSeats ?? 10}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-text-secondary">Líder da Banca:</span>
-                      <span className="font-bold text-text-primary">
-                        {session.liderBancaName || (session.evaluators ? session.evaluators.join(", ") : session.instructor || "Não definido")}
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-text-secondary shrink-0">Líder da Banca:</span>
+                      <span className="font-bold text-text-primary text-right truncate min-w-0">
+                        {session.liderBancaName || (session.evaluators ? session.evaluators.join(", ") : session.instructor || "A definir na sala")}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-text-secondary shrink-0">Banca livre na PCH:</span>
+                      <span className="font-bold text-text-primary text-right">
+                        {pchFreeEvaluators.length} avaliador(es)
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-text-secondary shrink-0">Pré-confirmados:</span>
+                      <span className="font-bold text-text-primary text-right">
+                        {evalList.length > 0 && confirmedExtraCount > 0
+                          ? `${evalList.length} (${confirmedPchCount} PCH • ${confirmedExtraCount} fora)`
+                          : evalList.length}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
-                  {canManage && (
+                <div className="flex flex-col gap-2 pt-3 border-t border-border/60">
+                  {canToggleInterest && !isVolunteerConfirmed && (
                     <Button
                       variant="secondary"
-                      disabled={session.status === "concluida"}
-                      title={
-                        session.status === "concluida"
-                          ? "Sessões concluídas não podem ser editadas"
-                          : "Editar informações da sessão"
-                      }
-                      className="text-xs py-2 px-3 shrink-0"
-                      onClick={() => {
-                        setEditingSession(session);
-                        setIsModalOpen(true);
-                      }}
+                      className="w-full text-xs !min-h-[38px] !py-2 !px-3"
+                      disabled={evaluatorActionLoadingId === session.id}
+                      onClick={() => handleJoinAsEvaluator(session.id)}
                     >
-                      Editar
+                      {evaluatorActionLoadingId === session.id ? "Salvando..." : "Confirmar participação"}
                     </Button>
                   )}
+
+                  {canToggleInterest && isVolunteerConfirmed && !isAlreadyPresent && (
+                    <Button
+                      variant="ghost"
+                      className="w-full text-xs !min-h-[38px] !py-2 !px-3 border border-border/80"
+                      disabled={evaluatorActionLoadingId === session.id}
+                      onClick={() => handleLeaveAsEvaluator(session.id)}
+                    >
+                      {evaluatorActionLoadingId === session.id ? "Removendo..." : "Cancelar confirmação"}
+                    </Button>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      className="flex-1 text-xs !min-h-[38px] !py-2 !px-3 whitespace-nowrap"
+                      onClick={() => handleOpenSessionDetails(session)}
+                    >
+                      Detalhes
+                    </Button>
+                    {canManage && (
+                      <Button
+                        variant="secondary"
+                        disabled={session.status === "concluida"}
+                        title={
+                          session.status === "concluida"
+                            ? "Sessões concluídas não podem ser editadas"
+                            : "Editar informações da sessão"
+                        }
+                        className="flex-1 text-xs !min-h-[38px] !py-2 !px-3 whitespace-nowrap"
+                        onClick={() => {
+                          setEditingSession(session);
+                          setIsModalOpen(true);
+                        }}
+                      >
+                        Editar
+                      </Button>
+                    )}
+                  </div>
+
                   <Button
                     variant="primary"
-                    className="w-full text-xs py-2"
+                    className="w-full text-xs !min-h-[40px] !py-2 !px-4 whitespace-nowrap"
                     onClick={() => navigate(`/admin/dinamicas/${session.id}/execucao`)}
                   >
                     {session.status === "em_andamento" ? "Acessar Sessão Ao Vivo ➔" : "Iniciar / Ver Sessão ➔"}
                   </Button>
                 </div>
               </Card>
-            ))}
+              );
+            })}
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* CONTEÚDO DA ABA 2: SOLICITAÇÕES DE REMARCAÇÃO */}
         {activeTab === "remarcacoes" && (
@@ -1102,7 +1454,7 @@ export function ManagerDynamicPage() {
                   <Card
                     key={applicant.id}
                     className={`
-                      flex flex-col justify-between gap-4 p-5 transition-all duration-200
+                      min-w-0 overflow-hidden flex flex-col justify-between gap-4 p-4 sm:p-5 transition-all duration-200
                       ${applicant.status === "aprovado" ? "hover:border-success/50" : ""}
                       ${applicant.status === "reprovado" ? "opacity-80 hover:border-error/40" : ""}
                       ${applicant.status === "desistiu" ? "opacity-60 bg-surface-muted/50" : ""}
@@ -1110,16 +1462,16 @@ export function ManagerDynamicPage() {
                       ${applicant.hasMissed && applicant.status === "pendente" ? "border-2 !border-warning bg-warning-light/15 ring-2 ring-warning/30" : ""}
                     `}
                   >
-                    <div className="flex items-start gap-3.5">
-                      <Avatar initials={applicant.initials} size="md" />
+                    <div className="flex items-start gap-3 min-w-0">
+                      <Avatar initials={applicant.initials} size="md" className="shrink-0" />
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="font-bold text-text-primary text-base truncate">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <h3 className="font-bold text-text-primary text-base truncate min-w-0">
                             {applicant.name}
                           </h3>
                           {statusBadgeMap[applicant.status] ? (
-                            <Badge variant={statusBadgeMap[applicant.status].variant}>
+                            <Badge variant={statusBadgeMap[applicant.status].variant} className="shrink-0">
                               {statusBadgeMap[applicant.status].label}
                             </Badge>
                           ) : null}
@@ -1129,7 +1481,7 @@ export function ManagerDynamicPage() {
                           {applicant.email} • {applicant.matricula}
                         </p>
 
-                        <div className="mt-2 inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
+                        <div className="mt-2 inline-block max-w-full rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
                           {getPseTeamOptionLabel(applicant.team)}
                         </div>
                       </div>
@@ -1137,19 +1489,19 @@ export function ManagerDynamicPage() {
 
                     {/* DIDÁTICO: Observação Exclusiva da Gestão/Admin */}
                     <div className="rounded-xl border border-border/70 bg-background/80 p-3">
-                      <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1.5">
                         Observação Interna da Gestão (Visível apenas para Gestores/Admins):
                       </label>
                       <Input
                         placeholder="Ex: Candidato forte para a WolfByte. Acompanhar no Case."
                         value={applicant.managerNote || ""}
                         onChange={(e) => handleManagerNoteChange(applicant.id, e.target.value)}
-                        className="bg-white text-xs"
+                        className="bg-white text-xs !min-h-[42px] !py-2"
                       />
                     </div>
 
                     {/* Botões de Ação de Aprovação + Ver Pareceres da Banca */}
-                    <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
+                    <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3">
                         {/* DIDÁTICO: Histórico de faltas computadas em sessões anteriores */}
                         {applicant.missedHistory && applicant.missedHistory.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1164,46 +1516,50 @@ export function ManagerDynamicPage() {
                             ))}
                           </div>
                         )}
-                        <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <Button
-                            variant="ghost"
-                            className="text-xs py-1 px-2 min-h-0 text-primary font-bold hover:underline"
-                            onClick={() => setSelectedApplicantForDetails(applicant)}
-                          >
-                            🔍 Ver Pareceres da Banca ({applicant.evaluations?.length || 0})
-                          </Button>
-                          {applicant.evaluations && applicant.evaluations.length > 0 && (
-                            <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
-                              Média: {(
-                                applicant.evaluations.reduce((acc, ev) => acc + (ev.notaFinal || 0), 0) /
-                                applicant.evaluations.length
-                              ).toFixed(1)}
-                            </span>
-                          )}
-                        </div>
 
-                        <div className="flex items-center gap-1">
+                        {/* Linha 1: Pareceres, média e status da sessão sem quebrar em coluna */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Button
+                              variant="ghost"
+                              className="text-xs !py-1.5 !px-2.5 !min-h-0 whitespace-nowrap text-primary font-bold hover:underline"
+                              onClick={() => setSelectedApplicantForDetails(applicant)}
+                            >
+                              🔍 Ver Pareceres da Banca ({applicant.evaluations?.length || 0})
+                            </Button>
+                            {applicant.evaluations && applicant.evaluations.length > 0 && (
+                              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300 whitespace-nowrap">
+                                Média: {(
+                                  applicant.evaluations.reduce((acc, ev) => acc + (ev.notaFinal || 0), 0) /
+                                  applicant.evaluations.length
+                                ).toFixed(1)}
+                              </span>
+                            )}
+                          </div>
+
                           {/* DIDÁTICO: Aviso discreto se a dinâmica ainda não foi concluída */}
                           {!applicant.canBeEvaluated && !applicant.hasMissed && !applicant.hasAdvanced && (
-                            <span className="text-[11px] font-semibold text-text-muted bg-surface-muted px-2.5 py-1 rounded-lg border border-border/60">
+                            <span className="text-[11px] font-semibold text-text-muted bg-surface-muted px-2.5 py-1 rounded-lg border border-border/60 whitespace-nowrap">
                               {applicant.sessionInfo ? `Agendado (${applicant.sessionInfo.sessionDate || applicant.sessionInfo.sessionTitle})` : "Sem dinâmica agendada"}
                             </span>
                           )}
 
                           {/* DIDÁTICO: Aviso se o candidato constou como ausente */}
                           {applicant.hasMissed && applicant.status === "pendente" && (
-                            <span className="text-[11px] font-semibold text-danger bg-danger-light px-2.5 py-1 rounded-lg border border-danger/40">
+                            <span className="text-[11px] font-semibold text-danger bg-danger-light px-2.5 py-1 rounded-lg border border-danger/40 whitespace-nowrap">
                               Ausente na sessão
                             </span>
                           )}
+                        </div>
 
+                        {/* Linha 2: Ações de aprovação com quebra automática para telas estreitas */}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-border/40">
                           {/* Botão Aprovar: liberado apenas após conclusão da dinâmica com presença */}
                           {applicant.status !== "aprovado" && (
                             <Button
                               variant="ghost"
                               disabled={!applicant.canBeEvaluated}
-                              className={`text-xs py-1 px-2 min-h-0 font-bold ${
+                              className={`text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap font-bold ${
                                 applicant.canBeEvaluated
                                   ? "text-success hover:bg-success-light"
                                   : "opacity-40 cursor-not-allowed text-text-muted"
@@ -1220,7 +1576,7 @@ export function ManagerDynamicPage() {
                             <Button
                               variant="ghost"
                               disabled={!applicant.canBeEvaluated && !applicant.hasMissed}
-                              className={`text-xs py-1 px-2 min-h-0 font-bold ${
+                              className={`text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap font-bold ${
                                 applicant.canBeEvaluated || applicant.hasMissed
                                   ? "text-error hover:bg-danger-light"
                                   : "opacity-40 cursor-not-allowed text-text-muted"
@@ -1236,7 +1592,7 @@ export function ManagerDynamicPage() {
                           {applicant.status !== "desistiu" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-text-secondary font-bold hover:bg-surface-muted"
+                              className="text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap text-text-secondary font-bold hover:bg-surface-muted"
                               onClick={() => handleApplicantStatusChange(applicant.id, "desistiu")}
                             >
                               Desistiu
@@ -1247,14 +1603,13 @@ export function ManagerDynamicPage() {
                           {applicant.status !== "pendente" && (
                             <Button
                               variant="ghost"
-                              className="text-xs py-1 px-2 min-h-0 text-text-muted font-bold hover:bg-surface-muted"
+                              className="text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap text-text-muted font-bold hover:bg-surface-muted"
                               onClick={() => handleApplicantStatusChange(applicant.id, "pendente")}
                             >
                               Desfazer
                             </Button>
                           )}
                         </div>
-                      </div>
                     </div>
                   </Card>
                 ))
@@ -1357,6 +1712,285 @@ export function ManagerDynamicPage() {
         )}
         pseEdition={activePse?.edition ? String(activePse.edition) : ''}
       />
+
+      {/* Modal de Detalhes da Dinâmica: lista nominal de Avaliadores (PCH + fora da PCH) e Trainees */}
+      {(() => {
+        const detailsSession = sessions.find((s) => s.id === selectedSessionIdForDetails) || null;
+        if (!detailsSession) return null;
+
+        const sessionSlots = getSessionPchSlotIds(detailsSession);
+        const evalAttList = Array.isArray(detailsSession.evalAttList) ? detailsSession.evalAttList : [];
+        const evalAttById = {};
+        evalAttList.forEach((item) => {
+          const uid = item.userId || item.id;
+          if (uid) evalAttById[uid] = item;
+        });
+
+        const evaluatorProfileById = {};
+        eligibleEvaluators.forEach((ev) => {
+          evaluatorProfileById[ev.id] = ev;
+        });
+
+        // Grupo 1: Avaliadores sincronizados pela PCH (Confirmado vs Em aguardo)
+        const pchMatchedIds = new Set();
+        const pchEvaluatorsList = eligibleEvaluators
+          .filter((ev) => {
+            const slots = pchByUserMap[ev.id] || [];
+            const matched = sessionSlots.some((slot) => slots.includes(slot));
+            if (matched) pchMatchedIds.add(ev.id);
+            return matched;
+          })
+          .map((ev) => {
+            const att = evalAttById[ev.id];
+            const isConfirmed = Boolean(att && (att.confirmadoPrevia || att.presente));
+            return {
+              ...ev,
+              isConfirmed,
+              isPresent: Boolean(att?.presente),
+              isLeader: detailsSession.liderBancaId === ev.id,
+            };
+          })
+          .sort((a, b) => {
+            if (a.isConfirmed !== b.isConfirmed) return a.isConfirmed ? -1 : 1;
+            return a.name.localeCompare(b.name);
+          });
+
+        // Grupo 2: Avaliadores que confirmaram participação sem fazer parte da sincronização pela PCH
+        const extraConfirmedList = evalAttList
+          .filter((att) => !pchMatchedIds.has(att.userId || att.id) && (att.confirmadoPrevia || att.presente))
+          .map((att) => {
+            const uid = att.userId || att.id;
+            const profile = evaluatorProfileById[uid];
+            const fallbackName =
+              uid === user?.id
+                ? (user?.name || "Avaliador")
+                : (uid === detailsSession.liderBancaId && detailsSession.liderBancaName) || "Avaliador";
+            const initials = profile?.initials || fallbackName.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+            return {
+              id: uid,
+              name: profile?.name || fallbackName,
+              initials,
+              team: profile?.team || "Ramo IEEE",
+              isPresent: Boolean(att.presente),
+              isLeader: detailsSession.liderBancaId === uid,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        // Lista da Aba 2: Trainees com 3 status (Confirmado, Presente ou Falta)
+        const applicantByUserId = {};
+        dynamicApplicants.forEach((app) => {
+          if (app.userId) applicantByUserId[app.userId] = app;
+        });
+
+        const isCallDone = Boolean(detailsSession.attendanceFinalized || detailsSession.status === "concluida");
+        const detailsTrainees = (detailsSession.traineeAttList || [])
+          .map((t) => {
+            const app = applicantByUserId[t.userId];
+            const extra = extraTraineeProfiles[t.userId];
+            const name = app?.name || extra?.name || "Candidato";
+            const initials = app?.initials || extra?.initials || name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+            const team = app?.team || extra?.team || "Ramo IEEE";
+
+            let statusLabel = "Confirmado";
+            let statusVariant = "info";
+            if (isCallDone) {
+              if (t.presente) {
+                statusLabel = "Presente";
+                statusVariant = "success";
+              } else {
+                statusLabel = "Falta";
+                statusVariant = "error";
+              }
+            }
+
+            return {
+              id: t.userId,
+              name,
+              initials,
+              team,
+              statusLabel,
+              statusVariant,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        const totalEvaluatorsShown = pchEvaluatorsList.length + extraConfirmedList.length;
+        const confirmedPchCount = pchEvaluatorsList.filter((e) => e.isConfirmed).length;
+
+        return (
+          <Modal
+            open={Boolean(detailsSession)}
+            onClose={() => setSelectedSessionIdForDetails(null)}
+            title={`Detalhes — ${detailsSession.title || `Dinâmica ${detailsSession.date}`}`}
+            className="max-w-2xl"
+          >
+            <div className="flex flex-col gap-4 text-xs text-text-primary">
+              {/* Resumo rápido da sessão */}
+              <div className="rounded-xl border border-border/70 bg-background p-3.5 space-y-1">
+                <p className="font-bold text-text-primary">
+                  {detailsSession.date} • {detailsSession.time} • {detailsSession.location || detailsSession.local || "Sala a definir"}
+                </p>
+                <p className="text-text-secondary">
+                  Líder da Banca:{" "}
+                  <strong className="text-text-primary">
+                    {detailsSession.liderBancaName || "A definir na sala"}
+                  </strong>
+                </p>
+              </div>
+
+              {/* Abas do modal: Avaliadores e Trainees */}
+              <div className="flex items-center gap-2 border-b border-border/60 pb-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDetailsModalTab("evaluators")}
+                  className={`rounded-full px-4 py-2 text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                    detailsModalTab === "evaluators"
+                      ? "bg-primary text-white shadow-xs"
+                      : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                  }`}
+                >
+                  <span>Avaliadores</span>
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px]">
+                    {totalEvaluatorsShown}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDetailsModalTab("trainees")}
+                  className={`rounded-full px-4 py-2 text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                    detailsModalTab === "trainees"
+                      ? "bg-primary text-white shadow-xs"
+                      : "bg-surface-muted text-text-secondary hover:bg-border/60"
+                  }`}
+                >
+                  <span>Trainees</span>
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px]">
+                    {detailsTrainees.length}
+                  </span>
+                </button>
+              </div>
+
+              {/* Aba 1: Avaliadores */}
+              {detailsModalTab === "evaluators" && (
+                <div className="space-y-5">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-bold uppercase tracking-wider text-text-secondary">
+                        Sincronizados pela PCH ({pchEvaluatorsList.length})
+                      </h4>
+                      <span className="font-semibold text-text-secondary">
+                        {confirmedPchCount} confirmado(s)
+                      </span>
+                    </div>
+
+                    {pchEvaluatorsList.length > 0 ? (
+                      <div className="space-y-2">
+                        {pchEvaluatorsList.map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar initials={ev.initials} size="sm" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="font-bold text-text-primary truncate">{ev.name}</p>
+                                  {ev.isLeader && <Badge variant="primary">Líder</Badge>}
+                                </div>
+                                <p className="text-[11px] text-text-secondary truncate">{ev.team}</p>
+                              </div>
+                            </div>
+                            {ev.isConfirmed ? (
+                              <Badge variant="success">Confirmado</Badge>
+                            ) : (
+                              <Badge variant="warning">Em aguardo</Badge>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-border p-4 text-center text-text-secondary">
+                        Nenhum avaliador com horário sincronizado pela PCH nesta dinâmica.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Grupo 2: Confirmados fora da PCH (controle visual) */}
+                  <div className="space-y-2.5 pt-2 border-t border-border/60">
+                    <h4 className="font-bold uppercase tracking-wider text-text-secondary">
+                      Confirmados fora da PCH ({extraConfirmedList.length})
+                    </h4>
+
+                    {extraConfirmedList.length > 0 ? (
+                      <div className="space-y-2">
+                        {extraConfirmedList.map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar initials={ev.initials} size="sm" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="font-bold text-text-primary truncate">{ev.name}</p>
+                                  {ev.isLeader && <Badge variant="primary">Líder</Badge>}
+                                </div>
+                                <p className="text-[11px] text-text-secondary truncate">{ev.team}</p>
+                              </div>
+                            </div>
+                            <Badge variant="success">Confirmado</Badge>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-border p-4 text-center text-text-secondary">
+                        Nenhum avaliador fora da PCH confirmou participação nesta sessão.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Aba 2: Trainees */}
+              {detailsModalTab === "trainees" && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold uppercase tracking-wider text-text-secondary">
+                      Trainees nesta sessão ({detailsTrainees.length}/{detailsSession.maxLimit ?? detailsSession.maxVagas ?? detailsSession.availableSeats ?? 10})
+                    </h4>
+                  </div>
+
+                  {detailsTrainees.length > 0 ? (
+                    <div className="space-y-2">
+                      {detailsTrainees.map((tr) => (
+                        <div
+                          key={tr.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar initials={tr.initials} size="sm" />
+                            <div className="min-w-0">
+                              <p className="font-bold text-text-primary truncate">{tr.name}</p>
+                              <p className="text-[11px] text-text-secondary truncate">{getPseTeamOptionLabel(tr.team)}</p>
+                            </div>
+                          </div>
+                          <Badge variant={tr.statusVariant}>{tr.statusLabel}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-border p-4 text-center text-text-secondary">
+                      Nenhum trainee inscrito nesta dinâmica ainda.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
 
 
       <BottomNavigation items={navigationItems} />
