@@ -101,6 +101,7 @@ export function HomePage() {
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [latestApp, setLatestApp] = useState(null);
+  const [fetchError, setFetchError] = useState(false); // Diferencia erro de conexão de "sem inscrição"
 
   const memberEligibility = user?.role === 'membro'
     ? getEvaluatorEligibilityDetails(user?.semestreIngresso, activeSemester, user?.role)
@@ -130,6 +131,7 @@ export function HomePage() {
         }
       } catch (_err) {
         // console.error('[HomePage] Erro ao buscar última inscrição:', _err);
+        setFetchError(true); // Marca falha de rede/permissão para exibir aviso apropriado
       } finally {
         setLoading(false);
       }
@@ -139,6 +141,8 @@ export function HomePage() {
       setLoading(false);
       return;
     }
+
+    setFetchError(false);
 
     if (!activePse) {
       setProgressData(null);
@@ -251,6 +255,7 @@ export function HomePage() {
         }
       } catch (_err) {
         // console.error('[HomePage] Erro ao buscar progresso:', _err);
+        setFetchError(true); // Marca falha de rede/permissão para exibir aviso apropriado
       } finally {
         setLoading(false);
       }
@@ -422,15 +427,35 @@ export function HomePage() {
               )}
             </div>
           ) : (
-            <div className="rounded-2xl border border-border bg-white p-6 text-center">
-              <p className="text-sm font-semibold text-text-primary">
-                {activePse ? "Nenhuma inscrição ativa encontrada nesta edição." : "Nenhum processo seletivo ativo."}
-              </p>
-              <p className="text-xs text-text-secondary mt-1">
-                {activePse
-                  ? "As candidaturas e re-inscrições são realizadas diretamente pela página inicial de cadastro."
-                  : "Quando houver um PSE em andamento, seu progresso aparecerá aqui."}
-              </p>
+            <div className="rounded-2xl border border-border bg-white p-6 text-center flex flex-col items-center gap-3">
+              <div>
+                <p className="text-sm font-semibold text-text-primary">
+                  {fetchError
+                    ? "Não foi possível carregar seu progresso."
+                    : activePse
+                      ? "Não localizamos uma inscrição ativa sua nesta edição."
+                      : "Nenhum processo seletivo ativo."}
+                </p>
+                <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
+                  {fetchError
+                    ? "Verifique sua conexão com a internet e tente atualizar a página."
+                    : activePse
+                      ? "Se você acabou de se inscrever ou teve seu perfil atualizado, toque em atualizar; caso contrário, contate a gestão do Ramo."
+                      : "Quando houver um PSE em andamento, seu progresso aparecerá aqui."}
+                </p>
+              </div>
+
+              {/* Botão reutilizado para facilitar atualização no celular/PWA (sem depender da tecla F5) */}
+              {(fetchError || activePse) && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-[38px] px-4 py-2 text-xs"
+                  onClick={() => window.location.reload()}
+                >
+                  Atualizar página
+                </Button>
+              )}
             </div>
           )}
         </section>

@@ -10,11 +10,31 @@ import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
+import { Input } from "../../../components/ui/Input/Input";
 import { navigationItems } from "../../../app/config/navigation";
 import { formatEquipeDisplayName, getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
+import { listPchBySemester, getSessionPchSlotIds } from "../../../app/services/pchService";
 import { EvaluateCandidateModal } from "../components/EvaluateCandidateModal";
 import { useAuth } from "../../../app/auth/AuthContext";
+import { ROLES } from "../../../app/auth/roles";
+import { filterEvaluatorsBySearch, normalizeSearchText } from "../../../app/utils/evaluatorSearch";
+
+// DIDÁTICO: Organiza documentos de dynamic_evaluations no mapa { [candidateId]: { [evaluatorId]: evalData } }
+// Mantém compatibilidade automática com eventuais documentos legados que não possuam avaliadoPor.
+function groupEvaluationsByCandidate(docs) {
+  const map = {};
+  docs.forEach((docSnap) => {
+    const ed = docSnap.data();
+    if (!ed?.candidateId) return;
+    const evaluatorKey = ed.avaliadoPor || docSnap.id;
+    if (!map[ed.candidateId]) {
+      map[ed.candidateId] = {};
+    }
+    map[ed.candidateId][evaluatorKey] = ed;
+  });
+  return map;
+}
 
 function BackArrowIcon() {
   return (
@@ -34,6 +54,7 @@ export function DynamicExecutionPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const { user, activePse, activeSemester } = useAuth();
+  const currentUserId = user?.id || user?.uid;
 
   const [sessionInfo, setSessionInfo] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -45,6 +66,8 @@ export function DynamicExecutionPage() {
   // Lista de Candidatos e Lista de Avaliadores da Banca
   const [candidates, setCandidates] = useState([]);
   const [evaluators, setEvaluators] = useState([]);
+  const [evaluatorSearch, setEvaluatorSearch] = useState("");
+  const [myLiveAttendance, setMyLiveAttendance] = useState(undefined);
 
   // Líder da Banca do Dia (definido por quem clica no botão "Assumir Líder")
   const [sessionLeader, setSessionLeader] = useState(null);
@@ -54,6 +77,11 @@ export function DynamicExecutionPage() {
     { id: "group-a", name: "Grupo A", candidateIds: [], status: "em_andamento" },
     { id: "group-b", name: "Grupo B", candidateIds: [], status: "em_andamento" },
   ]);
+
+  // Modal de Avaliação individual e mapa isolado por candidato -> avaliador
+  const [evaluatingCandidate, setEvaluatingCandidate] = useState(null);
+  const [evaluations, setEvaluations] = useState({});
+  const [evalsPermissionError, setEvalsPermissionError] = useState(false);
 
   // Listener em tempo real para sincronizar a sessão entre todos os avaliadores
   useEffect(() => {
@@ -80,26 +108,74 @@ export function DynamicExecutionPage() {
         if (sessionData.currentStep) {
           setCurrentStep(sessionData.currentStep);
         }
+
+        // DIDÁTICO: Sincroniza a presença dos trainees em tempo real sem leituras extras
+        // (evita sobrescrever a edição local enquanto o Líder está marcando a chamada no Passo 1).
+        if (
+          Array.isArray(sessionData.presentCandidateIds) &&
+          (sessionData.currentStep !== 'chamada' || sessionData.liderBancaId !== currentUserId)
+        ) {
+          const presentCandidateSet = new Set(sessionData.presentCandidateIds);
+          setCandidates((prev) =>
+            prev.map((c) => ({ ...c, isPresent: presentCandidateSet.has(c.id) }))
+          );
+        }
       }
     });
 
     const evalsQ = query(collection(db, 'dynamic_evaluations'), where('sessionId', '==', id));
-    const unsubEvals = onSnapshot(evalsQ, (snap) => {
-      const evalsMap = {};
-      snap.docs.forEach((docSnap) => {
-        const ed = docSnap.data();
-        if (ed.candidateId) {
-          evalsMap[ed.candidateId] = ed;
+    const unsubEvals = onSnapshot(
+      evalsQ,
+      (snap) => {
+        setEvalsPermissionError(false);
+        setEvaluations(groupEvaluationsByCandidate(snap.docs));
+      },
+      (err) => {
+        console.warn("[DynamicExecution] Erro/bloqueio no listener em tempo real de notas:", err);
+        if (err?.code === "permission-denied") {
+          setEvalsPermissionError(true);
         }
-      });
-      setEvaluations((prev) => ({ ...prev, ...evalsMap }));
-    });
+      }
+    );
 
     return () => {
       unsub();
       unsubEvals();
     };
-  }, [id]);
+  }, [id, currentUserId]);
+
+  // DIDÁTICO: Ouve em tempo real apenas o documento de presença do avaliador logado (~1 leitura).
+  // Assim, se ele entrou atrasado e o Líder adicionou/confirmou presença, a tela de grupos desbloqueia sem precisar dar F5.
+  useEffect(() => {
+    if (!id || !currentUserId) return;
+    const attRef = doc(db, "dynamic_sessions", id, "attendance", currentUserId);
+    const unsubMyAtt = onSnapshot(attRef, (snap) => {
+      if (!snap.exists()) {
+        setMyLiveAttendance(null);
+        return;
+      }
+      const attData = snap.data();
+      setMyLiveAttendance(attData);
+
+      if (attData?.tipo === "evaluator") {
+        const isNowPresent = attData.presente === true;
+        setEvaluators((prev) =>
+          prev.map((e) =>
+            e.id === currentUserId
+              ? {
+                  ...e,
+                  isPresent: isNowPresent,
+                  inSessionCall: e.inSessionCall || isNowPresent || Boolean(attData.confirmadoPrevia),
+                  confirmadoPrevia: Boolean(attData.confirmadoPrevia ?? e.confirmadoPrevia),
+                }
+              : e
+          )
+        );
+      }
+    });
+
+    return () => unsubMyAtt();
+  }, [id, currentUserId]);
 
   // Carregar dados reais da sessão e candidatos da edição
   useEffect(() => {
@@ -164,8 +240,14 @@ export function DynamicExecutionPage() {
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
-            // Respeita a presença salva no Firestore se existir
-            const isPresentSaved = attendanceMap[att.userId] ? attendanceMap[att.userId].presente !== false : true;
+            // Respeita a presença sincronizada na sessão ou salva em attendance
+            const hasSavedPresentList =
+              Array.isArray(sessionData.presentCandidateIds) && sessionData.attendanceFinalized;
+            const isPresentSaved = hasSavedPresentList
+              ? sessionData.presentCandidateIds.includes(att.userId)
+              : attendanceMap[att.userId]
+                ? attendanceMap[att.userId].presente !== false
+                : true;
 
             return {
               id: att.userId, // Usando userId como id do candidato para avaliações
@@ -182,11 +264,18 @@ export function DynamicExecutionPage() {
         setCandidates(candidatesData);
 
         // Buscar avaliadores aptos (Admin, Gestor, Líder, Avaliador e Membros pós-carência +6m)
+        // e cruzar com a PCH do semestre para pré-montar apenas a chamada enxuta desta sessão
         const evalQ = query(
           collection(db, 'users'),
           where('cargo', 'in', ['gestor', 'avaliador', 'admin', 'lider', 'membro'])
         );
-        const evalSnap = await getDocs(evalQ);
+        const targetSemester = activeSemester || activePse?.edition;
+        const [evalSnap, pchByUserMap] = await Promise.all([
+          getDocs(evalQ),
+          targetSemester ? listPchBySemester(targetSemester).catch(() => ({})) : Promise.resolve({}),
+        ]);
+        const sessionSlots = getSessionPchSlotIds(sessionData);
+
         const evaluatorsData = evalSnap.docs
           .filter((d) => {
             const data = d.data();
@@ -197,31 +286,39 @@ export function DynamicExecutionPage() {
             const data = d.data();
             const nome = data.nome ?? 'Avaliador';
             const initials = nome.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-            const isPresentSaved = attendanceMap[d.id] ? attendanceMap[d.id].presente !== false : true;
+            const rawSavedAtt = attendanceMap[d.id];
+            const savedAtt = rawSavedAtt?.tipo === 'evaluator' ? rawSavedAtt : null;
+            const isLeader = sessionData.liderBancaId === d.id;
+            const userPchSlots = pchByUserMap[d.id] || [];
+            const isPchFree = sessionSlots.some((slot) => userPchSlots.includes(slot));
+            const confirmadoPrevia = Boolean(savedAtt?.confirmadoPrevia);
+            // DIDÁTICO: Apenas o Líder inicia Presente por padrão; membros da PCH e pré-confirmados começam como Falta até confirmarem presença na hora
+            const isPresentSaved = savedAtt ? savedAtt.presente === true : isLeader;
+            const inSessionCall = Boolean(isLeader || savedAtt || isPchFree);
             const rawTeam = (data.equipes ?? [])[0];
 
             return {
               id: d.id,
               name: nome,
+              role: data.cargo,
               team: rawTeam ? formatEquipeDisplayName(rawTeam) : 'Ramo IEEE',
               initials,
               isPresent: isPresentSaved,
+              isPchFree,
+              confirmadoPrevia,
+              inSessionCall,
+              addedManually: Boolean(
+                savedAtt && savedAtt.presente === true && !isPchFree && !savedAtt.confirmadoPrevia && !isLeader
+              ),
             };
           });
         setEvaluators(evaluatorsData);
 
-        // Buscar avaliações já salvas no Firestore para restaurar notas
+        // Buscar avaliações já salvas no Firestore para restaurar notas individuais por avaliador
         try {
           const evalsQ = query(collection(db, 'dynamic_evaluations'), where('sessionId', '==', id));
           const evalsSnap = await getDocs(evalsQ);
-          const evalsMap = {};
-          evalsSnap.docs.forEach(docSnap => {
-            const ed = docSnap.data();
-            if (ed.candidateId) {
-              evalsMap[ed.candidateId] = ed;
-            }
-          });
-          setEvaluations(evalsMap);
+          setEvaluations(groupEvaluationsByCandidate(evalsSnap.docs));
         } catch (evErr) {
           console.warn("[DynamicExecution] Aviso ao buscar avaliações prévias:", evErr);
         }
@@ -244,20 +341,32 @@ export function DynamicExecutionPage() {
   const [draggedCandidateId, setDraggedCandidateId] = useState(null);
   const [dragOverGroupId, setDragOverGroupId] = useState(null);
 
-  // Modal de Avaliação de candidato individual
-  const [evaluatingCandidate, setEvaluatingCandidate] = useState(null);
-  const [evaluations, setEvaluations] = useState({});
-
   const groupLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-  // Identificação do usuário logado e se é líder ou ausente
-  const currentUserId = user?.id || user?.uid;
+  // Identificação do usuário logado, liderança simplificada (+6m) e bloqueio em tempo real de ausentes
   const isUserLeader = sessionLeader?.id === currentUserId;
   const currentEvaluator = evaluators.find((e) => e.id === currentUserId);
-  const isCurrentEvaluatorAbsent = currentEvaluator ? currentEvaluator.isPresent === false : false;
+  const isEligibleLeader = Boolean(
+    user?.role &&
+    user.role !== ROLES.TRAINEE &&
+    isEligibleForEvaluator(user?.semestreIngresso, activeSemester, user?.role)
+  );
+  // Regra simplificada: qualquer integrante apto (+6 meses, Líder, Gestor ou Admin) pode assumir como Líder da Banca na sala
+  const isSessionConcluded =
+    sessionInfo?.status === "concluida" || currentStep === "concluido";
+  const canClaimLeadership =
+    !isSessionConcluded && (isUserLeader || (!loading && isEligibleLeader));
+  const isAttendanceFinalized = Boolean(sessionInfo?.attendanceFinalized);
+  const isCurrentEvaluatorAbsent = !isUserLeader && (
+    myLiveAttendance && myLiveAttendance.tipo === "evaluator"
+      ? myLiveAttendance.presente !== true
+      : (currentEvaluator ? currentEvaluator.isPresent === false : false)
+  );
 
   // Salva no Firestore quando alguém assume ou troca a liderança da banca
   const handleClaimLeadership = async () => {
+    if (!canClaimLeadership || isSessionConcluded) return;
+
     const isCurrentlyLeader = sessionLeader?.id === currentUserId;
     const newLeader = isCurrentlyLeader
       ? null
@@ -269,20 +378,53 @@ export function DynamicExecutionPage() {
 
     setSessionLeader(newLeader);
 
-    // DIDÁTICO: Quando o avaliador assume a liderança, garante que ele próprio esteja marcado como Presente
+    // DIDÁTICO: Quando o avaliador assume a liderança, garante presença imediata e entrada na chamada
     if (newLeader) {
       setEvaluators((prev) =>
-        prev.map((e) => (e.id === newLeader.id ? { ...e, isPresent: true } : e))
+        prev.map((e) =>
+          e.id === newLeader.id ? { ...e, isPresent: true, inSessionCall: true } : e
+        )
       );
     }
     try {
-      await updateDoc(doc(db, 'dynamic_sessions', id), {
-        liderBancaId: newLeader ? newLeader.id : null,
-        liderBancaName: newLeader ? newLeader.name : null,
-      });
+      const updates = [
+        updateDoc(doc(db, 'dynamic_sessions', id), {
+          liderBancaId: newLeader ? newLeader.id : null,
+          liderBancaName: newLeader ? newLeader.name : null,
+          ...(newLeader ? { presentEvaluatorIds: arrayUnion(newLeader.id) } : {}),
+        }),
+      ];
+      if (newLeader) {
+        updates.push(
+          setDoc(
+            doc(db, 'dynamic_sessions', id, 'attendance', newLeader.id),
+            {
+              userId: newLeader.id,
+              tipo: 'evaluator',
+              presente: true,
+              confirmadoPrevia: Boolean(currentEvaluator?.confirmadoPrevia),
+              registradoEm: new Date(),
+            },
+            { merge: true }
+          )
+        );
+      }
+      await Promise.all(updates);
     } catch (err) {
       console.error("[DynamicExecution] Erro ao salvar líder da banca:", err);
     }
+  };
+
+  // Adiciona na chamada um avaliador apto que compareceu sem ter horário marcado na PCH
+  const handleAddManualEvaluator = (evaluatorId) => {
+    setEvaluators((prev) =>
+      prev.map((e) =>
+        e.id === evaluatorId
+          ? { ...e, inSessionCall: true, isPresent: true, addedManually: true }
+          : e
+      )
+    );
+    setEvaluatorSearch("");
   };
 
   // Alterna presença dos candidatos na chamada
@@ -380,18 +522,23 @@ export function DynamicExecutionPage() {
             registradoEm: new Date(),
           })
         ),
-        ...evaluators.map((e) =>
-          setDoc(doc(db, `dynamic_sessions/${id}/attendance`, e.id), {
-            userId: e.id,
-            tipo: "evaluator",
-            presente: Boolean(e.isPresent),
-            registradoEm: new Date(),
-          })
-        ),
+        ...evaluators
+          .filter((e) => e.inSessionCall || e.isPresent)
+          .map((e) =>
+            setDoc(doc(db, `dynamic_sessions/${id}/attendance`, e.id), {
+              userId: e.id,
+              tipo: "evaluator",
+              presente: Boolean(e.isPresent),
+              confirmadoPrevia: Boolean(e.confirmadoPrevia),
+              registradoEm: new Date(),
+            })
+          ),
         updateDoc(doc(db, 'dynamic_sessions', id), {
           currentStep: 'grupos',
           attendanceFinalized: true,
           groups: newGroups,
+          presentCandidateIds: presentCandidates.map((c) => c.id),
+          presentEvaluatorIds: evaluators.filter((e) => e.isPresent).map((e) => e.id),
         })
       ]);
     } catch (err) {
@@ -401,7 +548,11 @@ export function DynamicExecutionPage() {
 
   // STEP 2: Sorteia candidatos presentes entre os grupos (1 grupo a cada 3 presentes)
   // Bloqueia re-sorteio se qualquer avaliação já foi feita
-  const hasAnyEvaluation = Object.keys(evaluations).length > 0;
+  const hasCandidateAnyEvaluation = (candidateId) =>
+    Boolean(evaluations[candidateId] && Object.keys(evaluations[candidateId]).length > 0);
+  const hasAnyEvaluation = Object.values(evaluations).some(
+    (byEvaluator) => byEvaluator && Object.keys(byEvaluator).length > 0
+  );
   const handleRandomizeGroups = async () => {
     if (hasAnyEvaluation) return;
     const presentCandidates = candidates.filter((c) => c.isPresent);
@@ -431,29 +582,35 @@ export function DynamicExecutionPage() {
     }
   };
 
-  // STEP 2: Mover candidato de grupo manualmente (funciona com N grupos)
-  const handleMoveCandidate = (candidateId, targetGroupId) => {
+  // STEP 2: Mover candidato de grupo manualmente (salva na hora para todos via onSnapshot)
+  const handleMoveCandidate = async (candidateId, targetGroupId) => {
     const sourceGroup = groups.find((g) => g.candidateIds.includes(candidateId));
     if (!sourceGroup || sourceGroup.id === targetGroupId) return;
     if (sourceGroup.candidateIds.length <= 1) return;
 
-    const sourceHasEvals = sourceGroup.candidateIds.some((cId) => Boolean(evaluations[cId]));
+    const sourceHasEvals = sourceGroup.candidateIds.some((cId) => hasCandidateAnyEvaluation(cId));
     const targetGroup = groups.find((g) => g.id === targetGroupId);
-    const targetHasEvals = targetGroup?.candidateIds.some((cId) => Boolean(evaluations[cId]));
+    const targetHasEvals = targetGroup?.candidateIds.some((cId) => hasCandidateAnyEvaluation(cId));
     if (sourceHasEvals || targetHasEvals) return;
     if (sourceGroup.status === 'finalizado' || targetGroup?.status === 'finalizado') return;
 
-    setGroups((prev) =>
-      prev.map((g) => {
-        if (g.id === targetGroupId) {
-          return { ...g, candidateIds: [...g.candidateIds, candidateId] };
-        }
-        if (g.id === sourceGroup.id) {
-          return { ...g, candidateIds: g.candidateIds.filter((id) => id !== candidateId) };
-        }
-        return g;
-      })
-    );
+    const updatedGroups = groups.map((g) => {
+      if (g.id === targetGroupId) {
+        return { ...g, candidateIds: [...g.candidateIds, candidateId] };
+      }
+      if (g.id === sourceGroup.id) {
+        return { ...g, candidateIds: g.candidateIds.filter((cid) => cid !== candidateId) };
+      }
+      return g;
+    });
+
+    setGroups(updatedGroups);
+
+    try {
+      await updateDoc(doc(db, 'dynamic_sessions', id), { groups: updatedGroups });
+    } catch (err) {
+      console.error("[DynamicExecution] Erro ao mover candidato de grupo no Firestore:", err);
+    }
   };
 
   // Drag handlers — Pointer Events API (funciona em mouse E touch/mobile)
@@ -527,31 +684,56 @@ export function DynamicExecutionPage() {
   // Verifica se um candidato pode ser arrastado (grupo sem avaliações e não finalizado)
   const canDragFromGroup = (group) => {
     if (group.status === 'finalizado') return false;
-    if (group.candidateIds.some((cId) => Boolean(evaluations[cId]))) return false;
+    if (group.candidateIds.some((cId) => hasCandidateAnyEvaluation(cId))) return false;
     if (group.candidateIds.length <= 1) return false;
     return true;
   };
 
-  // Salvar avaliação de um candidato no estado e no Firestore
+  // Salvar avaliação individual deste avaliador no estado e no Firestore (sem sobrescrever colegas)
   const handleSaveEvaluation = async ({ candidateId, evaluation }) => {
-    setEvaluations((prev) => ({ ...prev, [candidateId]: evaluation }));
+    if (!currentUserId || !candidateId) return;
+
+    const previousEval = evaluations[candidateId]?.[currentUserId];
+    const payload = {
+      ...evaluation,
+      sessionId: id,
+      candidateId,
+      edition: String(activePse?.edition || ''),
+      avaliadoPor: currentUserId,
+      avaliadorNome: user?.name || 'Membro da Banca',
+      salvoEm: new Date(),
+    };
+
+    setEvaluations((prev) => ({
+      ...prev,
+      [candidateId]: {
+        ...(prev[candidateId] || {}),
+        [currentUserId]: payload,
+      },
+    }));
+
     try {
-      const evalDocId = `${id}_${candidateId}`;
-      await setDoc(doc(db, 'dynamic_evaluations', evalDocId), {
-        ...evaluation,
-        sessionId: id,
-        candidateId,
-        edition: String(activePse?.edition || ''),
-        avaliadoPor: user?.id || user?.uid,
-        salvoEm: new Date(),
-      }, { merge: true });
+      const evalDocId = `${id}_${candidateId}_${currentUserId}`;
+      await setDoc(doc(db, 'dynamic_evaluations', evalDocId), payload, { merge: true });
     } catch (err) {
       console.error("[DynamicExecution] Erro ao salvar avaliação no Firestore:", err);
+      // Reverte estado local caso o Firestore rejeite (ex.: membro sem semestreIngressoIndex)
+      setEvaluations((prev) => {
+        const currentForCandidate = { ...(prev[candidateId] || {}) };
+        if (previousEval) {
+          currentForCandidate[currentUserId] = previousEval;
+        } else {
+          delete currentForCandidate[currentUserId];
+        }
+        return { ...prev, [candidateId]: currentForCandidate };
+      });
+      alert("Não foi possível salvar sua avaliação no banco. Verifique se o usuário possui permissão de banca (+6m / semestreIngressoIndex) e tente novamente.");
     }
   };
 
-  // Finalizar avaliação de um grupo
+  // Finalizar avaliação de um grupo (exclusivo do Líder ativo após todos avaliarem)
   const handleFinalizeGroup = async (groupId) => {
+    if (!isUserLeader) return;
     const targetGroup = groups.find((g) => g.id === groupId);
     const presentInGroup = (targetGroup?.candidateIds || []).filter((cId) => {
       const c = candidates.find((cand) => cand.id === cId);
@@ -572,8 +754,9 @@ export function DynamicExecutionPage() {
     }
   };
 
-  // Finalizar Dinâmica do Dia Master
+  // Finalizar Dinâmica do Dia Master (exclusivo do Líder ativo)
   const handleFinalizeMasterDynamic = async () => {
+    if (!isUserLeader) return;
     setCurrentStep("concluido");
     try {
       await updateDoc(doc(db, 'dynamic_sessions', id), {
@@ -635,17 +818,55 @@ export function DynamicExecutionPage() {
     }
   };
 
-  // DIDÁTICO: Um grupo só é considerado totalmente avaliado se todos os membros PRESENTES foram avaliados
+  // DIDÁTICO: Lista oficial dos avaliadores presentes nesta sessão (sincronizada pelo onSnapshot da sessão)
+  const presentEvaluatorIds = Array.isArray(sessionInfo?.presentEvaluatorIds)
+    ? sessionInfo.presentEvaluatorIds
+    : evaluators.filter((e) => e.isPresent).map((e) => e.id);
+
+  // Retorna os nomes dos avaliadores presentes que ainda não lançaram nota para algum candidato presente do grupo
+  const getGroupPendingEvaluatorNames = (group) => {
+    const presentMembers = group.candidateIds.filter((cId) => {
+      const c = candidates.find((cand) => cand.id === cId);
+      return c ? c.isPresent : false;
+    });
+    if (presentMembers.length === 0 || presentEvaluatorIds.length === 0) return [];
+
+    const missingIds = new Set();
+    presentMembers.forEach((cId) => {
+      const byEval = evaluations[cId] || {};
+      presentEvaluatorIds.forEach((evId) => {
+        if (!byEval[evId]) missingIds.add(evId);
+      });
+    });
+
+    return Array.from(missingIds).map((evId) => {
+      const ev = evaluators.find((e) => e.id === evId);
+      return ev ? ev.name : 'Avaliador';
+    });
+  };
+
+  // DIDÁTICO: Um grupo só é considerado totalmente avaliado quando TODOS os avaliadores presentes avaliaram TODOS os candidatos presentes
   const isGroupFullyEvaluated = (group) => {
-    const presentMembers = group.candidateIds.filter((id) => {
-      const c = candidates.find((cand) => cand.id === id);
+    const presentMembers = group.candidateIds.filter((cId) => {
+      const c = candidates.find((cand) => cand.id === cId);
       return c ? c.isPresent : false;
     });
     if (presentMembers.length === 0) return true;
-    return presentMembers.every((id) => Boolean(evaluations[id]));
+    if (presentEvaluatorIds.length === 0) return false;
+    return getGroupPendingEvaluatorNames(group).length === 0;
   };
 
   const allGroupsFinalized = groups.length > 0 && groups.every((g) => g.status === "finalizado");
+  // Lista enxuta exibida na chamada (Líder, PCH, pré-confirmados ou adicionados na mão) e filtro inteligente por nome/parecidos
+  const visibleEvaluators = evaluators.filter((e) => e.inSessionCall);
+  const normalizedEvaluatorSearch = normalizeSearchText(evaluatorSearch);
+  const extraEvaluatorMatches = normalizedEvaluatorSearch
+    ? filterEvaluatorsBySearch(
+        evaluators.filter((e) => !e.inSessionCall),
+        normalizedEvaluatorSearch,
+        8
+      )
+    : [];
 
   return (
     <main className="min-h-screen bg-background pb-28">
@@ -667,13 +888,21 @@ export function DynamicExecutionPage() {
         </div>
 
         {/* Banner de Informações da Sessão */}
-        <Card className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-primary/30 bg-primary-light/30 py-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Badge variant="primary">{sessionInfo?.status === "em_andamento" ? "Ao Vivo" : "Em Andamento"}</Badge>
-              <span className="text-xs font-bold text-text-secondary">#Sessão {id}</span>
+        <Card className="min-w-0 overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-primary/30 bg-primary-light/30 py-4">
+          <div className="min-w-0 flex-1 w-full">
+            <div className="flex items-center gap-2 min-w-0">
+              <Badge variant={isSessionConcluded ? "success" : "primary"} className="shrink-0">
+                {isSessionConcluded
+                  ? "Concluída"
+                  : sessionInfo?.status === "em_andamento"
+                    ? "Ao Vivo"
+                    : "Em Andamento"}
+              </Badge>
+              <span className="text-xs font-bold text-text-secondary truncate min-w-0" title={`#Sessão ${id}`}>
+                #Sessão {id}
+              </span>
             </div>
-            <h2 className="text-xl font-bold text-text-primary mt-1">
+            <h2 className="text-lg sm:text-xl font-bold text-text-primary mt-1">
               {sessionInfo?.title || `Dinâmica ${sessionInfo?.date || ''}`} • {sessionInfo?.time || `${sessionInfo?.horaInicio || ''} - ${sessionInfo?.horaFim || ''}`}
             </h2>
             <p className="text-xs text-text-secondary mt-0.5">
@@ -681,15 +910,31 @@ export function DynamicExecutionPage() {
             </p>
           </div>
 
-          {/* Stepper Clicável dos Passos */}
-          <div className="flex items-center gap-2 text-xs font-bold">
+          {/* Stepper dos Passos: trava o Passo 2 enquanto não finalizar chamada e bloqueia tudo após concluída */}
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold shrink-0">
             <button
               type="button"
-              onClick={() => setCurrentStep("chamada")}
-              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${currentStep === 'chamada'
+              disabled={isSessionConcluded || !isUserLeader || !isAttendanceFinalized}
+              onClick={async () => {
+                if (isSessionConcluded || !isUserLeader || !isAttendanceFinalized) return;
+                setCurrentStep("chamada");
+                try {
+                  await updateDoc(doc(db, "dynamic_sessions", id), { currentStep: "chamada" });
+                } catch (err) {
+                  console.error("[DynamicExecution] Erro ao voltar para chamada:", err);
+                }
+              }}
+              title={
+                isSessionConcluded
+                  ? "Dinâmica já encerrada"
+                  : !isUserLeader
+                    ? "Apenas o Líder da Banca conduz a mudança de etapas"
+                    : ""
+              }
+              className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all duration-200 ${currentStep === 'chamada'
                 ? 'bg-primary text-white shadow-xs'
-                : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
-                }`}
+                : 'bg-white text-text-secondary'
+                } ${!isSessionConcluded && isUserLeader && isAttendanceFinalized ? 'cursor-pointer hover:bg-white/80 hover:text-text-primary' : 'cursor-default'}`}
             >
               1. Chamada
             </button>
@@ -698,11 +943,31 @@ export function DynamicExecutionPage() {
 
             <button
               type="button"
-              onClick={() => setCurrentStep("grupos")}
-              className={`px-3 py-1.5 rounded-full cursor-pointer transition-all duration-200 ${currentStep === 'grupos'
+              disabled={isSessionConcluded || !isUserLeader || !isAttendanceFinalized}
+              onClick={async () => {
+                if (isSessionConcluded || !isUserLeader || !isAttendanceFinalized) return;
+                setCurrentStep("grupos");
+                try {
+                  await updateDoc(doc(db, "dynamic_sessions", id), { currentStep: "grupos" });
+                } catch (err) {
+                  console.error("[DynamicExecution] Erro ao avançar para grupos:", err);
+                }
+              }}
+              title={
+                isSessionConcluded
+                  ? "Dinâmica já encerrada"
+                  : !isAttendanceFinalized
+                    ? "Finalize a Chamada (Passo 1) primeiro para liberar os Grupos"
+                    : !isUserLeader
+                      ? "Apenas o Líder da Banca conduz a mudança de etapas"
+                      : ""
+              }
+              className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all duration-200 ${currentStep === 'grupos'
                 ? 'bg-primary text-white shadow-xs'
-                : 'bg-white text-text-secondary hover:bg-white/80 hover:text-text-primary'
-                }`}
+                : 'bg-white text-text-secondary'
+                } ${!isSessionConcluded && isUserLeader && isAttendanceFinalized
+                  ? 'cursor-pointer hover:bg-white/80 hover:text-text-primary'
+                  : 'opacity-50 cursor-not-allowed'}`}
             >
               2. Grupos & Avaliação
             </button>
@@ -712,7 +977,27 @@ export function DynamicExecutionPage() {
         {/* Banner do Líder da Banca */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 py-3 border-slate-200 bg-slate-50">
           <div>
-            {sessionLeader ? (
+            {isSessionConcluded ? (
+              sessionLeader ? (
+                <>
+                  <p className="text-xs font-bold text-slate-900">
+                    Líder da Sala: <span className="text-primary">{sessionLeader.name}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Sessão encerrada — liderança registrada apenas para histórico.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-bold text-slate-900">
+                    Nenhum Líder registrado nesta sessão.
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Sessão encerrada — não aceita mais alterações de liderança.
+                  </p>
+                </>
+              )
+            ) : sessionLeader ? (
               <>
                 <p className="text-xs font-bold text-slate-900">
                   Líder da Sala Ativo: <span className="text-primary">{sessionLeader.name}</span>
@@ -733,13 +1018,18 @@ export function DynamicExecutionPage() {
             )}
           </div>
 
-          <Button
-            variant={sessionLeader ? "secondary" : "primary"}
-            onClick={handleClaimLeadership}
-            className="shrink-0 text-xs"
-          >
-            {sessionLeader ? "Reivindicar / Trocar Líder" : "Assumir Líder da Banca"}
-          </Button>
+          {!isSessionConcluded && (
+            <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+              <Button
+                variant={sessionLeader ? "secondary" : "primary"}
+                onClick={handleClaimLeadership}
+                disabled={!canClaimLeadership}
+                className="shrink-0 text-xs"
+              >
+                {sessionLeader ? "Reivindicar / Trocar Líder" : "Assumir Líder da Banca"}
+              </Button>
+            </div>
+          )}
         </Card>
 
         {/* PASSO 1: CHAMADA DE PRESENÇA (EXCLUSIVA PARA O LÍDER DA BANCA) */}
@@ -777,19 +1067,19 @@ export function DynamicExecutionPage() {
                 </div>
 
                 {/* Alternador de Abas de Chamada */}
-                <div className="flex items-center gap-2 border-b border-border/40 pb-2">
+                <div className="flex flex-wrap items-center gap-2 border-b border-border/40 pb-2">
                   <button
                     type="button"
                     onClick={() => setAttendanceSubTab("trainees")}
                     className={`
-                      rounded-full px-4 py-2 text-xs font-bold transition-all duration-200 flex items-center gap-2 cursor-pointer
+                      rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap transition-all duration-200 flex items-center gap-2 cursor-pointer
                       ${attendanceSubTab === "trainees"
                         ? "bg-primary text-white shadow-xs"
                         : "bg-surface-muted text-text-secondary hover:bg-border/60"}
                     `}
                   >
                     <span>Trainees Candidatos</span>
-                    <Badge variant={attendanceSubTab === "trainees" ? "secondary" : "primary"}>
+                    <Badge variant={attendanceSubTab === "trainees" ? "secondary" : "primary"} className="!px-2 !py-0.5">
                       {candidates.filter(c => c.isPresent).length}/{candidates.length}
                     </Badge>
                   </button>
@@ -798,42 +1088,42 @@ export function DynamicExecutionPage() {
                     type="button"
                     onClick={() => setAttendanceSubTab("evaluators")}
                     className={`
-                      rounded-full px-4 py-2 text-xs font-bold transition-all duration-200 flex items-center gap-2 cursor-pointer
+                      rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap transition-all duration-200 flex items-center gap-2 cursor-pointer
                       ${attendanceSubTab === "evaluators"
                         ? "bg-primary text-white shadow-xs"
                         : "bg-surface-muted text-text-secondary hover:bg-border/60"}
                     `}
                   >
                     <span>Banca / Avaliadores</span>
-                    <Badge variant={attendanceSubTab === "evaluators" ? "secondary" : "primary"}>
-                      {evaluators.filter(e => e.isPresent).length}/{evaluators.length}
+                    <Badge variant={attendanceSubTab === "evaluators" ? "secondary" : "primary"} className="!px-2 !py-0.5">
+                      {visibleEvaluators.filter(e => e.isPresent).length}/{visibleEvaluators.length}
                     </Badge>
                   </button>
                 </div>
 
                 {/* LISTA 1: CHAMADA DOS TRAINEES */}
                 {attendanceSubTab === "trainees" && (
-                  <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                  <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                     {candidates.map((c) => (
                       <div
                         key={c.id}
                         onClick={() => toggleCandidatePresence(c.id)}
                         className={`
-                      flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all duration-200
-                      ${c.isPresent ? 'border-success bg-success-light/30 shadow-xs' : 'border-danger/40 bg-danger-light/20 opacity-70'}
+                      min-w-0 overflow-hidden flex items-center justify-between gap-3 p-4 rounded-2xl border cursor-pointer transition-all duration-200
+                      ${c.isPresent ? 'border-success bg-success-light/30 shadow-xs' : 'border-error/40 bg-error-light/20 opacity-75'}
                     `}
                       >
-                        <div className="flex items-center gap-3">
-                          <Avatar initials={c.initials} size="sm" />
-                          <div>
-                            <p className="font-bold text-text-primary text-sm">{c.name}</p>
-                            <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(c.team)}</p>
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <Avatar initials={c.initials} size="sm" className="shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-text-primary text-sm truncate">{c.name}</p>
+                            <p className="text-xs text-text-secondary truncate">{getPseTeamOptionLabel(c.team)}</p>
                           </div>
                         </div>
                         {c.isPresent ? (
-                          <Badge variant="success">Presente</Badge>
+                          <Badge variant="success" className="shrink-0 whitespace-nowrap !px-2.5 !py-1">Presente</Badge>
                         ) : (
-                          <Badge variant="danger">Falta</Badge>
+                          <Badge variant="error" className="shrink-0 whitespace-nowrap !px-2.5 !py-1">Falta</Badge>
                         )}
                       </div>
                     ))}
@@ -844,53 +1134,103 @@ export function DynamicExecutionPage() {
                 {attendanceSubTab === "evaluators" && (
                   <div className="space-y-3">
                     <div className="rounded-xl bg-slate-100 p-3 border border-slate-200 text-xs text-slate-700">
-                      <strong>Importante:</strong> Se algum avaliador faltar, marque <strong>Falta</strong>. O sistema removerá automaticamente as notas pendentes dele para que a dinâmica não fique travada.
+                      <strong>Importante:</strong> Apenas avaliadores com horário na PCH ou interesse prévio aparecem por padrão. Se alguém faltar, marque <strong>Falta</strong>; se outro membro apto chegar na hora, adicione pela busca abaixo.
                     </div>
 
-                    <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
-                      {[...evaluators]
+                    {/* Busca em memória para adicionar avaliadores aptos que vieram fora da PCH */}
+                    <div className="rounded-xl border border-border/70 bg-background p-3 space-y-2.5">
+                      <label className="block text-xs font-bold text-text-primary">
+                        Adicionar avaliador fora da PCH
+                      </label>
+                      <Input
+                        type="text"
+                        value={evaluatorSearch}
+                        onChange={(ev) => setEvaluatorSearch(ev.target.value)}
+                        placeholder="Adicionar avaliador fora da PCH (nome ou equipe)..."
+                        className="!min-h-[42px] !py-2 text-xs"
+                      />
+                      {normalizedEvaluatorSearch && (
+                        extraEvaluatorMatches.length > 0 ? (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {extraEvaluatorMatches.map((match) => (
+                              <Button
+                                key={match.id}
+                                type="button"
+                                variant="secondary"
+                                className="text-xs !min-h-[36px] !py-1.5 !px-3"
+                                onClick={() => handleAddManualEvaluator(match.id)}
+                              >
+                                + {match.name} ({match.team})
+                              </Button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-text-secondary">
+                            Nenhum avaliador apto fora desta chamada encontrado para "{evaluatorSearch}".
+                          </p>
+                        )
+                      )}
+                    </div>
+
+                    {visibleEvaluators.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-border p-6 text-center text-xs text-text-secondary">
+                        Nenhum avaliador com PCH ou pré-confirmação vinculado a este horário ainda. Use a busca acima para adicionar avaliadores manualmente.
+                      </div>
+                    ) : (
+                    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                      {[...visibleEvaluators]
                         .sort((a, b) => {
                           if (a.id === sessionLeader?.id) return -1;
                           if (b.id === sessionLeader?.id) return 1;
                           if (a.id === currentUserId) return -1;
                           if (b.id === currentUserId) return 1;
-                          return 0;
+                          if (a.isPchFree !== b.isPchFree) return a.isPchFree ? -1 : 1;
+                          if (a.confirmadoPrevia !== b.confirmadoPrevia) return a.confirmadoPrevia ? -1 : 1;
+                          return a.name.localeCompare(b.name);
                         })
                         .map((e) => (
                         <div
                           key={e.id}
                           onClick={() => toggleEvaluatorPresence(e.id)}
                           className={`
-                        flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all duration-200
-                        ${e.isPresent ? 'border-emerald-500 bg-emerald-50/60 shadow-xs' : 'border-danger/40 bg-danger-light/20 opacity-70'}
+                        min-w-0 overflow-hidden flex items-start justify-between gap-3 p-4 rounded-2xl border cursor-pointer transition-all duration-200
+                        ${e.isPresent ? 'border-emerald-500 bg-emerald-50/60 shadow-xs' : 'border-error/40 bg-error-light/20 opacity-75'}
                         ${e.id === sessionLeader?.id ? 'ring-2 ring-primary/50 !border-primary bg-primary-light/20' : ''}
                       `}
                         >
-                          <div className="flex items-center gap-3">
-                            <Avatar initials={e.initials} size="sm" />
-                            <div>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <p className="font-bold text-text-primary text-sm">{e.name}</p>
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <Avatar initials={e.initials} size="sm" className="shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-bold text-text-primary text-sm truncate">{e.name}</p>
+                              <p className="text-xs text-text-secondary truncate mt-0.5">Banca • {e.team}</p>
+                              <div className="flex items-center gap-1 flex-wrap mt-1.5">
                                 {e.id === sessionLeader?.id && (
-                                  <Badge variant="primary">
+                                  <Badge variant="primary" className="!px-2 !py-0.5 text-[11px]">
                                     {e.id === currentUserId ? "Líder (Você)" : "Líder"}
                                   </Badge>
                                 )}
                                 {e.id !== sessionLeader?.id && e.id === currentUserId && (
-                                  <Badge variant="info">Você</Badge>
+                                  <Badge variant="info" className="!px-2 !py-0.5 text-[11px]">Você</Badge>
+                                )}
+                                {e.isPchFree && <Badge variant="info" className="!px-2 !py-0.5 text-[11px]">PCH</Badge>}
+                                {!e.isPchFree && e.confirmadoPrevia && (
+                                  <Badge variant="primary" className="!px-2 !py-0.5 text-[11px]">Pré-confirmado</Badge>
+                                )}
+                                {!e.isPchFree && !e.confirmadoPrevia && e.addedManually && (
+                                  <Badge variant="warning" className="!px-2 !py-0.5 text-[11px]">Adicionado</Badge>
                                 )}
                               </div>
-                              <p className="text-xs text-text-secondary">Banca • {e.team}</p>
                             </div>
                           </div>
                           {e.isPresent ? (
-                            <Badge variant="success" className="bg-emerald-100 text-emerald-800 border-emerald-300">Presente</Badge>
+                            <Badge variant="success" className="shrink-0 whitespace-nowrap !px-2.5 !py-1 bg-emerald-100 text-emerald-800 border-emerald-300">Presente</Badge>
                           ) : (
-                            <Badge variant="danger">Falta</Badge>
+                            <Badge variant="error" className="shrink-0 whitespace-nowrap !px-2.5 !py-1">Falta</Badge>
                           )}
                         </div>
                       ))}
                     </div>
+                    )}
                   </div>
                 )}
               </>
@@ -916,12 +1256,18 @@ export function DynamicExecutionPage() {
           ) : (
             <div className="flex flex-col gap-4">
 
+              {evalsPermissionError && (
+                <div className="rounded-xl border border-warning/60 bg-warning-light/40 p-3 text-xs text-text-primary">
+                  <strong>Aviso de sincronização:</strong> O Firestore bloqueou a leitura em tempo real das notas para esta conta (<code>permission-denied</code>). Se ela for de um membro (+6m), confira se o campo numérico <code>semestreIngressoIndex</code> está preenchido no documento do usuário.
+                </div>
+              )}
+
               {/* Barra de Controles Gerais dos Grupos */}
               <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-4">
                 <div>
                   <h3 className="text-lg font-bold text-text-primary">Passo 2: Formação e Avaliação dos Grupos</h3>
                   <p className="text-xs text-text-secondary mt-0.5">
-                    Trainees presentes: {candidates.filter((c) => c.isPresent).length} • Avaliadores presentes: {evaluators.filter((e) => e.isPresent).length}
+                    Trainees presentes: {candidates.filter((c) => c.isPresent).length} • Avaliadores presentes: {presentEvaluatorIds.length}
                   </p>
                 </div>
 
@@ -959,6 +1305,7 @@ export function DynamicExecutionPage() {
                   // DIDÁTICO: Apenas membros PRESENTES são exibidos como integrantes ativos do grupo
                   const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id) && c.isPresent);
                   const isFinalized = group.status === "finalizado";
+                  const pendingEvaluatorNames = getGroupPendingEvaluatorNames(group);
                   const isFullyEvaluated = isGroupFullyEvaluated(group);
                   const isEvaluatingThisGroup = evaluatingGroupId === group.id;
                   const isCollapsed = collapsedGroupIds.has(group.id);
@@ -1012,13 +1359,13 @@ export function DynamicExecutionPage() {
                         </div>
 
                         {/* Badge de status ao lado direito do header */}
-                        {isFinalized && (
+                        {isFinalized && isUserLeader && (
                           <Button
                             variant="secondary"
                             onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
                             className="text-xs"
                           >
-                            {isEvaluatingThisGroup ? "Fechar Notas" : "Ver / Editar Notas"}
+                            {isEvaluatingThisGroup ? "Fechar Notas" : "Editar Minhas Notas"}
                           </Button>
                         )}
                       </div>
@@ -1037,19 +1384,24 @@ export function DynamicExecutionPage() {
                               </div>
                             )}
                             {groupMembers.map((member) => {
-                              const evalData = evaluations[member.id];
+                              const memberEvals = evaluations[member.id] || {};
+                              const myEvalData = currentUserId ? memberEvals[currentUserId] : null;
+                              const completedPresentCount = presentEvaluatorIds.filter(
+                                (evId) => Boolean(memberEvals[evId])
+                              ).length;
+                              const totalPresentEvaluators = presentEvaluatorIds.length;
                               const isBeingDragged = draggedCandidateId === member.id;
 
                               return (
                                 <div
                                   key={member.id}
                                   className={`
-                                  flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-3
+                                  flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3
                                   transition-all duration-200
                                   ${isBeingDragged ? 'opacity-40 scale-95' : ''}
                                 `}
                                 >
-                                  <div className="flex items-center gap-3">
+                                  <div className="flex items-center gap-3 min-w-0">
                                     {/* Grip handle de arrastar — apenas este elemento inicia o drag */}
                                     {draggable && (
                                       <span
@@ -1063,24 +1415,29 @@ export function DynamicExecutionPage() {
                                     )}
                                     <Avatar initials={member.initials} size="sm" />
                                     <div>
-                                      <div className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap">
                                         <p className="font-bold text-text-primary text-sm">{member.name}</p>
-                                        {evalData ? (
-                                          <Badge variant="success">Nota: {evalData.notaFinal ?? evalData.finalScore}</Badge>
+                                        {myEvalData ? (
+                                          <Badge variant="success">Sua nota: {myEvalData.notaFinal ?? myEvalData.finalScore}</Badge>
                                         ) : null}
+                                        {totalPresentEvaluators > 0 && (
+                                          <Badge variant={completedPresentCount >= totalPresentEvaluators ? "success" : "info"}>
+                                            Avaliações: {completedPresentCount}/{totalPresentEvaluators}
+                                          </Badge>
+                                        )}
                                       </div>
                                       <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(member.team)}</p>
                                     </div>
                                   </div>
 
-                                  {/* Botão de avaliar individual (aparece no modo avaliação) */}
-                                  {isEvaluatingThisGroup && (
+                                  {/* Botão individual visível diretamente para o avaliador lançar/editar sua nota */}
+                                  {(!isFinalized || isEvaluatingThisGroup) && (
                                     <Button
-                                      variant={evalData ? "secondary" : "primary"}
+                                      variant={myEvalData ? "secondary" : "primary"}
                                       onClick={() => setEvaluatingCandidate(member)}
                                       className="shrink-0 text-xs"
                                     >
-                                      {evalData ? "Editar Nota" : "Avaliar Candidato"}
+                                      {myEvalData ? "Editar Minha Nota" : "Avaliar Candidato"}
                                     </Button>
                                   )}
                                 </div>
@@ -1095,25 +1452,26 @@ export function DynamicExecutionPage() {
                             </div>
                           )}
 
-                          {/* Footer do grupo: Avaliar + Finalizar */}
+                          {/* Footer do grupo: indica pendências individuais e libera finalização para o Líder após todos avaliarem */}
                           {!isFinalized && (
-                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3 border-t border-border/60 mt-1">
-                              <Button
-                                variant={isEvaluatingThisGroup ? "secondary" : "primary"}
-                                onClick={() => setEvaluatingGroupId(isEvaluatingThisGroup ? null : group.id)}
-                                className="text-xs flex-1"
-                              >
-                                {isEvaluatingThisGroup ? "Fechar Painel" : `Avaliar ${group.name}`}
-                              </Button>
+                            <div className="flex flex-col gap-2 pt-3 border-t border-border/60 mt-1">
+                              {pendingEvaluatorNames.length > 0 && (
+                                <p className="text-xs text-text-secondary">
+                                  Aguardando avaliação de:{" "}
+                                  <strong className="text-text-primary">{pendingEvaluatorNames.join(", ")}</strong>
+                                </p>
+                              )}
 
-                              <Button
-                                variant="success"
-                                disabled={!isFullyEvaluated}
-                                onClick={() => handleFinalizeGroup(group.id)}
-                                className="text-xs flex-1"
-                              >
-                                Finalizar {group.name}
-                              </Button>
+                              {isUserLeader && (
+                                <Button
+                                  variant="success"
+                                  disabled={!isFullyEvaluated}
+                                  onClick={() => handleFinalizeGroup(group.id)}
+                                  className="text-xs w-full sm:w-auto sm:self-end"
+                                >
+                                  Finalizar {group.name}
+                                </Button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1130,11 +1488,17 @@ export function DynamicExecutionPage() {
                     Todos os grupos foram avaliados e finalizados com sucesso!
                   </h3>
                   <p className="text-xs text-emerald-700 mb-4 max-w-md mx-auto">
-                    As notas e presenças de toda a banca avaliadora estão prontas para serem consolidadas no sistema.
+                    As notas individuais de toda a banca avaliadora estão prontas para serem consolidadas no sistema.
                   </p>
-                  <Button variant="primary" className="mx-auto text-base px-6 py-3" onClick={handleFinalizeMasterDynamic}>
-                    Encerrar e Salvar Dinâmica do Dia
-                  </Button>
+                  {isUserLeader ? (
+                    <Button variant="primary" className="mx-auto text-base px-6 py-3" onClick={handleFinalizeMasterDynamic}>
+                      Encerrar e Salvar Dinâmica do Dia
+                    </Button>
+                  ) : (
+                    <p className="text-xs font-bold text-emerald-800">
+                      Aguardando o Líder da Banca encerrar a dinâmica do dia.
+                    </p>
+                  )}
                 </Card>
               ) : null}
 
@@ -1155,7 +1519,7 @@ export function DynamicExecutionPage() {
           </Card>
         )}
 
-        {/* Modal de Avaliação do Candidato */}
+        {/* Modal de Avaliação do Candidato (exclusivo da nota do avaliador logado) */}
         <EvaluateCandidateModal
           isOpen={Boolean(evaluatingCandidate)}
           onClose={() => setEvaluatingCandidate(null)}
@@ -1163,11 +1527,13 @@ export function DynamicExecutionPage() {
             evaluatingCandidate
               ? {
                 ...evaluatingCandidate,
-                evaluation: evaluations[evaluatingCandidate.id] || null,
+                evaluation: currentUserId
+                  ? evaluations[evaluatingCandidate.id]?.[currentUserId] || null
+                  : null,
               }
               : null
           }
-          key={evaluatingCandidate?.id || 'none'}
+          key={`${evaluatingCandidate?.id || 'none'}_${currentUserId || 'anon'}`}
           onSave={handleSaveEvaluation}
         />
 

@@ -156,3 +156,100 @@ export async function listPchBySemester(semestre) {
   });
   return map;
 }
+
+const JS_WEEKDAY_TO_PCH = {
+  1: 'seg',
+  2: 'ter',
+  3: 'qua',
+  4: 'qui',
+  5: 'sex',
+  6: 'sab',
+};
+
+function parseSessionDateToPchDay(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+
+  let year;
+  let month;
+  let day;
+
+  // Aceita DD/MM/YYYY (padrão do app) e YYYY-MM-DD (fallback ISO)
+  const brMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (brMatch) {
+    day = Number(brMatch[1]);
+    month = Number(brMatch[2]);
+    year = Number(brMatch[3]);
+  } else if (isoMatch) {
+    year = Number(isoMatch[1]);
+    month = Number(isoMatch[2]);
+    day = Number(isoMatch[3]);
+  } else {
+    return null;
+  }
+
+  const dt = new Date(year, month - 1, day);
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getFullYear() !== year ||
+    dt.getMonth() !== month - 1 ||
+    dt.getDate() !== day
+  ) {
+    return null;
+  }
+
+  // Domingo (0) retorna null pois não entra na grade seg..sab da PCH
+  return JS_WEEKDAY_TO_PCH[dt.getDay()] ?? null;
+}
+
+function parseTimeToMinutes(timeStr) {
+  if (!timeStr || typeof timeStr !== 'string') return null;
+  const match = timeStr.trim().match(/^(\d{1,2})(?::(\d{2})|h(\d{2})?)?$/i);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2] ?? match[3] ?? 0);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/**
+ * Converte uma sessão de dinâmica ({ date, horaInicio, horaFim, time }) para os IDs de slots PCH (ex: ['seg_09', 'seg_10']).
+ * Retorna array vazio para datas inválidas, horários fora da grade ou domingo.
+ */
+export function getSessionPchSlotIds(sessionData) {
+  if (!sessionData) return [];
+
+  const dayKey = parseSessionDateToPchDay(sessionData.date);
+  if (!dayKey) return [];
+
+  let startRaw = sessionData.horaInicio;
+  let endRaw = sessionData.horaFim;
+
+  // Fallback para sessões legadas ou formatadas apenas no campo "time" (ex: "09:00 - 11:00")
+  if (!startRaw && typeof sessionData.time === 'string') {
+    const parts = sessionData.time.split(/\s*(?:-|–|—|às|a)\s*/i);
+    startRaw = parts[0]?.trim();
+    endRaw = endRaw || parts[1]?.trim();
+  }
+
+  const startMin = parseTimeToMinutes(startRaw);
+  if (startMin === null) return [];
+
+  let endMin = parseTimeToMinutes(endRaw);
+  if (endMin === null || endMin <= startMin) {
+    endMin = startMin + 60;
+  }
+
+  // Mapeia cada bloco horário da grade (08h..21h) que sobrepõe [startMin, endMin)
+  const slots = [];
+  for (let h = 8; h <= 21; h += 1) {
+    const blockStart = h * 60;
+    const blockEnd = (h + 1) * 60;
+    if (startMin < blockEnd && endMin > blockStart) {
+      slots.push(buildSlotId(dayKey, String(h).padStart(2, '0')));
+    }
+  }
+
+  return sanitizeSlots(slots);
+}
