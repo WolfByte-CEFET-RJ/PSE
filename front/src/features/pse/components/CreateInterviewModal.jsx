@@ -1,6 +1,12 @@
 import { useState, useEffect } from "react";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
+import { useAuth } from "../../../app/auth/AuthContext";
+import { formatEquipeDisplayName } from "../../../app/config/pseTeams";
+import { isEligibleForEvaluator } from "../../../app/services/systemService";
+import { filterEvaluatorsBySearch, normalizeSearchText } from "../../../app/utils/evaluatorSearch";
+import { Avatar } from "../../../components/ui/Avatar/Avatar";
+import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
 import { PchHeatmapPanel } from "./PchHeatmapPanel";
@@ -12,6 +18,8 @@ export function CreateInterviewModal({
   candidates = [], // [ETAPA 06 - 6B] candidatos da etapa de entrevista para o Mapa de Calor
   pseEdition = "",
 }) {
+  const { activeSemester } = useAuth();
+
   // [ETAPA 06 - 6B] Alterna entre o Mapa de Calor PCH e o preenchimento manual
   const [panelTab, setPanelTab] = useState("pch");
   const [pchHint, setPchHint] = useState("");
@@ -23,19 +31,43 @@ export function CreateInterviewModal({
   const [mode, setMode] = useState("Presencial");
   const [selectedInterviewerId, setSelectedInterviewerId] = useState("");
   const [manualInterviewer, setManualInterviewer] = useState("");
+  const [interviewerSearch, setInterviewerSearch] = useState("");
   const [interviewers, setInterviewers] = useState([]);
   const [loadingInterviewers, setLoadingInterviewers] = useState(false);
   const [error, setError] = useState("");
 
-  // Buscar avaliadores/membros/gestores no Firestore
+  // Buscar avaliadores aptos no Firestore (Admin, Gestor, Líder, Avaliador e Membros +6m ativos)
   useEffect(() => {
     if (!isOpen) return;
     const fetchInterviewers = async () => {
       setLoadingInterviewers(true);
       try {
-        const snap = await getDocs(collection(db, "users"));
-        const allUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        const validInterviewers = allUsers.filter((u) => u.cargo && u.cargo !== "trainee");
+        const evalQ = query(
+          collection(db, "users"),
+          where("cargo", "in", ["gestor", "avaliador", "admin", "lider", "membro"])
+        );
+        const snap = await getDocs(evalQ);
+        const validInterviewers = snap.docs
+          .filter((d) => {
+            const data = d.data();
+            if (data.status === "inativo") return false;
+            return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
+          })
+          .map((d) => {
+            const data = d.data();
+            const nome = data.nome || data.name || "Sem nome";
+            const rawTeam = (data.equipes ?? [])[0];
+            const initials = nome.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+            return {
+              id: d.id,
+              nome,
+              name: nome,
+              cargo: data.cargo,
+              team: rawTeam ? formatEquipeDisplayName(rawTeam) : "Ramo IEEE",
+              initials,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
         setInterviewers(validInterviewers);
       } catch (err) {
         // console.error("Erro ao carregar entrevistadores:", err);
@@ -44,29 +76,41 @@ export function CreateInterviewModal({
       }
     };
     fetchInterviewers();
-  }, [isOpen]);
+  }, [isOpen, activeSemester]);
 
   // Reinicia o modo ao abrir o modal
   useEffect(() => {
     if (!isOpen) return;
     setPanelTab("pch");
     setPchHint("");
+    setInterviewerSearch("");
     setError("");
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  // DIDÁTICO: Filtro em memória igual ao da Dinâmica (ignora acentos, aceita grafia parecida e equipe)
+  const normalizedInterviewerSearch = normalizeSearchText(interviewerSearch);
+  const interviewerMatches = normalizedInterviewerSearch
+    ? filterEvaluatorsBySearch(interviewers, normalizedInterviewerSearch, 8)
+    : [];
+  const hasExactInterviewerMatch = normalizedInterviewerSearch
+    ? interviewers.some((u) => normalizeSearchText(u.name) === normalizedInterviewerSearch)
+    : false;
+  const selectedInterviewer = interviewers.find((i) => i.id === selectedInterviewerId) || null;
 
   // [ETAPA 06 - 6B] Pré-preenche o formulário com o horário + entrevistador livre sugerido pelo Mapa de Calor
   const handleUsePchSlot = (suggestion) => {
     setDate(suggestion.date);
     setHoraInicio(suggestion.horaInicio);
     setHoraFim(suggestion.horaFim);
-    if (suggestion.suggestedLeaderId) {
-      setSelectedInterviewerId(suggestion.suggestedLeaderId);
-      setManualInterviewer("");
-    }
+    setSelectedInterviewerId(suggestion.suggestedLeaderId || "");
+    setManualInterviewer("");
+    setInterviewerSearch("");
     setPchHint(
-      `✨ Horário e entrevistador sugeridos pela PCH aplicados (${suggestion.horaInicio}–${suggestion.horaFim}). Escolha Presencial/Online, informe a sala ou link e confirme.`
+      suggestion.suggestedLeaderId
+        ? `✨ Horário e entrevistador sugeridos pela PCH aplicados (${suggestion.horaInicio}–${suggestion.horaFim}). Escolha Presencial/Online, informe a sala ou link e confirme.`
+        : `✨ Horário sugerido pela PCH aplicado (${suggestion.horaInicio}–${suggestion.horaFim}). Escolha Presencial/Online, informe a sala ou link, selecione o entrevistador e confirme.`
     );
     setPanelTab("manual");
   };
@@ -79,10 +123,13 @@ export function CreateInterviewModal({
       return;
     }
 
-    const interviewerUser = interviewers.find((i) => i.id === selectedInterviewerId);
-    const interviewerName = interviewerUser?.nome ?? manualInterviewer.trim();
+    const interviewerName = selectedInterviewer?.name ?? manualInterviewer.trim();
     if (!interviewerName) {
-      setError("Por favor, selecione ou informe o entrevistador responsável.");
+      setError(
+        interviewerSearch.trim()
+          ? "Selecione um entrevistador sugerido abaixo ou clique em 'Usar nome externo'."
+          : "Por favor, busque e selecione o entrevistador responsável."
+      );
       return;
     }
 
@@ -107,7 +154,7 @@ export function CreateInterviewModal({
       local: location,
       mode,
       interviewer: interviewerName,
-      interviewerId: selectedInterviewerId || null,
+      interviewerId: selectedInterviewer?.id || null,
       status: "disponivel",
     });
 
@@ -118,6 +165,7 @@ export function CreateInterviewModal({
     setLocation("");
     setSelectedInterviewerId("");
     setManualInterviewer("");
+    setInterviewerSearch("");
     setError("");
     onClose();
   };
@@ -301,29 +349,116 @@ export function CreateInterviewModal({
             <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
               Entrevistador Responsável *
             </label>
-            <select
-              value={selectedInterviewerId}
-              onChange={(e) => {
-                setSelectedInterviewerId(e.target.value);
-                if (e.target.value) setManualInterviewer("");
-              }}
-              className="w-full rounded-xl border border-border bg-background p-2.5 text-xs text-text-primary focus:outline-none"
-            >
-              <option value="">Selecione um membro/gestor ou digite abaixo</option>
-              {interviewers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.nome} ({u.cargo ?? "Membro"})
-                </option>
-              ))}
-            </select>
 
-            {!selectedInterviewerId && (
-              <Input
-                placeholder="Ou digite o nome do entrevistador (Ex: Prof. Ricardo)..."
-                value={manualInterviewer}
-                onChange={(e) => setManualInterviewer(e.target.value)}
-                className="mt-2 text-xs"
-              />
+            {selectedInterviewer || manualInterviewer ? (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary-light/20 p-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Avatar
+                    initials={
+                      selectedInterviewer?.initials ||
+                      manualInterviewer.trim().slice(0, 2).toUpperCase()
+                    }
+                    size="sm"
+                    className="shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-bold text-text-primary truncate">
+                        {selectedInterviewer?.name || manualInterviewer}
+                      </p>
+                      <Badge variant="success" className="!px-2 !py-0.5 text-[11px]">
+                        Selecionado
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-text-secondary truncate">
+                      {selectedInterviewer
+                        ? `${selectedInterviewer.team} • ${selectedInterviewer.cargo}`
+                        : "Convidado / nome externo"}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="shrink-0 text-xs !min-h-[34px] !py-1 !px-3"
+                  onClick={() => {
+                    setSelectedInterviewerId("");
+                    setManualInterviewer("");
+                    setInterviewerSearch("");
+                    setError("");
+                  }}
+                >
+                  Trocar
+                </Button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-border/70 bg-background p-3 space-y-2.5">
+                <Input
+                  type="text"
+                  value={interviewerSearch}
+                  onChange={(ev) => {
+                    setInterviewerSearch(ev.target.value);
+                    setError("");
+                  }}
+                  placeholder={
+                    loadingInterviewers
+                      ? "Carregando avaliadores aptos..."
+                      : "Buscar entrevistador por nome ou equipe..."
+                  }
+                  className="!min-h-[42px] !py-2 text-xs bg-white"
+                />
+
+                {!normalizedInterviewerSearch ? (
+                  <p className="text-[11px] text-text-secondary">
+                    Digite o nome (aceita acentos e parecidos) ou a equipe para filtrar ({interviewers.length} avaliadores aptos).
+                  </p>
+                ) : (
+                  <div className="space-y-2 pt-0.5">
+                    {interviewerMatches.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {interviewerMatches.map((match) => (
+                          <Button
+                            key={match.id}
+                            type="button"
+                            variant="secondary"
+                            className="text-xs !min-h-[36px] !py-1.5 !px-3"
+                            onClick={() => {
+                              setSelectedInterviewerId(match.id);
+                              setManualInterviewer("");
+                              setInterviewerSearch("");
+                              setError("");
+                            }}
+                          >
+                            + {match.name} ({match.team})
+                          </Button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-text-secondary">
+                        Nenhum avaliador apto encontrado para "{interviewerSearch}".
+                      </p>
+                    )}
+
+                    {interviewerSearch.trim().length >= 3 && !hasExactInterviewerMatch && (
+                      <div className="pt-1 border-t border-border/50">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="text-xs !min-h-[32px] !py-1 !px-2.5 text-primary font-semibold"
+                          onClick={() => {
+                            setManualInterviewer(interviewerSearch.trim());
+                            setSelectedInterviewerId("");
+                            setInterviewerSearch("");
+                            setError("");
+                          }}
+                        >
+                          + Usar nome externo: "{interviewerSearch.trim()}"
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 

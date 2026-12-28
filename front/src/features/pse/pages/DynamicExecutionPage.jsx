@@ -18,6 +18,7 @@ import { listPchBySemester, getSessionPchSlotIds } from "../../../app/services/p
 import { EvaluateCandidateModal } from "../components/EvaluateCandidateModal";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { ROLES } from "../../../app/auth/roles";
+import { filterEvaluatorsBySearch, normalizeSearchText } from "../../../app/utils/evaluatorSearch";
 
 // DIDÁTICO: Organiza documentos de dynamic_evaluations no mapa { [candidateId]: { [evaluatorId]: evalData } }
 // Mantém compatibilidade automática com eventuais documentos legados que não possuam avaliadoPor.
@@ -33,112 +34,6 @@ function groupEvaluationsByCandidate(docs) {
     map[ed.candidateId][evaluatorKey] = ed;
   });
   return map;
-}
-
-// 1. Remove acentos, espaços extras e deixa tudo em minúsculo
-function normalizeSearchText(text) {
-  return String(text || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, " ");
-}
-
-// 2. Simplifica variações comuns de grafia em nomes brasileiros
-function toPhoneticKey(word) {
-  return word
-    .replace(/ph/g, "f")
-    .replace(/th/g, "t")
-    .replace(/y/g, "i")
-    .replace(/k/g, "c")
-    .replace(/(.)\1+/g, "$1");
-}
-
-// 3. Mede quantas edições (trocar/apagar/inserir letra) separam duas palavras
-function levenshteinDistance(a, b) {
-  if (a === b) return 0;
-  if (!a.length) return b.length;
-  if (!b.length) return a.length;
-
-  const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
-  for (let i = 0; i <= a.length; i += 1) dp[i][0] = i;
-  for (let j = 0; j <= b.length; j += 1) dp[0][j] = j;
-
-  for (let i = 1; i <= a.length; i += 1) {
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i][j] = Math.min(
-        dp[i - 1][j] + 1,
-        dp[i][j - 1] + 1,
-        dp[i - 1][j - 1] + cost
-      );
-    }
-  }
-  return dp[a.length][b.length];
-}
-
-// 4. Pontua o quão bem o avaliador combina com a busca (menor nota = mais relevante; null = sem match)
-function getEvaluatorMatchScore(evaluator, rawQuery) {
-  const queryText = normalizeSearchText(rawQuery);
-  if (!queryText) return null;
-
-  const normName = normalizeSearchText(evaluator.name);
-  const nameWords = normName.split(" ");
-
-  if (normName.startsWith(queryText)) return 1;
-
-  const tokens = queryText.split(" ");
-  let nameScore = 0;
-  let allTokensMatchedInName = true;
-
-  for (const token of tokens) {
-    const phoneticToken = toPhoneticKey(token);
-
-    if (nameWords.some((w) => w.startsWith(token))) {
-      nameScore += 2;
-      continue;
-    }
-
-    if (token.length >= 2 && nameWords.some((w) => toPhoneticKey(w).startsWith(phoneticToken))) {
-      nameScore += 5;
-      continue;
-    }
-
-    if (token.length >= 2 && normName.includes(token)) {
-      nameScore += 10;
-      continue;
-    }
-
-    if (token.length >= 3) {
-      const maxErrors = token.length >= 5 ? 2 : 1;
-      let bestDist = Infinity;
-
-      for (const word of nameWords) {
-        const dist = levenshteinDistance(phoneticToken, toPhoneticKey(word));
-        if (dist < bestDist) bestDist = dist;
-      }
-
-      if (bestDist <= maxErrors) {
-        nameScore += 20 + bestDist;
-        continue;
-      }
-    }
-
-    allTokensMatchedInName = false;
-    break;
-  }
-
-  if (allTokensMatchedInName) {
-    return nameScore;
-  }
-
-  const normTeam = normalizeSearchText(evaluator.team);
-  if (queryText.length >= 3 && normTeam.includes(queryText)) {
-    return 100;
-  }
-
-  return null;
 }
 
 function BackArrowIcon() {
@@ -186,6 +81,7 @@ export function DynamicExecutionPage() {
   // Modal de Avaliação individual e mapa isolado por candidato -> avaliador
   const [evaluatingCandidate, setEvaluatingCandidate] = useState(null);
   const [evaluations, setEvaluations] = useState({});
+  const [evalsPermissionError, setEvalsPermissionError] = useState(false);
 
   // Listener em tempo real para sincronizar a sessão entre todos os avaliadores
   useEffect(() => {
@@ -212,19 +108,41 @@ export function DynamicExecutionPage() {
         if (sessionData.currentStep) {
           setCurrentStep(sessionData.currentStep);
         }
+
+        // DIDÁTICO: Sincroniza a presença dos trainees em tempo real sem leituras extras
+        // (evita sobrescrever a edição local enquanto o Líder está marcando a chamada no Passo 1).
+        if (
+          Array.isArray(sessionData.presentCandidateIds) &&
+          (sessionData.currentStep !== 'chamada' || sessionData.liderBancaId !== currentUserId)
+        ) {
+          const presentCandidateSet = new Set(sessionData.presentCandidateIds);
+          setCandidates((prev) =>
+            prev.map((c) => ({ ...c, isPresent: presentCandidateSet.has(c.id) }))
+          );
+        }
       }
     });
 
     const evalsQ = query(collection(db, 'dynamic_evaluations'), where('sessionId', '==', id));
-    const unsubEvals = onSnapshot(evalsQ, (snap) => {
-      setEvaluations(groupEvaluationsByCandidate(snap.docs));
-    });
+    const unsubEvals = onSnapshot(
+      evalsQ,
+      (snap) => {
+        setEvalsPermissionError(false);
+        setEvaluations(groupEvaluationsByCandidate(snap.docs));
+      },
+      (err) => {
+        console.warn("[DynamicExecution] Erro/bloqueio no listener em tempo real de notas:", err);
+        if (err?.code === "permission-denied") {
+          setEvalsPermissionError(true);
+        }
+      }
+    );
 
     return () => {
       unsub();
       unsubEvals();
     };
-  }, [id]);
+  }, [id, currentUserId]);
 
   // DIDÁTICO: Ouve em tempo real apenas o documento de presença do avaliador logado (~1 leitura).
   // Assim, se ele entrou atrasado e o Líder adicionou/confirmou presença, a tela de grupos desbloqueia sem precisar dar F5.
@@ -322,8 +240,14 @@ export function DynamicExecutionPage() {
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
-            // Respeita a presença salva no Firestore se existir
-            const isPresentSaved = attendanceMap[att.userId] ? attendanceMap[att.userId].presente !== false : true;
+            // Respeita a presença sincronizada na sessão ou salva em attendance
+            const hasSavedPresentList =
+              Array.isArray(sessionData.presentCandidateIds) && sessionData.attendanceFinalized;
+            const isPresentSaved = hasSavedPresentList
+              ? sessionData.presentCandidateIds.includes(att.userId)
+              : attendanceMap[att.userId]
+                ? attendanceMap[att.userId].presente !== false
+                : true;
 
             return {
               id: att.userId, // Usando userId como id do candidato para avaliações
@@ -428,7 +352,10 @@ export function DynamicExecutionPage() {
     isEligibleForEvaluator(user?.semestreIngresso, activeSemester, user?.role)
   );
   // Regra simplificada: qualquer integrante apto (+6 meses, Líder, Gestor ou Admin) pode assumir como Líder da Banca na sala
-  const canClaimLeadership = isUserLeader || (!loading && isEligibleLeader);
+  const isSessionConcluded =
+    sessionInfo?.status === "concluida" || currentStep === "concluido";
+  const canClaimLeadership =
+    !isSessionConcluded && (isUserLeader || (!loading && isEligibleLeader));
   const isAttendanceFinalized = Boolean(sessionInfo?.attendanceFinalized);
   const isCurrentEvaluatorAbsent = !isUserLeader && (
     myLiveAttendance && myLiveAttendance.tipo === "evaluator"
@@ -438,7 +365,7 @@ export function DynamicExecutionPage() {
 
   // Salva no Firestore quando alguém assume ou troca a liderança da banca
   const handleClaimLeadership = async () => {
-    if (!canClaimLeadership) return;
+    if (!canClaimLeadership || isSessionConcluded) return;
 
     const isCurrentlyLeader = sessionLeader?.id === currentUserId;
     const newLeader = isCurrentlyLeader
@@ -610,6 +537,7 @@ export function DynamicExecutionPage() {
           currentStep: 'grupos',
           attendanceFinalized: true,
           groups: newGroups,
+          presentCandidateIds: presentCandidates.map((c) => c.id),
           presentEvaluatorIds: evaluators.filter((e) => e.isPresent).map((e) => e.id),
         })
       ]);
@@ -654,8 +582,8 @@ export function DynamicExecutionPage() {
     }
   };
 
-  // STEP 2: Mover candidato de grupo manualmente (funciona com N grupos)
-  const handleMoveCandidate = (candidateId, targetGroupId) => {
+  // STEP 2: Mover candidato de grupo manualmente (salva na hora para todos via onSnapshot)
+  const handleMoveCandidate = async (candidateId, targetGroupId) => {
     const sourceGroup = groups.find((g) => g.candidateIds.includes(candidateId));
     if (!sourceGroup || sourceGroup.id === targetGroupId) return;
     if (sourceGroup.candidateIds.length <= 1) return;
@@ -666,17 +594,23 @@ export function DynamicExecutionPage() {
     if (sourceHasEvals || targetHasEvals) return;
     if (sourceGroup.status === 'finalizado' || targetGroup?.status === 'finalizado') return;
 
-    setGroups((prev) =>
-      prev.map((g) => {
-        if (g.id === targetGroupId) {
-          return { ...g, candidateIds: [...g.candidateIds, candidateId] };
-        }
-        if (g.id === sourceGroup.id) {
-          return { ...g, candidateIds: g.candidateIds.filter((id) => id !== candidateId) };
-        }
-        return g;
-      })
-    );
+    const updatedGroups = groups.map((g) => {
+      if (g.id === targetGroupId) {
+        return { ...g, candidateIds: [...g.candidateIds, candidateId] };
+      }
+      if (g.id === sourceGroup.id) {
+        return { ...g, candidateIds: g.candidateIds.filter((cid) => cid !== candidateId) };
+      }
+      return g;
+    });
+
+    setGroups(updatedGroups);
+
+    try {
+      await updateDoc(doc(db, 'dynamic_sessions', id), { groups: updatedGroups });
+    } catch (err) {
+      console.error("[DynamicExecution] Erro ao mover candidato de grupo no Firestore:", err);
+    }
   };
 
   // Drag handlers — Pointer Events API (funciona em mouse E touch/mobile)
@@ -927,13 +861,11 @@ export function DynamicExecutionPage() {
   const visibleEvaluators = evaluators.filter((e) => e.inSessionCall);
   const normalizedEvaluatorSearch = normalizeSearchText(evaluatorSearch);
   const extraEvaluatorMatches = normalizedEvaluatorSearch
-    ? evaluators
-        .filter((e) => !e.inSessionCall)
-        .map((e) => ({ evaluator: e, score: getEvaluatorMatchScore(e, normalizedEvaluatorSearch) }))
-        .filter((item) => item.score !== null)
-        .sort((a, b) => a.score - b.score || a.evaluator.name.localeCompare(b.evaluator.name))
-        .slice(0, 8)
-        .map((item) => item.evaluator)
+    ? filterEvaluatorsBySearch(
+        evaluators.filter((e) => !e.inSessionCall),
+        normalizedEvaluatorSearch,
+        8
+      )
     : [];
 
   return (
@@ -959,7 +891,13 @@ export function DynamicExecutionPage() {
         <Card className="min-w-0 overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-primary/30 bg-primary-light/30 py-4">
           <div className="min-w-0 flex-1 w-full">
             <div className="flex items-center gap-2 min-w-0">
-              <Badge variant="primary" className="shrink-0">{sessionInfo?.status === "em_andamento" ? "Ao Vivo" : "Em Andamento"}</Badge>
+              <Badge variant={isSessionConcluded ? "success" : "primary"} className="shrink-0">
+                {isSessionConcluded
+                  ? "Concluída"
+                  : sessionInfo?.status === "em_andamento"
+                    ? "Ao Vivo"
+                    : "Em Andamento"}
+              </Badge>
               <span className="text-xs font-bold text-text-secondary truncate min-w-0" title={`#Sessão ${id}`}>
                 #Sessão {id}
               </span>
@@ -972,13 +910,13 @@ export function DynamicExecutionPage() {
             </p>
           </div>
 
-          {/* Stepper dos Passos: trava o Passo 2 enquanto o Líder não finalizar a chamada */}
+          {/* Stepper dos Passos: trava o Passo 2 enquanto não finalizar chamada e bloqueia tudo após concluída */}
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold shrink-0">
             <button
               type="button"
-              disabled={!isUserLeader || !isAttendanceFinalized}
+              disabled={isSessionConcluded || !isUserLeader || !isAttendanceFinalized}
               onClick={async () => {
-                if (!isUserLeader || !isAttendanceFinalized) return;
+                if (isSessionConcluded || !isUserLeader || !isAttendanceFinalized) return;
                 setCurrentStep("chamada");
                 try {
                   await updateDoc(doc(db, "dynamic_sessions", id), { currentStep: "chamada" });
@@ -986,11 +924,17 @@ export function DynamicExecutionPage() {
                   console.error("[DynamicExecution] Erro ao voltar para chamada:", err);
                 }
               }}
-              title={!isUserLeader ? "Apenas o Líder da Banca conduz a mudança de etapas" : ""}
+              title={
+                isSessionConcluded
+                  ? "Dinâmica já encerrada"
+                  : !isUserLeader
+                    ? "Apenas o Líder da Banca conduz a mudança de etapas"
+                    : ""
+              }
               className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all duration-200 ${currentStep === 'chamada'
                 ? 'bg-primary text-white shadow-xs'
                 : 'bg-white text-text-secondary'
-                } ${isUserLeader && isAttendanceFinalized ? 'cursor-pointer hover:bg-white/80 hover:text-text-primary' : 'cursor-default'}`}
+                } ${!isSessionConcluded && isUserLeader && isAttendanceFinalized ? 'cursor-pointer hover:bg-white/80 hover:text-text-primary' : 'cursor-default'}`}
             >
               1. Chamada
             </button>
@@ -999,9 +943,9 @@ export function DynamicExecutionPage() {
 
             <button
               type="button"
-              disabled={!isUserLeader || !isAttendanceFinalized}
+              disabled={isSessionConcluded || !isUserLeader || !isAttendanceFinalized}
               onClick={async () => {
-                if (!isUserLeader || !isAttendanceFinalized) return;
+                if (isSessionConcluded || !isUserLeader || !isAttendanceFinalized) return;
                 setCurrentStep("grupos");
                 try {
                   await updateDoc(doc(db, "dynamic_sessions", id), { currentStep: "grupos" });
@@ -1010,16 +954,18 @@ export function DynamicExecutionPage() {
                 }
               }}
               title={
-                !isAttendanceFinalized
-                  ? "Finalize a Chamada (Passo 1) primeiro para liberar os Grupos"
-                  : !isUserLeader
-                    ? "Apenas o Líder da Banca conduz a mudança de etapas"
-                    : ""
+                isSessionConcluded
+                  ? "Dinâmica já encerrada"
+                  : !isAttendanceFinalized
+                    ? "Finalize a Chamada (Passo 1) primeiro para liberar os Grupos"
+                    : !isUserLeader
+                      ? "Apenas o Líder da Banca conduz a mudança de etapas"
+                      : ""
               }
               className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all duration-200 ${currentStep === 'grupos'
                 ? 'bg-primary text-white shadow-xs'
                 : 'bg-white text-text-secondary'
-                } ${isUserLeader && isAttendanceFinalized
+                } ${!isSessionConcluded && isUserLeader && isAttendanceFinalized
                   ? 'cursor-pointer hover:bg-white/80 hover:text-text-primary'
                   : 'opacity-50 cursor-not-allowed'}`}
             >
@@ -1031,7 +977,27 @@ export function DynamicExecutionPage() {
         {/* Banner do Líder da Banca */}
         <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 py-3 border-slate-200 bg-slate-50">
           <div>
-            {sessionLeader ? (
+            {isSessionConcluded ? (
+              sessionLeader ? (
+                <>
+                  <p className="text-xs font-bold text-slate-900">
+                    Líder da Sala: <span className="text-primary">{sessionLeader.name}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Sessão encerrada — liderança registrada apenas para histórico.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-bold text-slate-900">
+                    Nenhum Líder registrado nesta sessão.
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Sessão encerrada — não aceita mais alterações de liderança.
+                  </p>
+                </>
+              )
+            ) : sessionLeader ? (
               <>
                 <p className="text-xs font-bold text-slate-900">
                   Líder da Sala Ativo: <span className="text-primary">{sessionLeader.name}</span>
@@ -1052,16 +1018,18 @@ export function DynamicExecutionPage() {
             )}
           </div>
 
-          <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
-            <Button
-              variant={sessionLeader ? "secondary" : "primary"}
-              onClick={handleClaimLeadership}
-              disabled={!canClaimLeadership}
-              className="shrink-0 text-xs"
-            >
-              {sessionLeader ? "Reivindicar / Trocar Líder" : "Assumir Líder da Banca"}
-            </Button>
-          </div>
+          {!isSessionConcluded && (
+            <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+              <Button
+                variant={sessionLeader ? "secondary" : "primary"}
+                onClick={handleClaimLeadership}
+                disabled={!canClaimLeadership}
+                className="shrink-0 text-xs"
+              >
+                {sessionLeader ? "Reivindicar / Trocar Líder" : "Assumir Líder da Banca"}
+              </Button>
+            </div>
+          )}
         </Card>
 
         {/* PASSO 1: CHAMADA DE PRESENÇA (EXCLUSIVA PARA O LÍDER DA BANCA) */}
@@ -1287,6 +1255,12 @@ export function DynamicExecutionPage() {
             </Card>
           ) : (
             <div className="flex flex-col gap-4">
+
+              {evalsPermissionError && (
+                <div className="rounded-xl border border-warning/60 bg-warning-light/40 p-3 text-xs text-text-primary">
+                  <strong>Aviso de sincronização:</strong> O Firestore bloqueou a leitura em tempo real das notas para esta conta (<code>permission-denied</code>). Se ela for de um membro (+6m), confira se o campo numérico <code>semestreIngressoIndex</code> está preenchido no documento do usuário.
+                </div>
+              )}
 
               {/* Barra de Controles Gerais dos Grupos */}
               <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-4">

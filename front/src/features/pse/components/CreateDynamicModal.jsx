@@ -1,6 +1,12 @@
 import { useState, useEffect } from "react";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
+import { useAuth } from "../../../app/auth/AuthContext";
+import { formatEquipeDisplayName } from "../../../app/config/pseTeams";
+import { isEligibleForEvaluator } from "../../../app/services/systemService";
+import { getSessionPchSlotIds, listPchBySemester } from "../../../app/services/pchService";
+import { Avatar } from "../../../components/ui/Avatar/Avatar";
+import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
 import { PchHeatmapPanel } from "./PchHeatmapPanel";
@@ -13,7 +19,10 @@ export function CreateDynamicModal({
   onUpdate,
   heatmapCandidates = [], // [ETAPA 06] candidatos da dinâmica para o Mapa de Calor
   pseEdition = "",
+  eligibleEvaluators: providedEvaluators = null,
+  pchByUserMap: providedPchMap = null,
 }) {
+  const { activeSemester } = useAuth();
   const isEditing = Boolean(editingSession);
 
   // [ETAPA 06] Modo do modal: 'pch' (Mapa de Calor) ou 'manual' (formulário)
@@ -25,28 +34,61 @@ export function CreateDynamicModal({
   const [horaFim, setHoraFim] = useState("");
   const [location, setLocation] = useState("");
   const [availableSeats, setAvailableSeats] = useState("10");
-  const [liderBancaId, setLiderBancaId] = useState("");
   const [error, setError] = useState("");
-  const [leaders, setLeaders] = useState([]);
-  const [loadingLeaders, setLoadingLeaders] = useState(false);
+  const [fallbackEvaluators, setFallbackEvaluators] = useState([]);
+  const [fallbackPchMap, setFallbackPchMap] = useState({});
+  const [loadingEvaluators, setLoadingEvaluators] = useState(false);
 
+  // DIDÁTICO: Reaproveita avaliadores + PCH já carregados na tela pai (0 leituras extras)
+  // e faz busca direta apenas se o modal for aberto de forma isolada sem essas props.
   useEffect(() => {
     if (!isOpen) return;
-    const fetchLeaders = async () => {
-      setLoadingLeaders(true);
+    if (Array.isArray(providedEvaluators) && providedPchMap && typeof providedPchMap === "object") {
+      return;
+    }
+
+    const fetchEvaluatorsAndPch = async () => {
+      setLoadingEvaluators(true);
       try {
-        const snap = await getDocs(collection(db, "users"));
-        const allUsers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        const validLeaders = allUsers.filter(u => u.cargo && u.cargo !== "trainee");
-        setLeaders(validLeaders);
+        const evalQ = query(
+          collection(db, "users"),
+          where("cargo", "in", ["gestor", "avaliador", "admin", "lider", "membro"])
+        );
+        const targetSemester = activeSemester || pseEdition;
+        const [snap, pchMapData] = await Promise.all([
+          getDocs(evalQ),
+          targetSemester ? listPchBySemester(targetSemester).catch(() => ({})) : Promise.resolve({}),
+        ]);
+
+        const loadedEvaluators = snap.docs
+          .filter((d) => {
+            const data = d.data();
+            if (data.status === "inativo") return false;
+            return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
+          })
+          .map((d) => {
+            const data = d.data();
+            const nome = data.nome || data.name || "Avaliador";
+            const rawTeam = (data.equipes ?? [])[0];
+            return {
+              id: d.id,
+              name: nome,
+              initials: nome.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
+              team: rawTeam ? formatEquipeDisplayName(rawTeam) : "Ramo IEEE",
+              role: data.cargo,
+            };
+          });
+
+        setFallbackEvaluators(loadedEvaluators);
+        setFallbackPchMap(pchMapData && typeof pchMapData === "object" ? pchMapData : {});
       } catch (err) {
-        // console.error("Erro ao buscar líderes", err);
+        // console.error("Erro ao buscar avaliadores e PCH:", err);
       } finally {
-        setLoadingLeaders(false);
+        setLoadingEvaluators(false);
       }
     };
-    fetchLeaders();
-  }, [isOpen]);
+    fetchEvaluatorsAndPch();
+  }, [isOpen, providedEvaluators, providedPchMap, activeSemester, pseEdition]);
 
   // DIDÁTICO: Quando o modal abre em modo de edição, converte DD/MM/AAAA para AAAA-MM-DD
   // (formato exigido pelo input HTML type="date") e pré-preenche os dados atuais da sessão.
@@ -86,11 +128,27 @@ export function CreateDynamicModal({
       setHoraFim("");
       setLocation("");
       setAvailableSeats("10");
-      setLiderBancaId("");
     }
   }, [isOpen, editingSession]);
 
   if (!isOpen) return null;
+
+  // DIDÁTICO: Cruza a data e o intervalo informados no formulário com a PCH da banca em tempo real
+  const evaluatorsList = Array.isArray(providedEvaluators) ? providedEvaluators : fallbackEvaluators;
+  const pchMap = providedPchMap && typeof providedPchMap === "object" ? providedPchMap : fallbackPchMap;
+  const hasValidSchedule = Boolean(date && horaInicio && horaFim && horaFim > horaInicio);
+  const sessionPchSlots = hasValidSchedule
+    ? getSessionPchSlotIds({ date, horaInicio, horaFim })
+    : [];
+  const syncedPchEvaluators =
+    hasValidSchedule && sessionPchSlots.length > 0
+      ? evaluatorsList
+          .filter((ev) => {
+            const userSlots = pchMap[ev.id] || [];
+            return sessionPchSlots.some((slot) => userSlots.includes(slot));
+          })
+          .sort((a, b) => a.name.localeCompare(b.name))
+      : [];
 
   // [ETAPA 06] Recebe a sugestão do Mapa de Calor e pré-preenche o formulário (tudo editável)
   const handleUsePchSlot = (suggestion) => {
@@ -98,9 +156,8 @@ export function CreateDynamicModal({
     setHoraInicio(suggestion.horaInicio);
     setHoraFim(suggestion.horaFim);
     setAvailableSeats(String(suggestion.suggestedSeats));
-    setLiderBancaId(suggestion.suggestedLeaderId);
     setPchHint(
-      `✨ Horário sugerido pela PCH aplicado (${suggestion.horaInicio}–${suggestion.horaFim}). Revise, informe a sala e confirme.`
+      `✨ Horário sugerido pela PCH aplicado (${suggestion.horaInicio}–${suggestion.horaFim}). Confira os avaliadores sincronizados abaixo, informe a sala e confirme.`
     );
     setMode("manual");
   };
@@ -177,7 +234,7 @@ export function CreateDynamicModal({
     setHoraInicio("");
     setHoraFim("");
     setLocation("");
-    setLiderBancaId("");
+    setAvailableSeats("10");
     onClose();
   };
 
@@ -318,6 +375,68 @@ export function CreateDynamicModal({
               onChange={(e) => setAvailableSeats(e.target.value)}
               required
             />
+          </div>
+
+          {/* Possíveis Avaliadores Sincronizados pela PCH */}
+          <div className="rounded-xl border border-border/70 bg-background p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-bold uppercase text-text-secondary">
+                Possíveis Avaliadores na PCH
+              </span>
+              {hasValidSchedule && sessionPchSlots.length > 0 && (
+                <Badge variant={syncedPchEvaluators.length > 0 ? "info" : "warning"}>
+                  {loadingEvaluators
+                    ? "Carregando..."
+                    : `${syncedPchEvaluators.length} sincronizado(s)`}
+                </Badge>
+              )}
+            </div>
+
+            {!hasValidSchedule ? (
+              <p className="text-[11px] text-text-secondary">
+                Informe a data e os horários de início e término acima para listar os avaliadores livres na PCH neste período.
+              </p>
+            ) : loadingEvaluators ? (
+              <p className="text-[11px] text-text-secondary animate-pulse">
+                Verificando disponibilidade na PCH...
+              </p>
+            ) : sessionPchSlots.length === 0 ? (
+              <p className="text-[11px] text-text-secondary">
+                Domingos não entram na grade semanal da PCH (integrantes aptos ainda podem participar manualmente).
+              </p>
+            ) : syncedPchEvaluators.length > 0 ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
+                  {syncedPchEvaluators.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex items-center gap-2 rounded-xl border border-border/70 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <Avatar
+                        initials={ev.initials}
+                        size="sm"
+                        className="!h-7 !w-7 !text-[11px] shrink-0"
+                      />
+                      <div className="min-w-0 leading-tight">
+                        <p className="font-bold text-text-primary truncate max-w-[160px]">
+                          {ev.name}
+                        </p>
+                        <p className="text-[10px] text-text-secondary truncate">
+                          {ev.team}{ev.role ? ` • ${ev.role}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  O Líder da Banca é escolhido ao vivo na sala; estes avaliadores receberão o selo "Seu horário na PCH".
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] text-text-secondary">
+                Nenhum avaliador apto está livre na PCH neste horário (membros fora da PCH ainda poderão confirmar participação depois).
+              </p>
+            )}
           </div>
 
           {/* Botões */}

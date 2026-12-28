@@ -10,6 +10,54 @@ export function formatPseEdition(edition) {
   return /^\d{2}\.\d+$/.test(raw) ? `20${raw}` : raw;
 }
 
+// Normaliza o nome do PSE para comparação sem falhas por espaços extras ou maiúsculas/minúsculas
+function normalizePseName(name) {
+  return String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+// Normaliza a edição para comparação (ex: "26.2" -> "2026.2")
+function normalizePseEditionValue(edition) {
+  const formatted = formatPseEdition(edition);
+  return formatted === "---" ? "" : formatted;
+}
+
+// Verifica na coleção pse_editions (ativas ou encerradas) se já existe conflito de edição ou nome
+export async function checkPseAvailability(nome, edition, excludeId = null) {
+  const targetEdition = normalizePseEditionValue(edition);
+  const targetName = normalizePseName(nome);
+
+  if (!targetEdition) {
+    return {
+      available: false,
+      reason: "Semestre da edição inválido para iniciar o PSE.",
+    };
+  }
+
+  const snap = await getDocs(collection(db, "pse_editions"));
+  for (const docSnap of snap.docs) {
+    if (excludeId && docSnap.id === excludeId) continue;
+    const data = docSnap.data();
+    const existingEdition = normalizePseEditionValue(data.edition ?? data.edicao);
+    const existingName = normalizePseName(data.nome);
+
+    if (existingEdition && existingEdition === targetEdition) {
+      return {
+        available: false,
+        reason: `Já existe um PSE para o semestre ${targetEdition}. Vire o Semestre Global no painel acima antes de iniciar uma nova edição.`,
+      };
+    }
+
+    if (targetName && existingName && existingName === targetName) {
+      return {
+        available: false,
+        reason: `Já existe uma edição do PSE cadastrada com o nome "${String(nome).trim()}".`,
+      };
+    }
+  }
+
+  return { available: true, reason: "" };
+}
+
 // Busca o processo seletivo atualmente ativo (se houver)
 export async function getActivePse() {
   const q = query(collection(db, "pse_editions"), where("status", "==", "active"));
@@ -28,8 +76,18 @@ export async function getActivePse() {
   return { id: docRef.id, ...docRef.data() };
 }
 
-// Inicia um novo processo seletivo garantindo que nenhum PSE antigo continue "active"
+// Inicia um novo processo seletivo garantindo que não exista outra edição duplicada e nenhum PSE antigo fique "active"
 export async function startPse(nome, edition) {
+  const canonicalEdition = normalizePseEditionValue(edition);
+  const canonicalName = String(nome || `PSE IEEE CEFET ${canonicalEdition}`)
+    .trim()
+    .replace(/\s+/g, " ");
+
+  const availability = await checkPseAvailability(canonicalName, canonicalEdition);
+  if (!availability.available) {
+    throw new Error(availability.reason);
+  }
+
   const today = new Date();
 
   // Datas padrão começam hoje com intervalos de 1 semana
@@ -47,8 +105,8 @@ export async function startPse(nome, edition) {
   ];
 
   const payload = {
-    nome: nome,
-    edition: edition,
+    nome: canonicalName,
+    edition: canonicalEdition,
     status: "active",
     controlMode: "manual", // O sistema opera exclusivamente no modo manual
     activeStageId: "inscricao",
@@ -98,25 +156,33 @@ export async function closePse(id) {
   // Futuramente, a lógica de limpeza de coleções e gravação em usuários será acionada aqui ou via Cloud Functions
 }
 
-// Atualiza o nome e edição do PSE, e faz batch update em todas as inscrições caso a edição mude
+// Atualiza o nome e edição do PSE garantindo unicidade e atualizando as inscrições vinculadas
 export async function updatePseTitleAndEdition(id, newNome, newEdition, oldEdition) {
+  const canonicalEdition = normalizePseEditionValue(newEdition);
+  const canonicalName = String(newNome || "").trim().replace(/\s+/g, " ");
+
+  const availability = await checkPseAvailability(canonicalName, canonicalEdition, id);
+  if (!availability.available) {
+    throw new Error(availability.reason);
+  }
+
   const batch = writeBatch(db);
 
   // 1. Atualizar o documento do PSE
   const pseRef = doc(db, "pse_editions", id);
   batch.update(pseRef, {
-    nome: newNome,
-    edition: newEdition,
+    nome: canonicalName,
+    edition: canonicalEdition,
     updatedAt: serverTimestamp()
   });
 
   // 2. Se a edição mudou, atualizar todas as inscrições (applications) amarradas a ele
-  if (newEdition !== oldEdition) {
+  if (canonicalEdition !== oldEdition) {
     const q = query(collection(db, "applications"), where("edition", "==", oldEdition));
     const snap = await getDocs(q);
     
     snap.docs.forEach((appDoc) => {
-      batch.update(appDoc.ref, { edition: newEdition });
+      batch.update(appDoc.ref, { edition: canonicalEdition });
     });
   }
 

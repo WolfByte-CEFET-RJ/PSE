@@ -378,23 +378,23 @@ export function ManagerCasePage() {
                   <Card
                     key={applicant.id}
                     className={`
-                      flex flex-col justify-between gap-4 p-5 transition-all duration-200
+                      min-w-0 overflow-hidden flex flex-col justify-between gap-4 p-4 sm:p-5 transition-all duration-200
                       ${applicant.status === "aprovado" ? "hover:border-success/50 border-success/30 bg-success-light/5" : ""}
                       ${applicant.status === "reprovado" ? "opacity-80 hover:border-error/40" : ""}
                       ${applicant.status === "desistiu" ? "opacity-60 bg-surface-muted/50" : ""}
                       ${applicant.status === "pendente" ? "border-warning/40 hover:border-warning" : ""}
                     `}
                   >
-                    <div className="flex items-start gap-3.5">
-                      <Avatar initials={applicant.initials} size="md" />
+                    <div className="flex items-start gap-3 min-w-0">
+                      <Avatar initials={applicant.initials} size="md" className="shrink-0" />
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="font-bold text-text-primary text-base truncate">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <h3 className="font-bold text-text-primary text-base truncate min-w-0">
                             {applicant.name}
                           </h3>
                           {statusBadgeMap[applicant.status] ? (
-                            <Badge variant={statusBadgeMap[applicant.status].variant}>
+                            <Badge variant={statusBadgeMap[applicant.status].variant} className="shrink-0">
                               {statusBadgeMap[applicant.status].label}
                             </Badge>
                           ) : null}
@@ -404,7 +404,7 @@ export function ManagerCasePage() {
                           {applicant.email} • {applicant.matricula}
                         </p>
 
-                        <div className="mt-2 inline-block rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
+                        <div className="mt-2 inline-block max-w-full rounded-lg bg-primary-light/50 px-2.5 py-1 text-xs font-bold text-primary">
                           {getPseTeamOptionLabel(applicant.team)}
                         </div>
                       </div>
@@ -412,25 +412,25 @@ export function ManagerCasePage() {
 
                     {/* Observação Exclusiva da Gestão/Banca do Case */}
                     <div className="rounded-xl border border-border/70 bg-background/80 p-3">
-                      <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1.5">
                         Parecer da Banca do Case (Visível apenas para Liderança/Gestão/Admin):
                       </label>
                       <Input
                         placeholder="Ex: Entregou case exemplar com boa arquitetura. Recomendado para admissão."
                         value={applicant.managerNote || ""}
                         onChange={(e) => handleManagerNoteChange(applicant.id, e.target.value)}
-                        className="bg-white text-xs"
+                        className="bg-white text-xs !min-h-[42px] !py-2"
                       />
                     </div>
 
                     {/* Botões de Decisão Final */}
-                    <div className="flex items-center justify-between border-t border-border/60 pt-3">
+                    <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3">
                       <span className="text-[11px] text-text-secondary font-medium">Decisão de Membro:</span>
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-border/40">
                         {applicant.status !== "aprovado" && (
                           <Button
                             variant="ghost"
-                            className="text-xs py-1 px-2.5 min-h-0 text-success font-bold"
+                            className="text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap text-success font-bold"
                             onClick={() => handleApplicantStatusChange(applicant.id, "aprovado")}
                           >
                             Aprovar ✅
@@ -439,7 +439,7 @@ export function ManagerCasePage() {
                         {applicant.status !== "reprovado" && (
                           <Button
                             variant="ghost"
-                            className="text-xs py-1 px-2.5 min-h-0 text-error font-bold"
+                            className="text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap text-error font-bold"
                             onClick={() => handleApplicantStatusChange(applicant.id, "reprovado")}
                           >
                             Reprovar ❌
@@ -448,7 +448,7 @@ export function ManagerCasePage() {
                         {applicant.status !== "desistiu" && (
                           <Button
                             variant="ghost"
-                            className="text-xs py-1 px-2.5 min-h-0 text-text-secondary font-bold"
+                            className="text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap text-text-secondary font-bold"
                             onClick={() => handleApplicantStatusChange(applicant.id, "desistiu")}
                           >
                             Desistiu ⚪
@@ -457,7 +457,7 @@ export function ManagerCasePage() {
                         {applicant.status !== "pendente" && (
                           <Button
                             variant="ghost"
-                            className="text-xs py-1 px-2.5 min-h-0 text-text-muted font-bold"
+                            className="text-xs !py-1.5 !px-3 !min-h-0 whitespace-nowrap text-text-muted font-bold"
                             onClick={() => handleApplicantStatusChange(applicant.id, "pendente")}
                           >
                             ↺ Desfazer

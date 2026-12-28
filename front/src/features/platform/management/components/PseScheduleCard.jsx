@@ -7,7 +7,7 @@ import { Badge } from "../../../../components/ui/Badge/Badge";
 import { Button } from "../../../../components/ui/Button/Button";
 import { useAuth } from "../../../../app/auth/AuthContext";
 import { ROLES } from "../../../../app/auth/roles";
-import { startPse, updatePseConfig, closePse, formatPseEdition } from "../../../../app/services/pseService";
+import { startPse, updatePseConfig, closePse, formatPseEdition, checkPseAvailability } from "../../../../app/services/pseService";
 
 // DIDÁTICO: Mapeamento da rota da sub-área de avaliação de cada etapa do PSE
 const STAGE_EVALUATION_ROUTES = {
@@ -27,17 +27,11 @@ export function PseScheduleCard() {
   // Flag que indica que a trava de segurança está consultando o banco
   const [isCheckingGate, setIsCheckingGate] = useState(false);
 
-  // Estados de Início de Novo PSE
+  // Estados de Início de Novo PSE (padronizado e vinculado ao activeSemester)
   const [isStartModalOpen, setIsStartModalOpen] = useState(false);
-  const [newPseName, setNewPseName] = useState("");
-  const [newPseEdition, setNewPseEdition] = useState("");
   const [isStarting, setIsStarting] = useState(false);
-
-  // Estados de edição pós-criação
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [editPseName, setEditPseName] = useState("");
-  const [editPseEdition, setEditPseEdition] = useState("");
-  const [isSavingTitle, setIsSavingTitle] = useState(false);
+  const [isCheckingStart, setIsCheckingStart] = useState(false);
+  const [startError, setStartError] = useState(null); // { edition, message } | null
 
   // Estados do Modal de Confirmação de Mudança de Fase Manual
   const [pendingStageId, setPendingStageId] = useState(null);
@@ -62,59 +56,52 @@ export function PseScheduleCard() {
     setTimeout(() => setToast(""), 4000);
   };
 
-  const handleOpenStartModal = () => {
-    if (!isAdmin) return;
+  const getStandardPseIdentity = () => {
     const today = new Date();
-    const fullYear = today.getFullYear();
-    const month = today.getMonth() + 1; // 1 a 12
-    const fallbackSemester = `${fullYear}.${month >= 7 ? "2" : "1"}`;
+    const fallbackSemester = `${today.getFullYear()}.${today.getMonth() + 1 >= 7 ? "2" : "1"}`;
+    const edition = formatPseEdition(activeSemester || fallbackSemester);
+    return {
+      edition,
+      name: `PSE IEEE CEFET ${edition}`,
+    };
+  };
 
-    // DIDÁTICO: Prioriza o Semestre Global oficial do aplicativo (/config/system),
-    // usando o relógio do computador apenas como fallback caso não esteja disponível.
-    const suggestedEdition = activeSemester || fallbackSemester;
+  const handleOpenStartModal = async () => {
+    if (!isAdmin) return;
+    const { edition, name } = getStandardPseIdentity();
+    setStartError(null);
+    setIsCheckingStart(true);
 
-    setNewPseEdition(suggestedEdition);
-    setNewPseName(`PSE IEEE CEFET ${suggestedEdition}`);
-    setIsStartModalOpen(true);
+    try {
+      const availability = await checkPseAvailability(name, edition);
+      if (!availability.available) {
+        setStartError({ edition, message: availability.reason });
+        setIsStartModalOpen(false);
+        return;
+      }
+      setIsStartModalOpen(true);
+    } catch {
+      setStartError({ edition, message: "Não foi possível verificar as edições existentes no banco. Tente novamente." });
+    } finally {
+      setIsCheckingStart(false);
+    }
   };
 
   const handleStartPse = async () => {
     if (!isAdmin) return;
-    if (!newPseName || !newPseEdition) {
-      alert("Preencha o nome e a edição do PSE.");
-      return;
-    }
+    const { edition, name } = getStandardPseIdentity();
+    setStartError(null);
     setIsStarting(true);
+
     try {
-      const novoPse = await startPse(newPseName, newPseEdition);
+      const novoPse = await startPse(name, edition);
       await reloadPse();
       showFeedback(`PSE ${novoPse.edition} iniciado com sucesso!`);
       setIsStartModalOpen(false);
     } catch (err) {
-      // console.error(err);
-      alert("Erro ao iniciar PSE");
+      setStartError({ edition, message: err?.message || "Erro ao iniciar PSE." });
     } finally {
       setIsStarting(false);
-    }
-  };
-
-  const handleSaveTitleEdit = async () => {
-    if (!isAdmin) return;
-    if (!editPseName || !editPseEdition) return;
-    setIsSavingTitle(true);
-    try {
-      // Usamos import estático da service lá em cima se necessário
-      // mas vamos adicionar o import do updatePseTitleAndEdition
-      const { updatePseTitleAndEdition } = await import('../../../../app/services/pseService');
-      await updatePseTitleAndEdition(activePse.id, editPseName, editPseEdition, activePse.edition);
-      await reloadPse();
-      showFeedback(`Nome/Edição salvos com sucesso!`);
-      setIsEditingTitle(false);
-    } catch (err) {
-      // console.error(err);
-      alert("Erro ao salvar alterações");
-    } finally {
-      setIsSavingTitle(false);
     }
   };
 
@@ -355,6 +342,8 @@ export function PseScheduleCard() {
   // ESTADO VAZIO (ADMIN): NENHUM PSE ATIVO
   // ----------------------------------------------------
   if (!activePse) {
+    const standardPse = getStandardPseIdentity();
+
     return (
       <Card className="rounded-[28px] border-primary/30 bg-linear-to-r from-primary-light/40 via-white to-slate-50/90 p-6 shadow-md flex flex-col items-center justify-center gap-5 text-center min-h-[250px]">
         <h2 className="font-headline text-2xl font-bold text-text-primary">Nenhum Processo Seletivo Ativo</h2>
@@ -362,34 +351,42 @@ export function PseScheduleCard() {
           No momento, não há nenhum processo seletivo em andamento na base de dados. Inicie um novo processo para disponibilizar a plataforma aos Trainees.
         </p>
 
+        {startError && startError.edition === standardPse.edition && (
+          <div className="w-full max-w-md rounded-xl border border-error/40 bg-error-light/30 px-4 py-3 text-xs font-bold text-error text-left">
+            {startError.message}
+          </div>
+        )}
+
         {!isStartModalOpen ? (
-          <Button onClick={handleOpenStartModal}>Iniciar Novo PSE</Button>
+          <Button onClick={handleOpenStartModal} disabled={isCheckingStart}>
+            {isCheckingStart ? "Verificando semestre..." : "Iniciar Novo PSE"}
+          </Button>
         ) : (
           <div className="flex flex-col gap-3 items-center bg-white p-6 rounded-xl border border-border/80 shadow-xs w-full max-w-sm text-left">
-            <span className="text-sm font-bold text-text-primary uppercase w-full">Configurações do Novo PSE</span>
+            <span className="text-sm font-bold text-text-primary uppercase w-full">Padrão do Novo PSE</span>
 
             <div className="w-full flex flex-col gap-1">
               <label className="text-[10px] font-bold text-text-secondary uppercase">Nome do Processo</label>
               <input
-                className="w-full rounded-xl border border-border/60 bg-surface px-3 py-2 text-sm text-text-primary"
-                value={newPseName}
-                onChange={(e) => setNewPseName(e.target.value)}
-                placeholder="Ex: PSE IEEE CEFET 2026"
+                className="w-full rounded-xl border border-border/60 bg-surface-muted px-3 py-2 text-sm font-bold text-text-secondary cursor-not-allowed"
+                value={standardPse.name}
+                readOnly
+                disabled
               />
             </div>
 
             <div className="w-full flex flex-col gap-1 mb-2">
-              <label className="text-[10px] font-bold text-text-secondary uppercase">Edição (Semestre)</label>
+              <label className="text-[10px] font-bold text-text-secondary uppercase">Edição (Semestre Global)</label>
               <input
-                className="w-full rounded-xl border border-border/60 bg-surface px-3 py-2 text-sm text-text-primary"
-                value={newPseEdition}
-                onChange={(e) => setNewPseEdition(e.target.value)}
-                placeholder="Ex: 2026.1"
+                className="w-full rounded-xl border border-border/60 bg-surface-muted px-3 py-2 text-sm font-bold text-text-secondary cursor-not-allowed"
+                value={standardPse.edition}
+                readOnly
+                disabled
               />
             </div>
 
             <div className="flex gap-2 w-full justify-end mt-2">
-              <Button variant="ghost" onClick={() => setIsStartModalOpen(false)}>Cancelar</Button>
+              <Button variant="ghost" onClick={() => { setIsStartModalOpen(false); setStartError(null); }}>Cancelar</Button>
               <Button onClick={handleStartPse} disabled={isStarting}>
                 {isStarting ? "Iniciando..." : "Confirmar Início"}
               </Button>
@@ -414,54 +411,17 @@ export function PseScheduleCard() {
       {/* Cabeçalho do Card */}
       <div className="border-b border-border/60 pb-4">
         <div className="flex items-center justify-between gap-2 mb-3">
-          {!isEditingTitle ? (
-            <div className="flex flex-col gap-1">
-              <div className="flex gap-2">
-                <Badge variant="primary">Controle Oficial do PSE</Badge>
-                <span className="text-xs font-bold text-text-secondary mt-0.5">Painel Admin</span>
-              </div>
-              <div className="flex items-center gap-2 group mt-2">
-                <h3 className="font-headline text-lg font-bold text-text-primary">
-                  {activePse.nome ?? "Processo Seletivo"} <span className="text-primary">• Edição {formatPseEdition(activePse.edition)}</span>
-                </h3>
-                <button
-                  onClick={() => {
-                    setEditPseName(activePse.nome || "");
-                    setEditPseEdition(activePse.edition || "");
-                    setIsEditingTitle(true);
-                  }}
-                  className="text-[10px] bg-surface-muted text-text-secondary hover:text-primary px-2 py-1 rounded-md transition-colors opacity-0 group-hover:opacity-100"
-                >
-                  Editar
-                </button>
-              </div>
+          <div className="flex flex-col gap-1">
+            <div className="flex gap-2">
+              <Badge variant="primary">Controle Oficial do PSE</Badge>
+              <span className="text-xs font-bold text-text-secondary mt-0.5">Painel Admin</span>
             </div>
-          ) : (
-            <div className="flex items-end gap-3 w-full bg-white p-3 rounded-xl border border-primary/20 shadow-xs">
-              <div className="flex flex-col gap-1 flex-1">
-                <label className="text-[10px] font-bold text-text-secondary uppercase">Nome</label>
-                <input
-                  className="rounded-xl border border-border/60 bg-surface px-3 py-1 text-sm font-bold w-full"
-                  value={editPseName}
-                  onChange={(e) => setEditPseName(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1 w-24">
-                <label className="text-[10px] font-bold text-text-secondary uppercase">Edição</label>
-                <input
-                  className="rounded-xl border border-border/60 bg-surface px-3 py-1 text-sm font-bold w-full"
-                  value={editPseEdition}
-                  onChange={(e) => setEditPseEdition(e.target.value)}
-                />
-              </div>
-              <div className="flex gap-2 mb-0.5">
-                <Button variant="ghost" className="px-3 py-1 min-h-0 text-xs" onClick={() => setIsEditingTitle(false)}>Cancelar</Button>
-                <Button variant="primary" className="px-3 py-1 min-h-0 text-xs" onClick={handleSaveTitleEdit} disabled={isSavingTitle}>
-                  {isSavingTitle ? "Salvando..." : "Salvar"}
-                </Button>
-              </div>
+            <div className="flex items-center gap-2 mt-2">
+              <h3 className="font-headline text-lg font-bold text-text-primary">
+                {activePse.nome ?? `PSE IEEE CEFET ${formatPseEdition(activePse.edition)}`} <span className="text-primary">• Edição {formatPseEdition(activePse.edition)}</span>
+              </h3>
             </div>
-          )}
+          </div>
         </div>
         <h2 className="font-headline text-2xl font-bold text-text-primary mt-1">
           Fase Ativa: {activePse.schedule.find((s) => s.id === activePse.activeStageId)?.title}

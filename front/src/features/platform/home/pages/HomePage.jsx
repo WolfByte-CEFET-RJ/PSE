@@ -453,7 +453,7 @@ export function HomePage() {
                   className="min-h-[38px] px-4 py-2 text-xs"
                   onClick={() => window.location.reload()}
                 >
-                  🔄 Atualizar página
+                  Atualizar página
                 </Button>
               )}
             </div>

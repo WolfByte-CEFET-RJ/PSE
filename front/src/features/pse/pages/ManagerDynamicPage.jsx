@@ -1680,21 +1680,6 @@ export function ManagerDynamicPage() {
         )}
       </Modal>
 
-      {/* Botão Flutuante (FAB) para Mobile / Acesso Rápido */}
-      <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingSession(null);
-            setIsModalOpen(true);
-          }}
-          className="fixed bottom-20 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 sm:hidden"
-          aria-label="Criar nova dinâmica"
-        >
-          <PlusIcon />
-        </button>
-      </Can>
-
       {/* Modal de Criação de Dinâmica */}
       <CreateDynamicModal
         isOpen={isModalOpen}
@@ -1711,6 +1696,8 @@ export function ManagerDynamicPage() {
             !['reprovado', 'desistiu'].includes(a.status)
         )}
         pseEdition={activePse?.edition ? String(activePse.edition) : ''}
+        eligibleEvaluators={eligibleEvaluators}
+        pchByUserMap={pchByUserMap}
       />
 
       {/* Modal de Detalhes da Dinâmica: lista nominal de Avaliadores (PCH + fora da PCH) e Trainees */}
