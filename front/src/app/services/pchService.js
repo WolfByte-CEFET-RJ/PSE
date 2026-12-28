@@ -15,7 +15,7 @@
 //     -> Documento minúsculo (~0,6 KB por pessoa).
 // ============================================================================
 
-import { collection, doc, getDoc, getDocs, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { getPreviousSemesterString } from './systemService';
 
@@ -108,34 +108,46 @@ export async function saveUserPch({
     throw new Error('Usuário ou semestre não informado para salvar o PCH.');
   }
 
+  const cleanSemestre = String(semestre).trim();
   const cleanSlots = sanitizeSlots(slots);
   const totalHorasLivres = cleanSlots.length;
-  const batch = writeBatch(db);
 
-  batch.set(doc(db, PCH_COLLECTION, buildPchDocId(userId, semestre)), {
-    userId,
-    semestre,
-    tipoUsuario: tipoUsuario === 'trainee' ? 'trainee' : 'membro',
-    equipes: Array.isArray(equipes) ? equipes : [],
-    slots: cleanSlots,
-    totalHorasLivres,
-    atualizadoEm: serverTimestamp(),
-  });
-
-  batch.update(doc(db, 'users', userId), {
-    ultimoPchSemestre: semestre,
-    pchTotalHoras: totalHorasLivres,
-  });
-
-  if (applicationId) {
-    batch.update(doc(db, 'applications', applicationId), {
-      pchSlots: cleanSlots,
-      pchTotalHoras: totalHorasLivres,
-      pchAtualizadoEm: serverTimestamp(),
+  let currentStep = 'pch_disponibilidades';
+  try {
+    // 1. Grade completa em /pch_disponibilidades/{uid}_{semestre}
+    await setDoc(doc(db, PCH_COLLECTION, buildPchDocId(userId, cleanSemestre)), {
+      userId,
+      semestre: cleanSemestre,
+      tipoUsuario: tipoUsuario === 'trainee' ? 'trainee' : 'membro',
+      equipes: Array.isArray(equipes) ? equipes : [],
+      slots: cleanSlots,
+      totalHorasLivres,
+      atualizadoEm: serverTimestamp(),
     });
+
+    // 2. Resumo enxuto em /users/{uid}
+    currentStep = 'users';
+    await updateDoc(doc(db, 'users', userId), {
+      ultimoPchSemestre: cleanSemestre,
+      pchTotalHoras: totalHorasLivres,
+    });
+
+    // 3. Cópia na inscrição (só Trainee) para o Mapa de Calor / Smart Matching
+    if (applicationId) {
+      currentStep = 'applications';
+      await updateDoc(doc(db, 'applications', applicationId), {
+        pchSlots: cleanSlots,
+        pchTotalHoras: totalHorasLivres,
+        pchAtualizadoEm: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      err.failedStep = currentStep;
+    }
+    throw err;
   }
 
-  await batch.commit();
   return { slots: cleanSlots, totalHorasLivres };
 }
 

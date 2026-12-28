@@ -672,5 +672,65 @@ service cloud.firestore {
 
       allow delete: if isAdmin();
     }
+
+    // ============================================================
+    // Módulo: Gestão de Utilitários (ramo-utilitarios-module)
+    // Coleções: utilitarios_itens, utilitarios_categorias,
+    //           utilitarios_locais, utilitarios_emprestimos,
+    //           utilitarios_movimentos_estoque, utilitarios_identificadores
+    // ============================================================
+
+    function isUtilitarioAutenticado() {
+      return request.auth != null;
+    }
+
+    function isUtilitarioStaff() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'cargo' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo in ['gestor', 'admin'];
+    }
+
+    // ─── Itens ───
+    match /utilitarios_itens/{itemId} {
+      allow read: if isUtilitarioAutenticado();
+      allow create: if isUtilitarioAutenticado();
+      allow update: if isUtilitarioAutenticado();
+      allow delete: if isUtilitarioStaff();
+    }
+
+    // ─── Categorias ───
+    match /utilitarios_categorias/{catId} {
+      allow read: if isUtilitarioAutenticado();
+      allow create, update, delete: if isUtilitarioStaff();
+    }
+
+    // ─── Locais ───
+    match /utilitarios_locais/{localId} {
+      allow read: if isUtilitarioAutenticado();
+      allow create, update, delete: if isUtilitarioStaff();
+    }
+
+    // ─── Empréstimos ───
+    match /utilitarios_emprestimos/{loanId} {
+      allow read: if isUtilitarioAutenticado();
+      allow create: if isUtilitarioAutenticado();
+      allow update: if isUtilitarioAutenticado();
+      allow delete: if isUtilitarioStaff();
+    }
+
+    // ─── Movimentos de estoque ───
+    match /utilitarios_movimentos_estoque/{movId} {
+      allow read: if isUtilitarioAutenticado();
+      allow create: if isUtilitarioAutenticado();
+      allow update, delete: if isUtilitarioStaff();
+    }
+
+    // ─── Identificadores (QR code, série, etc.) ───
+    match /utilitarios_identificadores/{idId} {
+      allow read: if isUtilitarioAutenticado();
+      allow create: if isUtilitarioAutenticado();
+      allow update, delete: if isUtilitarioStaff();
+    }
   }
 }

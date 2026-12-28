@@ -17,6 +17,7 @@ import { PchScheduleGrid } from "../../../components/composed/PchScheduleGrid/Pc
 import { navigationItems } from "../../../app/config/navigation";
 import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { getUserPch, saveUserPch } from "../../../app/services/pchService";
+import { buildEditionFilters, formatPseEdition } from "../../../app/services/pseService";
 import { useAuth } from "../../../app/auth/AuthContext";
 
 const applicationSchema = z.object({
@@ -123,16 +124,42 @@ export function ApplicationSummaryPage() {
     mode: 'onChange',
   });
 
-  // Busca a inscrição na coleção applications + grade semanal (PCH)
+  // Busca a inscrição na coleção applications (priorizando a edição ativa) + grade semanal (PCH)
   useEffect(() => {
-    if (user?.id) {
-      const fetchApp = async () => {
-        const q = query(collection(db, 'applications'), where('userId', '==', user.id), limit(1));
-        const snap = await getDocs(q);
+    if (!user?.id) return;
+    let active = true;
+
+    const fetchApp = async () => {
+      try {
+        const editionFilters = activePse?.edition ? buildEditionFilters(activePse.edition) : [];
+        let snap = null;
+
+        if (editionFilters.length > 0) {
+          snap = await getDocs(
+            query(
+              collection(db, 'applications'),
+              where('userId', '==', user.id),
+              where('edition', 'in', editionFilters),
+              limit(1)
+            )
+          );
+        }
+
+        if (!snap || snap.empty) {
+          snap = await getDocs(
+            query(collection(db, 'applications'), where('userId', '==', user.id), limit(1))
+          );
+        }
+
+        if (!active) return;
+
         if (!snap.empty) {
           const appDoc = snap.docs[0];
           const appData = appDoc.data();
-          const editionStr = String(appData.edition || activePse?.edition || activeSemester);
+          const rawEdition = appData.edition || activePse?.edition || activeSemester;
+          const editionStr = formatPseEdition(rawEdition) !== '---'
+            ? formatPseEdition(rawEdition)
+            : String(rawEdition);
 
           setAppId(appDoc.id);
           setAppEdition(editionStr);
@@ -146,24 +173,49 @@ export function ApplicationSummaryPage() {
           } else {
             try {
               const pchDoc = await getUserPch(user.id, editionStr);
-              if (pchDoc && Array.isArray(pchDoc.slots)) {
+              if (active && pchDoc && Array.isArray(pchDoc.slots)) {
                 setPchSlots(pchDoc.slots);
               }
-            } catch (_err) {
-              // Falha silenciosa mantendo grade vazia
+            } catch (pchErr) {
+              console.warn('[ApplicationSummary] Erro ao carregar PCH:', pchErr);
             }
           }
 
-          const newSavedData = {
-            ...savedData,
-            team: appData.equipeDesejada || "",
-          };
-          setSavedData(newSavedData);
-          reset(newSavedData);
+          setSavedData((prev) => {
+            const newSavedData = {
+              ...prev,
+              name: user?.nome || user?.name || prev.name,
+              email: user?.email || prev.email,
+              matricula: user?.matricula || prev.matricula,
+              phone: user?.telefone || prev.phone,
+              team: appData.equipeDesejada || "",
+            };
+            reset(newSavedData);
+            return newSavedData;
+          });
+        } else {
+          // Sem documento em applications: ainda carrega o PCH salvo diretamente pelo semestre ativo
+          const fallbackEdition = formatPseEdition(activePse?.edition || activeSemester);
+          const editionStr = fallbackEdition !== '---'
+            ? fallbackEdition
+            : String(activePse?.edition || activeSemester || '');
+          if (editionStr) {
+            setAppEdition(editionStr);
+            const pchDoc = await getUserPch(user.id, editionStr).catch(() => null);
+            if (active && pchDoc && Array.isArray(pchDoc.slots)) {
+              setPchSlots(pchDoc.slots);
+            }
+          }
         }
-      };
-      fetchApp();
-    }
+      } catch (err) {
+        console.error('[ApplicationSummary] Erro ao buscar inscrição:', err);
+      }
+    };
+
+    fetchApp();
+    return () => {
+      active = false;
+    };
   }, [user?.id, activePse?.edition, activeSemester]);
 
   // Salva a grade semanal (PCH) do Trainee no Firestore
@@ -173,8 +225,11 @@ export function ApplicationSummaryPage() {
     setPchError('');
     setPchToast('');
 
+    const rawSemestre = appEdition || activePse?.edition || activeSemester;
+    const formattedSemestre = formatPseEdition(rawSemestre);
+    const targetSemestre = formattedSemestre !== '---' ? formattedSemestre : String(rawSemestre || '');
+
     try {
-      const targetSemestre = String(appEdition || activePse?.edition || activeSemester);
       const result = await saveUserPch({
         userId: user.id,
         semestre: targetSemestre,
@@ -196,8 +251,22 @@ export function ApplicationSummaryPage() {
       );
       setPchToast(`✅ Disponibilidade semanal salva com sucesso (${result.totalHorasLivres}h livres)!`);
       setTimeout(() => setPchToast(''), 5000);
-    } catch (_err) {
-      setPchError('❌ Erro ao salvar sua disponibilidade. Tente novamente.');
+    } catch (err) {
+      console.error('[ApplicationSummary] Erro ao salvar PCH:', err, {
+        failedStep: err?.failedStep,
+        userId: user.id,
+        role: user?.role,
+        targetSemestre,
+        appId,
+        slotsCount: pchSlots.length,
+      });
+      const stepLabel = err?.failedStep ? ` em ${err.failedStep}` : '';
+      const detail = err?.code ? ` (${err.code}${stepLabel})` : stepLabel;
+      setPchError(
+        err?.code === 'permission-denied'
+          ? `❌ Sem permissão para salvar sua disponibilidade${detail}.`
+          : `❌ Erro ao salvar sua disponibilidade${detail}. Tente novamente.`
+      );
     } finally {
       setSavingPch(false);
     }
