@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, doc, getDocs, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
 import { teamOptions } from "../../features/auth/data/teams";
 
@@ -69,6 +69,43 @@ export async function notifyEventRecipients(event) {
 
   if (!usersSnapshot.empty) await batch.commit();
   return usersSnapshot.size;
+}
+
+export async function notifyUser(userId, notification) {
+  if (!userId) return;
+  const notificationRef = doc(collection(db, "users", userId, "notifications"));
+  await setDoc(notificationRef, {
+    ...notification,
+    isRead: false,
+    createdAt: serverTimestamp(),
+  });
+}
+
+// Busca solicitações de remarcação pendentes diretamente de reschedule_requests
+// para exibir na central de notificações da gestão (sem abrir escrita de trainees em /users/{gestor}/notifications).
+export async function getPendingRescheduleNotifications(edition) {
+  const constraints = [where("status", "==", "pendente")];
+  if (edition) constraints.push(where("edition", "==", String(edition)));
+  const snapshot = await getDocs(query(collection(db, "reschedule_requests"), ...constraints));
+
+  return snapshot.docs
+    .map((item) => {
+      const data = item.data();
+      const isInterview = data.stageType === "interview";
+      return {
+        id: `reschedule_${item.id}`,
+        title: `Pedido de remarcação (${isInterview ? "Entrevista" : "Dinâmica"})`,
+        description: `${data.candidateName || "Um candidato"} solicitou mudar de ${data.currentSlot || "horário atual"} para ${data.requestedSlot || "novo horário"}.${data.justificativa ? ` Justificativa: "${data.justificativa}"` : ""}`,
+        statusBadgeText: "Pendente",
+        statusBadgeVariant: "warning",
+        avatarInitials: isInterview ? "EN" : "DG",
+        isRead: false,
+        createdAt: data.criadoEm ?? null,
+        targetRoute: isInterview ? "/admin/entrevistas" : "/admin/dinamicas",
+        targetState: { tab: "remarcacoes" },
+      };
+    })
+    .sort((left, right) => (right.createdAt?.toMillis?.() ?? 0) - (left.createdAt?.toMillis?.() ?? 0));
 }
 
 export async function getUserNotifications(userId) {

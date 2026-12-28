@@ -9,7 +9,10 @@ import {
   getEvaluatorEligibilityDetails,
   getPreviousSemesterString,
 } from "../../../../app/services/systemService"
-import { formatEquipeDisplayName } from "../../../../app/services/cargosService"
+import {
+  formatEquipeDisplayName,
+  normalizeTeamRoot,
+} from "../../../../app/services/cargosService"
 import {
   getUserPch,
   getPreviousSemesterPch,
@@ -27,7 +30,7 @@ import { atualizarFotoPerfil, fazerLogout } from "../../../../app/services/authS
 export const ProfilePage = () => {
   const navigate = useNavigate();
   // Pega o usuário logado e o cargo do contexto global (AuthContext)
-  const { user, setUser, activeSemester, isPchCollectionOpen } = useAuth();
+  const { user, setUser, activePse, activeSemester, isPchCollectionOpen } = useAuth();
   const eligibility = getEvaluatorEligibilityDetails(
     user?.semestreIngresso,
     activeSemester,
@@ -40,7 +43,9 @@ export const ProfilePage = () => {
   // Estados do PCH Semestral do Membro (Etapa 05)
   const isMember = Boolean(user && user.role !== ROLES.TRAINEE);
   const prevSemesterLabel = getPreviousSemesterString(activeSemester);
-  const isPchUpToDate = String(user?.ultimoPchSemestre ?? "") === String(activeSemester);
+  const isPchUpToDate = Boolean(
+    activeSemester && String(user?.ultimoPchSemestre ?? "") === String(activeSemester)
+  );
 
   const [pchSlots, setPchSlots] = useState([]);
   const [loadingPch, setLoadingPch] = useState(false);
@@ -112,10 +117,10 @@ export const ProfilePage = () => {
       setUser((prev) =>
         prev
           ? {
-              ...prev,
-              ultimoPchSemestre: activeSemester,
-              pchTotalHoras: result.totalHorasLivres,
-            }
+            ...prev,
+            ultimoPchSemestre: activeSemester,
+            pchTotalHoras: result.totalHorasLivres,
+          }
           : prev
       );
       setPchMessage(
@@ -155,11 +160,88 @@ export const ProfilePage = () => {
     }
   }
 
-  const analyticsMetrics = [
-    { label: 'Check-ins realizados', value: '10' },
-    { label: 'Presenças confirmadas', value: '5' },
-    { label: 'Entrevistas realizadas', value: '1' }
-  ];
+  // Métricas reais do perfil (zero leituras extras no Firestore — derivadas do AuthContext)
+  const uniqueTeamRoots = Array.from(
+    new Set([
+      ...(user?.cargosAtivos ?? []).map((c) => normalizeTeamRoot(c?.equipe)).filter(Boolean),
+      ...(user?.teams ?? []).map((t) => normalizeTeamRoot(t)).filter(Boolean),
+    ])
+  );
+  const teamDisplayList = uniqueTeamRoots.map(formatEquipeDisplayName).filter(Boolean);
+  const cargosCount = user?.cargosAtivos?.length ?? 0;
+  const uniqueSubequipes = Array.from(
+    new Set((user?.cargosAtivos ?? []).map((c) => c?.subequipe).filter(Boolean))
+  );
+  const pseHistory = Array.isArray(user?.pseHistory) ? user.pseHistory : [];
+  const lastPseEntry = pseHistory.length > 0 ? pseHistory[pseHistory.length - 1] : null;
+  const isTraineeEliminated =
+    user?.pseStatus === "reprovado" || user?.pseStatus === "desistiu";
+  const isTraineePchUpToDate = Boolean(
+    activePse?.edition && String(user?.ultimoPchSemestre ?? "") === String(activePse.edition)
+  );
+  const savedPchHours = Number(user?.pchTotalHoras ?? 0);
+
+  const profileMetrics = isMember
+    ? [
+      {
+        label: uniqueTeamRoots.length === 1 ? "Equipe participante" : "Equipes participantes",
+        value: uniqueTeamRoots.length,
+        description:
+          teamDisplayList.length > 0
+            ? teamDisplayList.join(", ")
+            : "Nenhuma equipe vinculada",
+      },
+      {
+        label: cargosCount === 1 ? "Cargo ativo" : "Cargos ativos",
+        value: cargosCount,
+        description:
+          uniqueSubequipes.length > 0
+            ? uniqueSubequipes.join(" • ")
+            : "Sem cargos vinculados",
+      },
+      {
+        label: "Horas livres no PCH",
+        value: isPchUpToDate ? `${savedPchHours}h` : "—",
+        description: isPchUpToDate
+          ? `Salvo em ${activeSemester}`
+          : user?.ultimoPchSemestre
+            ? `Pendente em ${activeSemester} (último: ${user.ultimoPchSemestre})`
+            : `Pendente em ${activeSemester}`,
+      },
+      {
+        label: eligibility.semestersDiff === 1 ? "Semestre no Ramo" : "Semestres no Ramo",
+        value:
+          eligibility.semestersDiff !== null && eligibility.semestersDiff >= 0
+            ? eligibility.semestersDiff
+            : "—",
+        description: user?.semestreIngresso
+          ? `Ingresso em ${user.semestreIngresso}`
+          : "Semestre de ingresso não informado",
+      },
+    ]
+    : [
+      {
+        label: "Equipe de candidatura",
+        value: teamDisplayList[0] ?? "—",
+        description: uniqueSubequipes[0] ?? "Sem subequipe vinculada",
+      },
+      {
+        label: "Horas livres no PCH",
+        value: isTraineePchUpToDate ? `${savedPchHours}h` : "—",
+        description: activePse?.edition
+          ? isTraineePchUpToDate
+            ? `Salvo no PSE ${activePse.edition}`
+            : `Pendente no PSE ${activePse.edition}`
+          : "Sem PSE ativo no momento",
+      },
+      {
+        label: pseHistory.length === 1 ? "Edição anterior no PSE" : "Edições anteriores no PSE",
+        value: pseHistory.length,
+        description: lastPseEntry?.edition
+          ? `Última: ${lastPseEntry.edition}`
+          : "Primeira participação",
+      },
+    ];
   return (
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-6 md:px-8">
@@ -265,11 +347,11 @@ export const ProfilePage = () => {
                     <p className="text-xs font-semibold text-success">
                       {eligibility.reason === 'exempt_role'
                         ? '✅ Apto para banca avaliadora (isenção por cargo de liderança/gestão).'
-                        : `✅ Apto para banca avaliadora (${eligibility.semestersDiff} semestres no Ramo).`}
+                        : `✅ Apto para banca avaliadora (mais de 1 semestre no Ramo).`}
                     </p>
                   ) : eligibility.reason === 'in_grace_period' ? (
                     <p className="text-xs font-semibold text-warning">
-                      ⏳ Em carência para avaliação: libera automaticamente em {eligibility.unlockSemester}.
+                      ⏳ Não pode se tornar avaliador de PSE: libera automaticamente em {eligibility.unlockSemester}.
                     </p>
                   ) : null}
                 </div>
@@ -311,18 +393,6 @@ export const ProfilePage = () => {
                 </div>
               )}
 
-              {pchMessage && (
-                <div className="rounded-xl border border-success bg-success-light p-3 text-xs font-bold text-success">
-                  {pchMessage}
-                </div>
-              )}
-
-              {pchError && (
-                <div className="rounded-xl border border-warning/50 bg-warning-light/40 p-3 text-xs font-bold text-text-primary">
-                  {pchError}
-                </div>
-              )}
-
               {loadingPch ? (
                 <p className="text-xs text-text-secondary animate-pulse py-6 text-center">
                   Carregando sua grade horária de {activeSemester}...
@@ -336,6 +406,25 @@ export const ProfilePage = () => {
                   previousSemesterLabel={prevSemesterLabel}
                   copyLoading={copyingPrevPch}
                 />
+              )}
+
+              {pchMessage && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl border border-success bg-success-light p-3 text-xs font-bold text-success"
+                >
+                  {pchMessage}
+                </div>
+              )}
+
+              {pchError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-warning/50 bg-warning-light/40 p-3 text-xs font-bold text-text-primary"
+                >
+                  {pchError}
+                </div>
               )}
 
               {isPchCollectionOpen && (
@@ -352,39 +441,42 @@ export const ProfilePage = () => {
               )}
             </div>
           ) : (
-            <div className="rounded-2xl border border-primary/20 bg-primary-light/30 p-5 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-primary">Desempenho no Case • Frequência</span>
-                  <h3 className="text-lg font-bold text-text-primary mt-0.5">Porcentagem de Presença</h3>
-                </div>
-                <span className="rounded-full bg-success-soft px-3.5 py-1 text-sm font-extrabold text-success border border-success/30">
-                  85% Frequência
+            <div className="rounded-2xl border border-primary/20 bg-primary-light/20 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                  Processo Seletivo {activePse?.edition ? `• ${activePse.edition}` : ""}
                 </span>
+                <h3 className="text-lg font-bold text-text-primary">
+                  {isTraineeEliminated
+                    ? "Acompanhamento do Resultado"
+                    : "🗓️ Sua Disponibilidade (PCH)"}
+                </h3>
+                <p className="text-xs text-text-secondary">
+                  {isTraineeEliminated
+                    ? "Consulte o status final da sua participação no processo seletivo."
+                    : activePse?.edition
+                      ? isTraineePchUpToDate
+                        ? `Grade horária salva com ${savedPchHours}h livres para o PSE ${activePse.edition}.`
+                        : `Preencha seus horários livres na tela da inscrição para facilitar o agendamento das dinâmicas.`
+                      : "Nenhum processo seletivo ativo no momento."}
+                </p>
               </div>
-
-              {/* Barra de Progresso em Porcentagem */}
-              <div className="w-full bg-surface rounded-full h-3.5 overflow-hidden border border-border/80">
-                <div
-                  className="bg-primary h-full rounded-full transition-all duration-500"
-                  style={{ width: "85%" }}
-                />
-              </div>
-
-              <div className="flex items-center justify-between text-xs font-medium text-text-secondary pt-1">
-                <span>10 de 12 Aulas Assistidas</span>
-                <span>2 Faltas</span>
-              </div>
+              <Button
+                type="button"
+                variant={isTraineePchUpToDate || isTraineeEliminated ? "secondary" : "primary"}
+                onClick={() => navigate(isTraineeEliminated ? "/pse/status" : "/pse/inscricao")}
+                className="shrink-0"
+              >
+                {isTraineeEliminated
+                  ? "Ver resultado"
+                  : isTraineePchUpToDate
+                    ? "Revisar PCH"
+                    : "Preencher PCH"}
+              </Button>
             </div>
           )}
 
-          <MetricsCard
-            metrics={[
-              { label: 'Check-ins realizados', value: 10 },
-              { label: 'Presenças confirmadas', value: 5 },
-              { label: 'Entrevistas realizadas', value: 1 }
-            ]}
-          />
+          <MetricsCard metrics={profileMetrics} />
 
         </Card>
 

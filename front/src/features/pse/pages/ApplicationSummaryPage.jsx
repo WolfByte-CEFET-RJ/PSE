@@ -504,22 +504,29 @@ export function ApplicationSummaryPage() {
             </div>
           </div>
 
+          <PchScheduleGrid
+            value={pchSlots}
+            onChange={setPchSlots}
+          />
+
           {pchToast && (
-            <div className="rounded-xl border border-success bg-success-light p-3.5 text-xs font-bold text-success">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-success bg-success-light p-3.5 text-xs font-bold text-success"
+            >
               {pchToast}
             </div>
           )}
 
           {pchError && (
-            <div className="rounded-xl border border-error/40 bg-error-light/30 p-3.5 text-xs font-bold text-error">
+            <div
+              role="alert"
+              className="rounded-xl border border-error/40 bg-error-light/30 p-3.5 text-xs font-bold text-error"
+            >
               {pchError}
             </div>
           )}
-
-          <PchScheduleGrid
-            value={pchSlots}
-            onChange={setPchSlots}
-          />
 
           <div className="flex items-center justify-end border-t border-border/70 pt-4">
             <Button

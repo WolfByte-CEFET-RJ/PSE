@@ -123,26 +123,127 @@ export function DynamicExecutionPage() {
       }
     });
 
-    const evalsQ = query(collection(db, 'dynamic_evaluations'), where('sessionId', '==', id));
-    const unsubEvals = onSnapshot(
-      evalsQ,
-      (snap) => {
-        setEvalsPermissionError(false);
-        setEvaluations(groupEvaluationsByCandidate(snap.docs));
-      },
-      (err) => {
-        console.warn("[DynamicExecution] Erro/bloqueio no listener em tempo real de notas:", err);
-        if (err?.code === "permission-denied") {
-          setEvalsPermissionError(true);
-        }
-      }
-    );
-
     return () => {
       unsub();
-      unsubEvals();
     };
   }, [id, currentUserId]);
+
+  // DIDÁTICO: Separa o perfil de gestão/liderança (pode listar toda a coleção da sessão via query)
+  // do avaliador comum (+6m), que escuta apenas os docs determinísticos desta sessão via getDoc/onSnapshot,
+  // evitando o bloqueio de list+get() do Firestore e mantendo isolamento real entre sessões.
+  const isStaffOrLeaderRole = Boolean(
+    user?.role === ROLES.ADMIN ||
+      user?.role === ROLES.GESTOR ||
+      user?.role === ROLES.LIDER
+  );
+
+  const isSessionParticipant = Boolean(
+    currentUserId &&
+      (
+        sessionInfo?.liderBancaId === currentUserId ||
+        (Array.isArray(sessionInfo?.presentEvaluatorIds) &&
+          sessionInfo.presentEvaluatorIds.includes(currentUserId))
+      )
+  );
+
+  const evalCandidateIdsKey = Array.from(
+    new Set(
+      (Array.isArray(sessionInfo?.presentCandidateIds) && sessionInfo.presentCandidateIds.length > 0
+        ? sessionInfo.presentCandidateIds
+        : candidates.filter((c) => c.isPresent).map((c) => c.id)
+      ).filter(Boolean)
+    )
+  )
+    .sort()
+    .join(',');
+
+  const evalEvaluatorIdsKey = Array.from(
+    new Set(
+      (Array.isArray(sessionInfo?.presentEvaluatorIds)
+        ? [
+            ...sessionInfo.presentEvaluatorIds,
+            ...(sessionInfo?.liderBancaId ? [sessionInfo.liderBancaId] : []),
+          ]
+        : []
+      ).filter(Boolean)
+    )
+  )
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!id || !currentUserId) return undefined;
+
+    if (!isStaffOrLeaderRole && !isSessionParticipant) {
+      setEvaluations({});
+      setEvalsPermissionError(false);
+      return undefined;
+    }
+
+    if (isStaffOrLeaderRole) {
+      const evalsQ = query(collection(db, 'dynamic_evaluations'), where('sessionId', '==', id));
+      const unsubEvals = onSnapshot(
+        evalsQ,
+        (snap) => {
+          setEvalsPermissionError(false);
+          setEvaluations(groupEvaluationsByCandidate(snap.docs));
+        },
+        (err) => {
+          console.warn("[DynamicExecution] Erro/bloqueio no listener em tempo real de notas:", err);
+          if (err?.code === "permission-denied") {
+            setEvalsPermissionError(true);
+          }
+        }
+      );
+
+      return () => {
+        unsubEvals();
+      };
+    }
+
+    // Avaliador comum (+6m) participante da sessão: assina apenas os IDs determinísticos
+    // '${sessionId}_${candidateId}_${evaluatorId}' (usa regra 'get', 100% compatível com escopo por sessão)
+    const candidateIds = evalCandidateIdsKey ? evalCandidateIdsKey.split(',') : [];
+    const evaluatorIds = evalEvaluatorIdsKey ? evalEvaluatorIdsKey.split(',') : [];
+
+    if (candidateIds.length === 0 || evaluatorIds.length === 0) {
+      setEvaluations({});
+      setEvalsPermissionError(false);
+      return undefined;
+    }
+
+    const docsById = new Map();
+    const unsubs = [];
+
+    for (const cId of candidateIds) {
+      for (const evId of evaluatorIds) {
+        const evalDocId = `${id}_${cId}_${evId}`;
+        const unsubDoc = onSnapshot(
+          doc(db, 'dynamic_evaluations', evalDocId),
+          (snap) => {
+            setEvalsPermissionError(false);
+            if (snap.exists()) {
+              docsById.set(snap.id, snap);
+            } else {
+              docsById.delete(evalDocId);
+            }
+            setEvaluations(groupEvaluationsByCandidate(Array.from(docsById.values())));
+          },
+          (err) => {
+            console.warn("[DynamicExecution] Erro/bloqueio ao ouvir nota da sessão:", evalDocId, err);
+            if (err?.code === "permission-denied") {
+              setEvalsPermissionError(true);
+            }
+          }
+        );
+        unsubs.push(unsubDoc);
+      }
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [id, currentUserId, isStaffOrLeaderRole, isSessionParticipant, evalCandidateIdsKey, evalEvaluatorIdsKey]);
 
   // DIDÁTICO: Ouve em tempo real apenas o documento de presença do avaliador logado (~1 leitura).
   // Assim, se ele entrou atrasado e o Líder adicionou/confirmou presença, a tela de grupos desbloqueia sem precisar dar F5.
@@ -313,15 +414,8 @@ export function DynamicExecutionPage() {
             };
           });
         setEvaluators(evaluatorsData);
-
-        // Buscar avaliações já salvas no Firestore para restaurar notas individuais por avaliador
-        try {
-          const evalsQ = query(collection(db, 'dynamic_evaluations'), where('sessionId', '==', id));
-          const evalsSnap = await getDocs(evalsQ);
-          setEvaluations(groupEvaluationsByCandidate(evalsSnap.docs));
-        } catch (evErr) {
-          console.warn("[DynamicExecution] Aviso ao buscar avaliações prévias:", evErr);
-        }
+        // As avaliações da sessão são carregadas e sincronizadas pelo listener dedicado acima
+        // (evita consulta duplicada sem escopo antes de sessionInfo carregar).
       } catch (err) {
         // console.error('[DynamicExecution] Erro ao carregar dados:', err);
       } finally {

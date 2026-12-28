@@ -118,6 +118,53 @@ service cloud.firestore {
       return isStaff() || isLider() || isAvaliadorRole() || isMembroApto();
     }
 
+    // Verifica se o documento de sessão de dinâmica lista o usuário como avaliador presente ou líder da banca.
+    function isDynamicSessionParticipantData(data) {
+      return (
+        'presentEvaluatorIds' in data &&
+        data.presentEvaluatorIds is list &&
+        request.auth.uid in data.presentEvaluatorIds
+      ) || (
+        'liderBancaId' in data &&
+        data.liderBancaId == request.auth.uid
+      );
+    }
+
+    // DIDÁTICO [ESCOPO DE SESSÃO NA DINÂMICA]:
+    // Impede que um avaliador comum (membro +6m / avaliador) leia ou crie avaliações
+    // de sessões de dinâmica das quais não participou ('presentEvaluatorIds' ou 'liderBancaId').
+    function isDynamicSessionParticipant(sessionId) {
+      return sessionId is string &&
+        sessionId.size() > 0 &&
+        exists(/databases/$(database)/documents/dynamic_sessions/$(sessionId)) &&
+        isDynamicSessionParticipantData(
+          get(/databases/$(database)/documents/dynamic_sessions/$(sessionId)).data
+        );
+    }
+
+    // Verifica se o documento de slot de entrevista atribui o usuário como entrevistador/avaliador.
+    function isInterviewSlotEvaluatorData(data) {
+      return (
+        'interviewerId' in data &&
+        data.interviewerId == request.auth.uid
+      ) || (
+        'evaluatorId' in data &&
+        data.evaluatorId == request.auth.uid
+      );
+    }
+
+    // DIDÁTICO [ESCOPO DE SLOT NA ENTREVISTA]:
+    // Impede que um avaliador comum (membro +6m / avaliador) leia ou crie avaliações
+    // de entrevistas de outros slots aos quais não está atribuído ('interviewerId' ou 'evaluatorId').
+    function isInterviewSlotEvaluator(slotId) {
+      return slotId is string &&
+        slotId.size() > 0 &&
+        exists(/databases/$(database)/documents/interview_slots/$(slotId)) &&
+        isInterviewSlotEvaluatorData(
+          get(/databases/$(database)/documents/interview_slots/$(slotId)).data
+        );
+    }
+
     // ─── Função auxiliar: Barreira Inviolável contra usuários bloqueados ───
     // Esta função roda nos SERVIDORES da Google, não no navegador do usuário.
     // Mesmo que alguém forje a flag 'isReenrolling' no console (F12),
@@ -328,9 +375,10 @@ service cloud.firestore {
 
       allow delete: if isAdmin();
 
-      // Subcoleção de anotações internas exclusivas da Banca/Gestão (pareceres/notas confidenciais)
+      // Subcoleção de anotações internas exclusivas da Gestão/Liderança (pareceres/notas confidenciais)
+      // Avaliadores comuns (membro +6m / avaliador) não leem notas internas de gestão/case.
       match /private/{docId} {
-        allow read: if isBanca();
+        allow read: if isStaff() || isLider();
         allow write: if isAdmin() || (
           canApproveStage() &&
           (
@@ -394,7 +442,46 @@ service cloud.firestore {
     }
 
     match /dynamic_evaluations/{evalId} {
-      allow read, write: if isBanca();
+      // DIDÁTICO [ESCOPO DE SESSÃO + AUTORIA INDIVIDUAL + GET/LIST SEPARADOS]:
+      // O motor de regras do Firestore não permite avaliar exists()/get() sobre resource.data.sessionId
+      // em queries 'list' (where('sessionId', '==', id)). Por isso separamos 'get' e 'list':
+      // - 'list': apenas Gestão/Liderança ('isStaff() || isLider()').
+      // - 'get': Gestão/Liderança leem qualquer doc; avaliadores comuns ('isBanca()') só leem
+      //   docs das sessões em que participam (incluindo listener onSnapshot de doc ainda inexistente,
+      //   quando resource == null, extraindo sessionId do prefixo do ID determinístico).
+      // - 'create': exige ser participante da sessão (ou Gestão/Liderança), 'avaliadoPor' == uid
+      //   e ID determinístico '${sessionId}_${candidateId}_${uid}' (evita squatting no doc de colegas).
+      // - 'update': apenas o próprio autor ('avaliadoPor' == uid), mantendo 'avaliadoPor',
+      //   'sessionId' e 'candidateId' imutáveis (compatível com setDoc(..., { merge: true })).
+      // - 'delete': o próprio autor ou 'admin' (necessário para limpeza no fecharPSE()).
+      allow get: if isStaff() || isLider() || (
+        isBanca() && (
+          (resource == null && evalId.split('_')[0].size() > 0 && isDynamicSessionParticipant(evalId.split('_')[0])) ||
+          (resource != null && 'sessionId' in resource.data && isDynamicSessionParticipant(resource.data.sessionId))
+        )
+      );
+      allow list: if isStaff() || isLider();
+      allow create: if isBanca() &&
+        'sessionId' in request.resource.data &&
+        request.resource.data.sessionId is string &&
+        'candidateId' in request.resource.data &&
+        request.resource.data.candidateId is string &&
+        'avaliadoPor' in request.resource.data &&
+        request.resource.data.avaliadoPor is string &&
+        request.resource.data.avaliadoPor == request.auth.uid &&
+        evalId == (request.resource.data.sessionId + '_' + request.resource.data.candidateId + '_' + request.auth.uid) &&
+        (isStaff() || isLider() || isDynamicSessionParticipant(request.resource.data.sessionId));
+      allow update: if isBanca() &&
+        'avaliadoPor' in resource.data &&
+        resource.data.avaliadoPor == request.auth.uid &&
+        request.resource.data.avaliadoPor == resource.data.avaliadoPor &&
+        (!('sessionId' in resource.data) || request.resource.data.sessionId == resource.data.sessionId) &&
+        (!('candidateId' in resource.data) || request.resource.data.candidateId == resource.data.candidateId);
+      allow delete: if isAdmin() || (
+        isBanca() &&
+        'avaliadoPor' in resource.data &&
+        resource.data.avaliadoPor == request.auth.uid
+      );
     }
 
     // Solicitações de Remarcação de Dinâmica e Entrevista:
@@ -453,7 +540,47 @@ service cloud.firestore {
     }
 
     match /interview_evaluations/{evalId} {
-      allow read, write: if isBanca();
+      // DIDÁTICO [ESCOPO DE SLOT + AUTORIA INDIVIDUAL + GET/LIST SEPARADOS]:
+      // Separamos 'get' e 'list' porque queries 'list' no Firestore não conseguem usar
+      // exists()/get() dependentes de resource.data.slotId:
+      // - 'get': Gestão/Liderança leem qualquer doc; avaliadores comuns ('isBanca()') só leem
+      //   avaliações criadas por eles mesmos ou do slot atribuído a eles.
+      // - 'list': Gestão/Liderança listam todas; avaliadores comuns só listam filtrando
+      //   pela própria autoria (where('evaluatorId', '==', uid)).
+      // - 'create': exige ser avaliador atribuído ao slot (ou Gestão/Liderança) e 'evaluatorId' == uid.
+      // - 'update': apenas o próprio autor ('evaluatorId' == uid), mantendo 'evaluatorId',
+      //   'slotId' e 'candidateId' imutáveis.
+      // - 'delete': o próprio autor ou 'admin' (necessário para limpeza no fecharPSE()).
+      allow get: if isStaff() || isLider() || (
+        isBanca() && (
+          ('evaluatorId' in resource.data && resource.data.evaluatorId == request.auth.uid) ||
+          ('slotId' in resource.data && isInterviewSlotEvaluator(resource.data.slotId))
+        )
+      );
+      allow list: if isStaff() || isLider() || (
+        isBanca() &&
+        resource.data.evaluatorId == request.auth.uid
+      );
+      allow create: if isBanca() &&
+        'evaluatorId' in request.resource.data &&
+        request.resource.data.evaluatorId is string &&
+        request.resource.data.evaluatorId == request.auth.uid &&
+        (
+          isStaff() ||
+          isLider() ||
+          ('slotId' in request.resource.data && isInterviewSlotEvaluator(request.resource.data.slotId))
+        );
+      allow update: if isBanca() &&
+        'evaluatorId' in resource.data &&
+        resource.data.evaluatorId == request.auth.uid &&
+        request.resource.data.evaluatorId == resource.data.evaluatorId &&
+        (!('slotId' in resource.data) || request.resource.data.slotId == resource.data.slotId) &&
+        (!('candidateId' in resource.data) || request.resource.data.candidateId == resource.data.candidateId);
+      allow delete: if isAdmin() || (
+        isBanca() &&
+        'evaluatorId' in resource.data &&
+        resource.data.evaluatorId == request.auth.uid
+      );
     }
 
     match /interview_templates/{templateId} {

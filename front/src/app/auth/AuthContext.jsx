@@ -141,6 +141,7 @@ export function AuthProvider({ children }) {
               semestreIngressoIndex: perfil.semestreIngressoIndex ?? null,
               ultimoPchSemestre: perfil.ultimoPchSemestre ?? null,
               pchTotalHoras: perfil.pchTotalHoras ?? 0,
+              pseHistory: Array.isArray(perfil.pseHistory) ? perfil.pseHistory : [],
               genero: perfil.genero,
               pcd: perfil.pcd,
               neurodivergente: perfil.neurodivergente,

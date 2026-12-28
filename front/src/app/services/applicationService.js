@@ -19,6 +19,7 @@ import { extractTeamsFromCargos, sanitizeCargoLinks } from './userService';
 import { resolveInitialTraineeCargo } from '../config/pseTeams';
 import { buildPchDocId, sanitizeSlots } from './pchService';
 import { getDefaultSemesterFromDate, parseSemesterString } from './systemService';
+import { formatPseEdition } from './pseService';
 
 const APPS_COL = 'applications';
 const USERS_COL = 'users';
@@ -183,6 +184,20 @@ function resolvePromotedMemberCargo(catalogCargos = [], equipeDesejada) {
   };
 }
 
+function buildEditionFilters(edition) {
+  const raw = String(edition ?? '').trim();
+  const formatted = formatPseEdition(raw);
+  const short = /^20(\d{2}\.\d+)$/.test(formatted) ? formatted.replace(/^20/, '') : null;
+  const num = Number(raw);
+  const values = [edition, raw];
+  if (formatted && formatted !== '---') values.push(formatted);
+  if (short) values.push(short);
+  if (Number.isFinite(num) && raw !== '') values.push(num);
+  return Array.from(
+    new Set(values.filter((v) => v !== null && v !== undefined && v !== '' && v !== '---'))
+  );
+}
+
 /**
  * [ETAPA 07] Fecha o PSE, realiza a posse completa dos aprovados no Case,
  * grava o histórico enxuto (`pseHistory`) e executa a limpeza LGPD de coleções temporárias.
@@ -198,7 +213,8 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   const catalog = await getCargosCatalog();
   const catalogCargos = catalog?.cargos ?? [];
 
-  const editionStr = String(edition);
+  const editionFilters = buildEditionFilters(edition);
+  const editionFiltersSet = new Set(editionFilters.map((v) => String(v).trim()));
   const operations = [];
   const closedCandidateIds = new Set();
   const closedSlotIds = new Set();
@@ -206,7 +222,9 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   let blockedCount = 0;
 
   // 1. Posse de aprovados / bloqueio de reprovados + histórico enxuto em /users
-  const appsSnap = await getDocs(query(collection(db, APPS_COL), where('edition', '==', edition)));
+  const appsSnap = await getDocs(
+    query(collection(db, APPS_COL), where('edition', 'in', editionFilters))
+  );
 
   for (const applicationDoc of appsSnap.docs) {
     const appData = applicationDoc.data();
@@ -285,15 +303,15 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
     operations.push({ type: 'delete', ref: applicationDoc.ref });
   }
 
-  // 2. Limpar Avaliações da Dinâmica em Grupo
+  // 2. Limpar Avaliações da Dinâmica em Grupo (edição normalizada: string 4 dígitos, 2 dígitos e legado)
   const dynEvalSnap = await getDocs(
-    query(collection(db, 'dynamic_evaluations'), where('edition', '==', edition))
+    query(collection(db, 'dynamic_evaluations'), where('edition', 'in', editionFilters))
   );
   dynEvalSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
 
   // 3. Limpar Sessões de Dinâmica e Subcoleções (groups / attendance)
   const dynSessSnap = await getDocs(
-    query(collection(db, 'dynamic_sessions'), where('edition', '==', edition))
+    query(collection(db, 'dynamic_sessions'), where('edition', 'in', editionFilters))
   );
   for (const sessionDoc of dynSessSnap.docs) {
     const groupsSnap = await getDocs(collection(db, `dynamic_sessions/${sessionDoc.id}/groups`));
@@ -306,7 +324,6 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   }
 
   // 4. Limpar Slots de Entrevista e links privados (/private/access)
-  const editionFilters = Array.from(new Set([edition, editionStr]));
   const intSessSnap = await getDocs(
     query(collection(db, 'interview_slots'), where('edition', 'in', editionFilters))
   );
@@ -326,7 +343,7 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   intEvalSnap.forEach((d) => {
     const ev = d.data();
     if (
-      String(ev.edition ?? '') === editionStr ||
+      editionFiltersSet.has(String(ev.edition ?? '').trim()) ||
       (ev.slotId && closedSlotIds.has(ev.slotId)) ||
       (ev.candidateId && closedCandidateIds.has(ev.candidateId))
     ) {

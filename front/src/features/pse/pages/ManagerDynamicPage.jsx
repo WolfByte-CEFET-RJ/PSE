@@ -6,6 +6,7 @@ import { getSessionsByEdition, createSession, updateSession } from "../../../app
 import { formatPseEdition } from "../../../app/services/pseService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { listPchBySemester, getSessionPchSlotIds, sanitizeSlots } from "../../../app/services/pchService";
+import { notifyUser } from "../../../app/services/notificationService";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
@@ -234,16 +235,18 @@ export function ManagerDynamicPage() {
 
       // 3. Buscar candidatos na etapa de dinâmica e suas avaliações
       try {
-        // Buscar todas as avaliações da dinâmica desta edição
-        let evalsSnap;
-        try {
-          const evalsQ = query(
-            collection(db, 'dynamic_evaluations'),
-            where('edition', '==', String(activePse.edition))
-          );
-          evalsSnap = await getDocs(evalsQ);
-        } catch (e) {
-          evalsSnap = await getDocs(collection(db, 'dynamic_evaluations'));
+        // Buscar todas as avaliações da dinâmica desta edição (exclusivo para Gestão/Liderança que aprova etapas)
+        let evalsSnap = null;
+        if (canApprove) {
+          try {
+            const evalsQ = query(
+              collection(db, 'dynamic_evaluations'),
+              where('edition', '==', String(activePse.edition))
+            );
+            evalsSnap = await getDocs(evalsQ);
+          } catch (e) {
+            evalsSnap = await getDocs(collection(db, 'dynamic_evaluations'));
+          }
         }
 
         const evalsByCandidate = {};
@@ -328,8 +331,8 @@ export function ManagerDynamicPage() {
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
             const candidateEvals = evalsByCandidate[app.userId] || [];
-            // DIDÁTICO: Anotação interna lida da subcoleção privada (fallback para os campos legados)
-            const privateNotes = await getManagerNotes(appDoc.id);
+            // DIDÁTICO: Anotação interna lida da subcoleção privada apenas por Gestão/Liderança
+            const privateNotes = canApprove ? await getManagerNotes(appDoc.id) : {};
 
             // Determinar o status deste candidato especificamente na Etapa de Dinâmica:
             const appStageIdx = STAGES_ORDER.indexOf(app.etapaAtual || 'inscricao');
@@ -746,6 +749,19 @@ export function ManagerDynamicPage() {
         })
       );
 
+      // Notifica o trainee sobre a aprovação da remarcação (não bloqueia se falhar)
+      try {
+        await notifyUser(req.candidateId, {
+          title: "Remarcação de dinâmica aprovada",
+          description: `Sua solicitação de mudança para ${newSession?.date || req.requestedSlot || "a nova data"} foi aprovada pela gestão.`,
+          statusBadgeText: "Aprovada",
+          statusBadgeVariant: "success",
+          avatarInitials: "DG",
+        });
+      } catch (_notifErr) {
+        // Não bloqueia o fluxo principal se a notificação falhar
+      }
+
       showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
     } catch (error) {
       // console.error("Erro ao aprovar:", error);
@@ -761,44 +777,24 @@ export function ManagerDynamicPage() {
       setReschedules((prev) =>
         prev.map((r) => (r.id === req.id ? { ...r, status: "recusado" } : r))
       );
-      showToast("❌ Solicitação de remarcação recusada.");
-    } catch (error) {
-      showToast("❌ Erro ao atualizar o banco de dados.");
-    }
-    return;
-    try {
-      // DIDÁTICO: Verifica em tempo real no Firestore se a sessão solicitada ainda possui vagas disponíveis
-      const targetSessionSnap = await getDoc(doc(db, 'dynamic_sessions', req.requestedSlotId));
-      const targetAttSnap = await getDocs(
-        query(collection(db, `dynamic_sessions/${req.requestedSlotId}/attendance`), where('tipo', '==', 'trainee'))
-      );
-      const activeEnrolled = targetAttSnap.docs.filter(
-        (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== req.candidateId
-      ).length;
-      const maxLimit = targetSessionSnap.exists()
-        ? (targetSessionSnap.data().maxVagas || targetSessionSnap.data().availableSeats || 10)
-        : 10;
 
-      if (activeEnrolled >= maxLimit) {
-        alert(
-          "Conflito de vagas: a sessão solicitada já atingiu o limite máximo de vagas. Recuse a solicitação para que o candidato escolha outro dia com vagas."
-        );
-        return;
+      // Notifica o trainee sobre a recusa da remarcação (não bloqueia se falhar)
+      if (req.candidateId) {
+        try {
+          await notifyUser(req.candidateId, {
+            title: "Remarcação de dinâmica recusada",
+            description: `Sua solicitação de mudança para ${req.requestedSlot || "o horário solicitado"} não foi aprovada. Seu horário original foi mantido.`,
+            statusBadgeText: "Recusada",
+            statusBadgeVariant: "error",
+            avatarInitials: "DG",
+          });
+        } catch (_notifErr) {
+          // Não bloqueia o fluxo principal se a notificação falhar
+        }
       }
 
-      // 1. Atualiza a solicitação no Firestore
-      await updateDoc(doc(db, 'reschedule_requests', req.id), {
-        status: "recusado"
-      });
-
-      // 2. Atualiza a tela
-      setReschedules((prev) =>
-        prev.map((r) => (r.id === req.id ? { ...r, status: "recusado" } : r))
-      );
-
       showToast("❌ Solicitação de remarcação recusada.");
-    } catch (error) {
-      // console.error("Erro ao recusar:", error);
+    } catch (_error) {
       showToast("❌ Erro ao atualizar o banco de dados.");
     }
   };
@@ -1185,7 +1181,7 @@ export function ManagerDynamicPage() {
                       </span>
                     </div>
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-text-secondary shrink-0">Pré-confirmados:</span>
+                      <span className="text-text-secondary shrink-0">Avaliadores pré-confirmados:</span>
                       <span className="font-bold text-text-primary text-right">
                         {evalList.length > 0 && confirmedExtraCount > 0
                           ? `${evalList.length} (${confirmedPchCount} PCH • ${confirmedExtraCount} fora)`

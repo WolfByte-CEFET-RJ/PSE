@@ -13,6 +13,7 @@ import {
   deleteTemplateQuestion,
 } from "../../../app/services/interviewService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
+import { notifyUser } from "../../../app/services/notificationService";
 import { formatPseEdition } from "../../../app/services/pseService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
@@ -137,14 +138,18 @@ export function ManagerInterviewPage() {
         );
         const appsSnap = await getDocs(appsQ);
 
-        // Buscar avaliações de entrevista para associar aos candidatos
+        // Buscar avaliações de entrevista apenas para Gestão/Liderança (evita erro de permissão para membros da banca)
         let allEvals = [];
-        try {
-          const evalsSnap = await getDocs(collection(db, 'interview_evaluations'));
-          allEvals = evalsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-          setEvaluations(allEvals);
-        } catch (e) {
-          // ignore
+        if (canApprove) {
+          try {
+            const evalsSnap = await getDocs(collection(db, 'interview_evaluations'));
+            allEvals = evalsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            setEvaluations(allEvals);
+          } catch (e) {
+            // ignore
+          }
+        } else {
+          setEvaluations([]);
         }
 
         const ETAPAS_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
@@ -182,8 +187,8 @@ export function ManagerInterviewPage() {
 
             const nome = perfil.nome ?? 'Sem nome';
             const initials = nome.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
-            // DIDÁTICO: Anotação interna vem da subcoleção privada (fallback para o campo legado)
-            const privateNotes = await getManagerNotes(appDoc.id);
+            // DIDÁTICO: Anotação interna vem da subcoleção privada apenas para Gestão/Liderança
+            const privateNotes = canApprove ? await getManagerNotes(appDoc.id) : {};
 
             const appStageIdx = ETAPAS_ORDER.indexOf(app.etapaAtual ?? 'entrevista');
             const hasAdvanced = appStageIdx > stageIdx;
@@ -386,6 +391,21 @@ export function ManagerInterviewPage() {
         })
       );
 
+      // Notifica o trainee sobre a aprovação da remarcação (não bloqueia se falhar)
+      if (req.candidateId) {
+        try {
+          await notifyUser(req.candidateId, {
+            title: "Remarcação de entrevista aprovada",
+            description: `Sua solicitação de mudança para ${req.requestedSlot || "o novo horário"} foi aprovada pela gestão.`,
+            statusBadgeText: "Aprovada",
+            statusBadgeVariant: "success",
+            avatarInitials: "EN",
+          });
+        } catch (_notifErr) {
+          // Não bloqueia o fluxo principal se a notificação falhar
+        }
+      }
+
       showToast("✅ Solicitação de remarcação APROVADA com sucesso! Novo horário confirmado.");
     } catch (error) {
       console.error("Erro ao aprovar remarcação:", error);
@@ -404,6 +424,21 @@ export function ManagerInterviewPage() {
       setReschedules((prev) =>
         prev.map((r) => (r.id === req.id ? { ...r, status: "recusado" } : r))
       );
+
+      // Notifica o trainee sobre a recusa da remarcação (não bloqueia se falhar)
+      if (req.candidateId) {
+        try {
+          await notifyUser(req.candidateId, {
+            title: "Remarcação de entrevista recusada",
+            description: `Sua solicitação de mudança para ${req.requestedSlot || "o horário solicitado"} não foi aprovada. Seu horário original foi mantido.`,
+            statusBadgeText: "Recusada",
+            statusBadgeVariant: "error",
+            avatarInitials: "EN",
+          });
+        } catch (_notifErr) {
+          // Não bloqueia o fluxo principal se a notificação falhar
+        }
+      }
 
       showToast("❌ Solicitação de remarcação recusada.");
     } catch (error) {

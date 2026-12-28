@@ -7,9 +7,10 @@
 //   - Cada célula tem um ID único no formato "dia_hora" (ex: "seg_08", "qua_14").
 //   - Se o ID estiver dentro do array `value` (slots), o bloco fica VERDE (Livre);
 //     caso contrário, fica CINZA (Ocupado).
-//   - Suporta "Clique e Arraste" (Click-and-Drag): ao clicar em um bloco e
-//     arrastar o mouse, todos os blocos por onde o cursor passar assumem o
-//     mesmo estado inicial (pintando de verde ou limpando vários de uma vez).
+//   - No desktop (mouse), suporta "Clique e Arraste" (Click-and-Drag): ao clicar
+//     em um bloco e arrastar, os blocos percorridos assumem o mesmo estado inicial.
+//   - No mobile (touch/caneta), apenas o toque simples alterna o bloco; arrastar
+//     rola a tela e a grade horizontalmente sem marcar horários por acidente.
 // ============================================================================
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -41,28 +42,62 @@ export function PchScheduleGrid({
     latestSetRef.current = new Set(value);
   }, [value]);
 
-  // Refs síncronos para controlar o arraste ("add" ou "remove") sem atraso de re-render
+  // Refs síncronos para controlar o arraste com mouse ("add" ou "remove") sem atraso de re-render
   const isDraggingRef = useRef(false);
   const dragModeRef = useRef(null);
 
-  // Quando o usuário solta o botão do mouse em qualquer lugar da janela, encerra o arraste
+  // Refs para distinguir toque rápido (selecionar) de arraste/rolagem no mobile (touch/pen)
+  const lastPointerTypeRef = useRef('mouse');
+  const touchStartRef = useRef(null);
+  const touchMovedRef = useRef(false);
+
+  const TOUCH_MOVE_THRESHOLD_PX = 8;
+
+  // Monitora soltura/cancelamento e deslocamento de toque na janela inteira
   useEffect(() => {
+    const handlePointerMove = (e) => {
+      if (e.pointerType === 'mouse' || !touchStartRef.current) return;
+      const dx = e.clientX - touchStartRef.current.x;
+      const dy = e.clientY - touchStartRef.current.y;
+      if (Math.hypot(dx, dy) > TOUCH_MOVE_THRESHOLD_PX) {
+        touchMovedRef.current = true;
+      }
+    };
+
+    const handlePointerCancel = () => {
+      isDraggingRef.current = false;
+      dragModeRef.current = null;
+      touchMovedRef.current = true;
+      touchStartRef.current = null;
+    };
+
     const stopDragging = () => {
       isDraggingRef.current = false;
       dragModeRef.current = null;
+      touchStartRef.current = null;
     };
 
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', stopDragging);
-    window.addEventListener('pointercancel', stopDragging);
+    window.addEventListener('pointercancel', handlePointerCancel);
     window.addEventListener('mouseup', stopDragging);
-    window.addEventListener('blur', stopDragging);
+    window.addEventListener('blur', handlePointerCancel);
     return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopDragging);
-      window.removeEventListener('pointercancel', stopDragging);
+      window.removeEventListener('pointercancel', handlePointerCancel);
       window.removeEventListener('mouseup', stopDragging);
-      window.removeEventListener('blur', stopDragging);
+      window.removeEventListener('blur', handlePointerCancel);
     };
   }, []);
+
+  // Alterna o estado de um único slot (usado no toque mobile e teclado)
+  const toggleSlot = (slotId) => {
+    const isAlreadySelected = latestSetRef.current.has(slotId);
+    const nextMode = isAlreadySelected ? 'remove' : 'add';
+    applySlotChange(slotId, nextMode);
+    return nextMode;
+  };
 
   // Aplica a adição ou remoção de um único slot de forma síncrona e avisa o pai via onChange
   const applySlotChange = (slotId, mode) => {
@@ -79,33 +114,61 @@ export function PchScheduleGrid({
     onChange(sanitizeSlots(Array.from(nextSet)));
   };
 
-  // Inicia o clique ou arraste em uma célula (apenas botão esquerdo do mouse ou toque)
+  // No mouse, inicia imediatamente o clique-e-arraste.
+  // No touch/caneta, apenas registra a posição inicial para não bloquear a rolagem nem selecionar ao arrastar.
   const handleCellPointerDown = (e, slotId) => {
     if (readOnly) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    lastPointerTypeRef.current = e.pointerType || 'mouse';
+    touchMovedRef.current = false;
+
+    if (e.pointerType !== 'mouse') {
+      touchStartRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    if (e.button !== 0) return;
     e.preventDefault();
 
-    const isAlreadySelected = latestSetRef.current.has(slotId);
-    const nextMode = isAlreadySelected ? 'remove' : 'add';
-
+    const nextMode = toggleSlot(slotId);
     isDraggingRef.current = true;
     dragModeRef.current = nextMode;
-    applySlotChange(slotId, nextMode);
   };
 
-  // Enquanto o botão estiver REALMENTE pressionado (e.buttons === 1), pinta/limpa por onde passa
+  // Enquanto o botão esquerdo do mouse estiver pressionado, pinta/limpa por onde passa
   const handleCellPointerEnter = (e, slotId) => {
-    if (readOnly || !isDraggingRef.current || !dragModeRef.current) return;
+    if (readOnly || e.pointerType !== 'mouse' || !isDraggingRef.current || !dragModeRef.current) {
+      return;
+    }
 
-    // Se o botão esquerdo do mouse já foi solto, encerra o arraste imediatamente
-    // (impede que mover o cursor apague células vizinhas sem estar segurando o clique!)
-    if (e.pointerType === 'mouse' && (e.buttons & 1) !== 1) {
+    if ((e.buttons & 1) !== 1) {
       isDraggingRef.current = false;
       dragModeRef.current = null;
       return;
     }
 
     applySlotChange(slotId, dragModeRef.current);
+  };
+
+  // Executa a alternância no toque simples (mobile) ou teclado (Enter/Espaço)
+  const handleCellClick = (e, slotId) => {
+    if (readOnly) return;
+
+    // Ignora cliques disparados após arraste/rolagem no touch
+    if (touchMovedRef.current) {
+      touchMovedRef.current = false;
+      return;
+    }
+
+    // Ativação via teclado sempre tem e.detail === 0
+    if (e.detail === 0) {
+      toggleSlot(slotId);
+      return;
+    }
+
+    // Cliques de mouse já foram tratados imediatamente no pointerDown
+    if (lastPointerTypeRef.current === 'mouse') return;
+
+    toggleSlot(slotId);
   };
 
   // Atalho: marca ou desmarca todas as horas de um turno inteiro (Manhã, Tarde ou Noite)
@@ -163,7 +226,7 @@ export function PchScheduleGrid({
           </Badge>
           {!readOnly && (
             <span className="text-[11px] text-text-secondary">
-              Clique ou arraste nos horários em que você está <strong>livre</strong>.
+              No PC, clique ou arraste nos horários <strong>livres</strong>. No celular, toque para marcar ou arraste para rolar.
             </span>
           )}
         </div>
@@ -218,11 +281,11 @@ export function PchScheduleGrid({
       </div>
 
       {/* Tabela da Grade Semanal (6 dias x 14 faixas de 1h) */}
-      <div className="overflow-x-auto rounded-2xl border border-border/80 bg-white shadow-xs">
+      <div className="overflow-x-auto overscroll-x-contain rounded-2xl border border-border/80 bg-white shadow-xs">
         <table className="w-full min-w-[460px] border-collapse text-center text-xs">
           <thead>
-            <tr className="border-b border-border/70 bg-surface-muted/60">
-              <th className="w-20 py-2.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-secondary border-r border-border/60">
+            <tr className="border-b border-border/70 bg-surface-muted">
+              <th className="sticky left-0 z-10 w-24 bg-surface-muted py-2.5 px-2 text-[11px] font-bold uppercase tracking-wider text-text-secondary border-r border-border/60">
                 Horário
               </th>
               {PCH_DAYS.map((day) => (
@@ -250,7 +313,7 @@ export function PchScheduleGrid({
               const nextHour = String(Number(hour) + 1).padStart(2, '0');
               return (
                 <tr key={hour} className="border-b border-border/40 last:border-b-0">
-                  <td className="py-1.5 px-2 font-bold text-[11px] text-text-secondary bg-surface-muted/25 border-r border-border/60 whitespace-nowrap">
+                  <td className="sticky left-0 z-10 py-1.5 px-2 font-bold text-[11px] text-text-secondary bg-background border-r border-border/60 whitespace-nowrap">
                     {hour}:00 - {nextHour}:00
                   </td>
 
@@ -265,9 +328,10 @@ export function PchScheduleGrid({
                           disabled={readOnly}
                           onPointerDown={(e) => handleCellPointerDown(e, slotId)}
                           onPointerEnter={(e) => handleCellPointerEnter(e, slotId)}
+                          onClick={(e) => handleCellClick(e, slotId)}
                           aria-label={`${day.label} ${hour}:00 — ${isFree ? 'Livre' : 'Ocupado'}`}
                           aria-pressed={isFree}
-                          className={`w-full h-7 rounded-lg text-[11px] font-bold transition-all duration-100 flex items-center justify-center ${
+                          className={`w-full h-8 md:h-7 rounded-lg text-[11px] font-bold transition-all duration-100 flex items-center justify-center touch-manipulation whitespace-nowrap ${
                             isFree
                               ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-700/30'
                               : 'bg-surface-muted/60 text-text-secondary/60 hover:bg-border/50'

@@ -54,12 +54,17 @@ export function ConductInterviewPage() {
 
           // 2. Verificar se esta entrevista já foi concluída/avaliada anteriormente
           let alreadyEvaluated = slotData?.status === "concluida";
-          if (!alreadyEvaluated) {
+          if (!alreadyEvaluated && user?.id) {
             try {
-              const evalsQ = query(
-                collection(db, "interview_evaluations"),
-                where("slotId", "==", id)
-              );
+              const isStaffOrLeader =
+                user?.role === "admin" || user?.role === "gestor" || user?.role === "lider";
+              const evalsQ = isStaffOrLeader
+                ? query(collection(db, "interview_evaluations"), where("slotId", "==", id))
+                : query(
+                    collection(db, "interview_evaluations"),
+                    where("slotId", "==", id),
+                    where("evaluatorId", "==", user.id)
+                  );
               const evalsSnap = await getDocs(evalsQ);
               if (!evalsSnap.empty) {
                 alreadyEvaluated = true;
