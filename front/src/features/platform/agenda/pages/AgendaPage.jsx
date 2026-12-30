@@ -11,6 +11,9 @@ import { AgendaTrainingModal } from "../components/AgendaTrainingModal";
 import { EventDetailsModal } from "../components/EventDetailsModal";
 import { navigationItems } from "../../../../app/config/navigation";
 import { Can } from "../../../../app/auth/Can";
+import { useAuth } from "../../../../app/auth/AuthContext";
+import { ROLES } from "../../../../app/auth/roles";
+import { normalizeTeamRoot } from "../../../../app/services/cargosService";
 import { PERMISSIONS } from "../../../../app/auth/permissions";
 import { getTrainings } from "../../../../app/services/trainingService";
 import { getAgendaEvents, createAgendaEvent, updateAgendaEvent } from "../../../../app/services/agendaService";
@@ -308,6 +311,7 @@ function AgendaMonthCalendar({
 }
 
 export function AgendaPage() {
+  const { user, currentRole } = useAuth();
   const [agendaItems, setAgendaItems] = useState([]);
   const [activeFilter, setActiveFilter] = useState("all");
   const [viewMode, setViewMode] = useState("list");
@@ -321,8 +325,24 @@ export function AgendaPage() {
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState("");
 
+  const userTeamRoots = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(user?.teams) ? user.teams.map((t) => normalizeTeamRoot(t)) : []),
+        ...(Array.isArray(user?.cargosAtivos) ? user.cargosAtivos.map((c) => normalizeTeamRoot(c?.equipe)) : []),
+      ].filter(Boolean)
+    )
+  );
+
   const filteredAgendaItems = agendaItems.filter((item) => {
-    return activeFilter === "all" || item.category === activeFilter;
+    const matchesCategory = activeFilter === "all" || item.category === activeFilter;
+    if (!matchesCategory) return false;
+
+    // Eventos vinculados a uma equipe específica (ex: entrevistas da WolfByte/WolfBotz)
+    // aparecem apenas para membros dessa equipe (Admin enxerga todas).
+    if (currentRole === ROLES.ADMIN || !item.team) return true;
+    const itemRoot = normalizeTeamRoot(item.team);
+    return userTeamRoots.includes(itemRoot);
   });
 
   const eventsByDate = filteredAgendaItems.reduce((acc, item) => {

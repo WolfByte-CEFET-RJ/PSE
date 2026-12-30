@@ -14,8 +14,10 @@ import {
   normalizeTeamRoot,
 } from "../../../../app/services/cargosService"
 import {
+  PCH_MIN_WEEKDAY_HOURS,
   getUserPch,
   getPreviousSemesterPch,
+  sanitizeSlotModes,
   saveUserPch,
 } from "../../../../app/services/pchService"
 import { PchScheduleGrid } from "../../../../components/composed/PchScheduleGrid/PchScheduleGrid"
@@ -30,7 +32,7 @@ import { atualizarFotoPerfil, fazerLogout } from "../../../../app/services/authS
 export const ProfilePage = () => {
   const navigate = useNavigate();
   // Pega o usuário logado e o cargo do contexto global (AuthContext)
-  const { user, setUser, activePse, activeSemester, isPchCollectionOpen } = useAuth();
+  const { user, setUser, activePse, activeSemester } = useAuth();
   const eligibility = getEvaluatorEligibilityDetails(
     user?.semestreIngresso,
     activeSemester,
@@ -48,6 +50,7 @@ export const ProfilePage = () => {
   );
 
   const [pchSlots, setPchSlots] = useState([]);
+  const [pchSlotModes, setPchSlotModes] = useState({});
   const [loadingPch, setLoadingPch] = useState(false);
   const [copyingPrevPch, setCopyingPrevPch] = useState(false);
   const [savingPch, setSavingPch] = useState(false);
@@ -63,7 +66,9 @@ export const ProfilePage = () => {
       try {
         const docData = await getUserPch(user.id, activeSemester);
         if (!active) return;
-        setPchSlots(Array.isArray(docData?.slots) ? docData.slots : []);
+        const loadedSlots = Array.isArray(docData?.slots) ? docData.slots : [];
+        setPchSlots(loadedSlots);
+        setPchSlotModes(sanitizeSlotModes(loadedSlots, docData?.slotModes));
       } catch (_err) {
         // Mantém lista vazia em caso de falha de rede
       } finally {
@@ -86,6 +91,7 @@ export const ProfilePage = () => {
       const { prevSemester, data } = await getPreviousSemesterPch(user.id, activeSemester);
       if (data && Array.isArray(data.slots) && data.slots.length > 0) {
         setPchSlots(data.slots);
+        setPchSlotModes(sanitizeSlotModes(data.slots, data.slotModes));
         setPchMessage(
           `📋 ${data.slots.length} horários livres copiados de ${prevSemester}! Revise e clique em Salvar.`
         );
@@ -111,9 +117,11 @@ export const ProfilePage = () => {
         tipoUsuario: "membro",
         equipes: user?.teams ?? [],
         slots: pchSlots,
+        slotModes: pchSlotModes,
       });
 
       setPchSlots(result.slots);
+      setPchSlotModes(result.slotModes);
       setUser((prev) =>
         prev
           ? {
@@ -126,8 +134,12 @@ export const ProfilePage = () => {
       setPchMessage(
         `✅ PCH do semestre ${activeSemester} salvo com sucesso (${result.totalHorasLivres}h livres)!`
       );
-    } catch (_err) {
-      setPchError("❌ Erro ao salvar o PCH no banco de dados. Tente novamente.");
+    } catch (err) {
+      setPchError(
+        err?.code === "pch/min-weekday-hours"
+          ? `⚠️ ${err.message}`
+          : "❌ Erro ao salvar o PCH no banco de dados. Tente novamente."
+      );
     } finally {
       setSavingPch(false);
     }
@@ -356,6 +368,26 @@ export const ProfilePage = () => {
                   ) : null}
                 </div>
               )}
+
+              {/* Strikes registrados por ausência em avaliações */}
+              {Number(user?.strikesCount ?? 0) > 0 && (
+                <div className="rounded-xl border border-error/40 bg-error-light/30 p-3 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-error">
+                      ⚠️ Strikes de Avaliação: {user.strikesCount}
+                    </span>
+                    <Badge variant="error">{user.strikesCount}</Badge>
+                  </div>
+                  <ul className="space-y-1 text-[11px] text-text-primary">
+                    {(user?.strikes ?? []).map((st) => (
+                      <li key={st.id} className="leading-snug">
+                        <strong>{st.tipo === 'entrevista' ? 'Entrevista' : 'Dinâmica'}:</strong>{' '}
+                        {st.titulo || 'Sessão'}{st.data ? ` (${st.data})` : ''} — {st.motivo}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
@@ -376,8 +408,8 @@ export const ProfilePage = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={isPchCollectionOpen ? "info" : "warning"}>
-                    {isPchCollectionOpen ? "🔓 Coleta Aberta" : "🔒 Coleta Encerrada"}
+                  <Badge variant="info">
+                    ✏️ Edição Livre
                   </Badge>
                   <Badge variant={isPchUpToDate ? "success" : "warning"}>
                     {isPchUpToDate
@@ -387,12 +419,6 @@ export const ProfilePage = () => {
                 </div>
               </div>
 
-              {!isPchCollectionOpen && (
-                <div className="rounded-xl border border-warning/40 bg-warning-light/30 p-3 text-xs text-text-primary leading-relaxed">
-                  🔒 <strong>Coleta de PCH ({activeSemester}) fechada:</strong> sua grade está em modo de visualização. Caso precise corrigir algum horário, solicite ao Administrador a reabertura da coleta.
-                </div>
-              )}
-
               {loadingPch ? (
                 <p className="text-xs text-text-secondary animate-pulse py-6 text-center">
                   Carregando sua grade horária de {activeSemester}...
@@ -401,8 +427,10 @@ export const ProfilePage = () => {
                 <PchScheduleGrid
                   value={pchSlots}
                   onChange={setPchSlots}
-                  readOnly={!isPchCollectionOpen}
-                  onCopyPrevious={isPchCollectionOpen ? handleCopyFromPreviousSemester : undefined}
+                  slotModes={pchSlotModes}
+                  onSlotModesChange={setPchSlotModes}
+                  minWeekdayHours={PCH_MIN_WEEKDAY_HOURS}
+                  onCopyPrevious={handleCopyFromPreviousSemester}
                   previousSemesterLabel={prevSemesterLabel}
                   copyLoading={copyingPrevPch}
                 />
@@ -427,18 +455,16 @@ export const ProfilePage = () => {
                 </div>
               )}
 
-              {isPchCollectionOpen && (
-                <div className="flex items-center justify-end border-t border-border/60 pt-3">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    disabled={savingPch || loadingPch}
-                    onClick={handleSaveMemberPch}
-                  >
-                    {savingPch ? "Salvando PCH..." : `💾 Salvar PCH de ${activeSemester}`}
-                  </Button>
-                </div>
-              )}
+              <div className="flex items-center justify-end border-t border-border/60 pt-3">
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={savingPch || loadingPch}
+                  onClick={handleSaveMemberPch}
+                >
+                  {savingPch ? "Salvando PCH..." : `💾 Salvar PCH de ${activeSemester}`}
+                </Button>
+              </div>
 
               {/* Atalho para o Formulário de Saúde Anual junto da PCH */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-border/70 bg-white/80 px-4 py-3">
@@ -505,6 +531,17 @@ export const ProfilePage = () => {
 
         </Card>
 
+
+        {/* Atalho para trocar a visão de equipe sem precisar digitar login/senha novamente */}
+        {isMember && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => navigate('/selecionar-visao')}
+          >
+            🔄 Trocar visão / equipe
+          </Button>
+        )}
 
         {/* Botão de logout real — chama o Firebase e redireciona para /login */}
         <Button

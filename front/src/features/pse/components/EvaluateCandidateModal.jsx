@@ -57,7 +57,24 @@ export function EvaluateCandidateModal({ isOpen, onClose, candidate, onSave }) {
           <div className="flex items-center gap-3">
             <Avatar initials={candidate.initials} size="md" />
             <div>
-              <h2 className="text-lg font-bold text-text-primary">{candidate.name}</h2>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h2 className="text-lg font-bold text-text-primary">{candidate.name}</h2>
+                {candidate.pcd && (
+                  <Badge variant="info" className="!px-2 !py-0.5 text-[10px]" title="Pessoa com Deficiência (PCD)">
+                    ♿ PCD
+                  </Badge>
+                )}
+                {candidate.neurodivergente &&
+                  !['nao', 'não', ''].includes(String(candidate.neurodivergente).trim().toLowerCase()) && (
+                    <Badge
+                      variant="warning"
+                      className="!px-2 !py-0.5 text-[10px]"
+                      title={`Neurodivergência: ${candidate.neurodivergente}`}
+                    >
+                      🧠 {candidate.neurodivergente}
+                    </Badge>
+                  )}
+              </div>
               <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(candidate.team)} • Matrícula: {candidate.matricula}</p>
             </div>
           </div>

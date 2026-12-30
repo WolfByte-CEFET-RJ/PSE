@@ -13,7 +13,7 @@ export const signupSchema = z.object({
 
   curso: z
     .string()
-    .min(1, 'O curso é obrigatório.'),
+    .min(1, 'Informe uma matrícula com sigla válida ou selecione seu curso manualmente.'),
 
   periodo: z
     .string()
@@ -21,10 +21,15 @@ export const signupSchema = z.object({
 
   matricula: z
     .string()
-    .min(1, 'A matrícula é obrigatória.')
-    .regex(
-      /^\d{7}[A-Za-z]{3,4}$/,
-      'Formato inválido. (ex: 1234567BCC).'
+    .transform((val) => val.trim().toUpperCase())
+    .pipe(
+      z
+        .string()
+        .min(1, 'A matrícula é obrigatória.')
+        .regex(
+          /^\d{6,12}(?:[A-Z]{3,5})?$/,
+          'Formato inválido. Ex: 1234567BCC, 1234567GPROD ou apenas números.'
+        )
     ),
 
   telefone: z
@@ -34,6 +39,14 @@ export const signupSchema = z.object({
       /^\(\d{2}\) \d{4,5}-\d{4}$/,
       'Formato inválido. Use (XX) XXXXX-XXXX.'
     ),
+
+  neurodivergente: z
+    .string()
+    .min(1, 'Selecione uma opção.'),
+
+  pcd: z
+    .string()
+    .min(1, 'Selecione uma opção.'),
 
   team: z
     .string()

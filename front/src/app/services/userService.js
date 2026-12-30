@@ -8,7 +8,7 @@
 //   e centraliza a sincronização entre múltiplos cargos do catálogo e o perfil RBAC.
 // ============================================================================
 
-import { collection, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, updateDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { parseSemesterString } from './systemService';
 import { normalizeTeamRoot } from './cargosService';
@@ -87,6 +87,8 @@ export function formatUserRecord(id, u = {}) {
     pchTotalHoras: Number(u.pchTotalHoras ?? 0),
     pcd: Boolean(u.pcd),
     neurodivergente: u.neurodivergente ?? 'Não',
+    strikes: Array.isArray(u.strikes) ? u.strikes : [],
+    strikesCount: Number(u.strikesCount ?? (Array.isArray(u.strikes) ? u.strikes.length : 0)),
   };
 }
 
@@ -156,5 +158,85 @@ export async function toggleUserAccountStatus(userId, currentStatus) {
   const novoStatus = currentStatus === 'ativo' ? 'inativo' : 'ativo';
   await updateDoc(doc(db, 'users', userId), { status: novoStatus });
   return novoStatus;
+}
+
+/**
+ * Registra um strike no documento /users/{userId} quando um avaliador falta
+ * em uma Dinâmica ou Entrevista em que estava escalado.
+ * É idempotente por `strike.id` (ex.: `dinamica_<sessionId>` ou `entrevista_<slotId>`),
+ * garantindo que o mesmo evento nunca gere dois strikes duplicados.
+ */
+export async function registerEvaluatorStrike(
+  userId,
+  {
+    id,
+    tipo, // 'dinamica' | 'entrevista'
+    referenciaId,
+    titulo,
+    data = '',
+    motivo = 'Ausência registrada na avaliação',
+    registradoPor = '',
+    registradoPorNome = '',
+  }
+) {
+  if (!userId || !id) {
+    throw new Error('Usuário ou identificador do strike não informado.');
+  }
+
+  const userRef = doc(db, 'users', userId);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    throw new Error('Usuário avaliador não encontrado para registrar strike.');
+  }
+
+  const currentStrikes = Array.isArray(snap.data()?.strikes) ? snap.data().strikes : [];
+  if (currentStrikes.some((s) => s?.id === id)) {
+    return { alreadyRegistered: true, strikes: currentStrikes, strikesCount: currentStrikes.length };
+  }
+
+  const newStrike = {
+    id,
+    tipo: tipo === 'entrevista' ? 'entrevista' : 'dinamica',
+    referenciaId: String(referenciaId ?? ''),
+    titulo: String(titulo ?? ''),
+    data: String(data ?? ''),
+    motivo: String(motivo ?? 'Ausência registrada na avaliação').trim(),
+    registradoPor: String(registradoPor ?? ''),
+    registradoPorNome: String(registradoPorNome ?? ''),
+    registradoEm: new Date().toISOString(),
+  };
+
+  const nextStrikes = [...currentStrikes, newStrike];
+  await updateDoc(userRef, {
+    strikes: nextStrikes,
+    strikesCount: nextStrikes.length,
+  });
+
+  return { alreadyRegistered: false, strike: newStrike, strikes: nextStrikes, strikesCount: nextStrikes.length };
+}
+
+/**
+ * Remove um strike específico de um usuário (exclusivo Admin nas regras do Firestore).
+ */
+export async function removeEvaluatorStrike(userId, strikeId) {
+  if (!userId || !strikeId) {
+    throw new Error('Usuário ou ID do strike não informado.');
+  }
+
+  const userRef = doc(db, 'users', userId);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    throw new Error('Usuário não encontrado.');
+  }
+
+  const currentStrikes = Array.isArray(snap.data()?.strikes) ? snap.data().strikes : [];
+  const nextStrikes = currentStrikes.filter((s) => s?.id !== strikeId);
+
+  await updateDoc(userRef, {
+    strikes: nextStrikes,
+    strikesCount: nextStrikes.length,
+  });
+
+  return { strikes: nextStrikes, strikesCount: nextStrikes.length };
 }
 

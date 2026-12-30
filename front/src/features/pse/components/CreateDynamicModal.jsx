@@ -5,6 +5,7 @@ import { useAuth } from "../../../app/auth/AuthContext";
 import { formatEquipeDisplayName } from "../../../app/config/pseTeams";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { getSessionPchSlotIds, listPchBySemester } from "../../../app/services/pchService";
+import { isSaturdayDate } from "../../../app/services/interviewService";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
@@ -21,6 +22,7 @@ export function CreateDynamicModal({
   pseEdition = "",
   eligibleEvaluators: providedEvaluators = null,
   pchByUserMap: providedPchMap = null,
+  coverageSummary = null, // { needed, totalSeats, deficit }
 }) {
   const { activeSemester } = useAuth();
   const isEditing = Boolean(editingSession);
@@ -170,6 +172,11 @@ export function CreateDynamicModal({
       return;
     }
 
+    if (isSaturdayDate(date)) {
+      setError("Dinâmicas em grupo não podem ser marcadas aos sábados (escolha de segunda a sexta).");
+      return;
+    }
+
     if (horaFim <= horaInicio) {
       setError("A hora de término deve ser posterior à hora de início.");
       return;
@@ -208,6 +215,7 @@ export function CreateDynamicModal({
         location,
         availableSeats: parsedSeats,
         maxVagas: parsedSeats,
+        maxLimit: parsedSeats,
         title: `Dinâmica ${formattedDate}`,
       });
     } else {
@@ -220,6 +228,7 @@ export function CreateDynamicModal({
         location,
         availableSeats: parsedSeats,
         maxVagas: parsedSeats,
+        maxLimit: parsedSeats,
         liderBancaId: null,
         liderBancaName: null,
         evaluatorIds: [],
@@ -267,6 +276,40 @@ export function CreateDynamicModal({
           </button>
         </div>
 
+        {/* Resumo de cobertura de vagas da dinâmica */}
+        {coverageSummary && !isEditing && (
+          <div
+            className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+              coverageSummary.deficit > 0
+                ? "border-warning/50 bg-warning-light/30 text-text-primary"
+                : "border-success/40 bg-success-light/25 text-success"
+            }`}
+          >
+            <span>
+              {coverageSummary.deficit > 0 ? (
+                <>
+                  ⚠️ <strong>Faltam {coverageSummary.deficit} vaga(s):</strong>{" "}
+                  {coverageSummary.totalSeats} criadas para {coverageSummary.needed} trainee(s).
+                </>
+              ) : (
+                <>
+                  ✅ <strong>Cobertura completa:</strong> {coverageSummary.totalSeats} vaga(s) para{" "}
+                  {coverageSummary.needed} trainee(s).
+                </>
+              )}
+            </span>
+            {coverageSummary.deficit > 0 && mode === "manual" && (
+              <button
+                type="button"
+                onClick={() => setAvailableSeats(String(coverageSummary.deficit))}
+                className="rounded-lg bg-white border border-warning/50 px-2.5 py-1 text-[11px] font-bold text-text-primary hover:bg-warning-light/40 cursor-pointer"
+              >
+                Usar {coverageSummary.deficit} vagas
+              </button>
+            )}
+          </div>
+        )}
+
         {/* [ETAPA 06] Seletor de modo (somente na criação) */}
         {!isEditing && (
           <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-surface-muted/60 p-1">
@@ -293,6 +336,7 @@ export function CreateDynamicModal({
             <PchHeatmapPanel
               candidates={heatmapCandidates}
               pseEdition={pseEdition}
+              excludeDays={['sab']}
               onUseSlot={handleUsePchSlot}
             />
           </div>

@@ -18,6 +18,7 @@ import { Card } from "../../../../components/ui/Card/Card";
 import { Badge } from "../../../../components/ui/Badge/Badge";
 import { Button } from "../../../../components/ui/Button/Button";
 import { Input } from "../../../../components/ui/Input/Input";
+import { Select } from "../../../../components/ui/Select/Select";
 import { Avatar } from "../../../../components/ui/Avatar/Avatar";
 import { IconButton } from "../../../../components/ui/IconButton/IconButton";
 import { Modal } from "../../../../components/ui/Modal/Modal";
@@ -30,6 +31,7 @@ import {
   listAllUsers,
   updateUserByAdmin,
   toggleUserAccountStatus,
+  removeEvaluatorStrike,
 } from "../../../../app/services/userService";
 import {
   GLOBAL_SCOPE,
@@ -496,7 +498,7 @@ export function AdminUsersPage() {
         ) : null}
 
         {/* ── Barra de busca e filtros ──────────────────────── */}
-        <Card className="flex flex-col gap-3 py-4">
+        <Card className="flex flex-col gap-4 py-4">
           <div className="relative">
             <Input
               placeholder="Buscar por nome, e-mail ou matrícula..."
@@ -509,92 +511,177 @@ export function AdminUsersPage() {
             </div>
           </div>
 
-          {/* Filtro por Cargo (RBAC — inclui 'lider') */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-xs font-bold text-text-secondary shrink-0">Perfil:</span>
-            {["todos", ...CARGO_OPTIONS.map((c) => c.value)].map((cargo) => (
-              <button
-                key={cargo}
-                type="button"
-                onClick={() => setCargoFilter(cargo)}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${cargoFilter === cargo
-                  ? "bg-primary text-white shadow-sm"
-                  : "bg-surface-muted text-text-secondary hover:bg-border/60"
-                  }`}
+          <div
+            className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+              activeTeamScope === GLOBAL_SCOPE ? "lg:grid-cols-4" : "lg:grid-cols-3"
+            }`}
+          >
+            {/* Filtro por Cargo / Perfil (RBAC) */}
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="filter-cargo"
+                className="text-[11px] font-bold uppercase tracking-wider text-text-secondary"
               >
-                {cargo === "todos" ? "Todos" : getCargoLabel(cargo)}
-              </button>
-            ))}
+                Perfil
+              </label>
+              <Select
+                id="filter-cargo"
+                placeholder=""
+                value={cargoFilter}
+                onChange={(e) => setCargoFilter(e.target.value)}
+                options={[
+                  { value: "todos", label: "Todos os perfis" },
+                  ...CARGO_OPTIONS.map((c) => ({
+                    value: c.value,
+                    label: getCargoLabel(c.value),
+                  })),
+                ]}
+              />
+            </div>
+
+            {/* Filtro por Equipe (exibido apenas na Visão Global do Admin) */}
+            {activeTeamScope === GLOBAL_SCOPE && (
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="filter-equipe"
+                  className="text-[11px] font-bold uppercase tracking-wider text-text-secondary"
+                >
+                  Equipe
+                </label>
+                <Select
+                  id="filter-equipe"
+                  placeholder=""
+                  value={teamFilter}
+                  onChange={(e) => setTeamFilter(e.target.value)}
+                  options={filterTeamOptions.map((eq) => ({
+                    value: eq,
+                    label: eq === "todas" ? "Todas as equipes" : formatEquipeDisplayName(eq),
+                  }))}
+                />
+              </div>
+            )}
+
+            {/* Filtro por Status */}
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="filter-status"
+                className="text-[11px] font-bold uppercase tracking-wider text-text-secondary"
+              >
+                Status
+              </label>
+              <Select
+                id="filter-status"
+                placeholder=""
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                options={[
+                  { value: "todos", label: "Todos os status" },
+                  { value: "ativo", label: "Ativo" },
+                  { value: "inativo", label: "Inativo" },
+                ]}
+              />
+            </div>
+
+            {/* Filtro por Envio da PCH do Semestre Ativo */}
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="filter-pch"
+                className="text-[11px] font-bold uppercase tracking-wider text-text-secondary"
+              >
+                PCH ({activeSemester})
+              </label>
+              <Select
+                id="filter-pch"
+                placeholder=""
+                value={pchFilter}
+                onChange={(e) => handleSelectPchFilter(e.target.value)}
+                options={[
+                  { value: "todos", label: "Todos" },
+                  { value: "pendente", label: `⚠️ Sem envio (${totalPchPendentes})` },
+                  { value: "em_dia", label: `✅ Em dia (${totalPchEmDia})` },
+                ]}
+              />
+            </div>
           </div>
 
-          {/* Filtro por Equipe (exibido apenas na Visão Global do Admin) */}
-          {activeTeamScope === GLOBAL_SCOPE && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-              <span className="text-xs font-bold text-text-secondary shrink-0">Equipe:</span>
-              {filterTeamOptions.map((eq) => (
+          {/* Chips de filtros ativos + Limpar filtros */}
+          {(searchTerm.trim() !== "" ||
+            cargoFilter !== "todos" ||
+            (activeTeamScope === GLOBAL_SCOPE && teamFilter !== "todas") ||
+            statusFilter !== "todos" ||
+            pchFilter !== "todos") && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+              <span className="text-[11px] font-bold text-text-secondary">
+                Filtros ativos:
+              </span>
+
+              {searchTerm.trim() !== "" && (
                 <button
-                  key={eq}
                   type="button"
-                  onClick={() => setTeamFilter(eq)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${teamFilter === eq
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-surface-muted text-text-secondary hover:bg-border/60"
-                    }`}
+                  onClick={() => setSearchTerm("")}
+                  className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary/15 cursor-pointer"
                 >
-                  {eq === "todas" ? "Todas" : formatEquipeDisplayName(eq)}
+                  Busca: &ldquo;{searchTerm.trim()}&rdquo; <span aria-hidden="true">×</span>
                 </button>
-              ))}
+              )}
+
+              {cargoFilter !== "todos" && (
+                <button
+                  type="button"
+                  onClick={() => setCargoFilter("todos")}
+                  className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary/15 cursor-pointer"
+                >
+                  Perfil: {getCargoLabel(cargoFilter)} <span aria-hidden="true">×</span>
+                </button>
+              )}
+
+              {activeTeamScope === GLOBAL_SCOPE && teamFilter !== "todas" && (
+                <button
+                  type="button"
+                  onClick={() => setTeamFilter("todas")}
+                  className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary/15 cursor-pointer"
+                >
+                  Equipe: {formatEquipeDisplayName(teamFilter)} <span aria-hidden="true">×</span>
+                </button>
+              )}
+
+              {statusFilter !== "todos" && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("todos")}
+                  className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary/15 cursor-pointer"
+                >
+                  Status: {statusFilter.charAt(0).toUpperCase() + statusFilter.slice(1)}{" "}
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+
+              {pchFilter !== "todos" && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectPchFilter("todos")}
+                  className="inline-flex items-center gap-1 rounded-full bg-warning-light px-2.5 py-1 text-[11px] font-bold text-text-primary hover:bg-warning/20 cursor-pointer"
+                >
+                  PCH: {pchFilter === "pendente" ? "Sem envio" : "Em dia"}{" "}
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm("");
+                  setCargoFilter("todos");
+                  setTeamFilter("todas");
+                  setStatusFilter("todos");
+                  handleSelectPchFilter("todos");
+                }}
+                className="ml-auto text-[11px] font-bold text-error hover:underline cursor-pointer"
+              >
+                Limpar filtros
+              </button>
             </div>
           )}
-
-          {/* Filtro por Status */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-xs font-bold text-text-secondary shrink-0">Status:</span>
-            {["todos", "ativo", "inativo"].map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setStatusFilter(s)}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 ${statusFilter === s
-                  ? "bg-primary text-white shadow-sm"
-                  : "bg-surface-muted text-text-secondary hover:bg-border/60"
-                  }`}
-              >
-                {s === "todos" ? "Todos" : s.charAt(0).toUpperCase() + s.slice(1)}
-              </button>
-            ))}
-          </div>
-
-          {/* Filtro por Envio da PCH do Semestre Ativo */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-xs font-bold text-text-secondary shrink-0">
-              PCH ({activeSemester}):
-            </span>
-            {[
-              { value: "todos", label: "Todos" },
-              {
-                value: "pendente",
-                label: `⚠️ Sem envio de PCH (${totalPchPendentes})`,
-              },
-              {
-                value: "em_dia",
-                label: `✅ PCH em Dia (${totalPchEmDia})`,
-              },
-            ].map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => handleSelectPchFilter(opt.value)}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all duration-200 cursor-pointer ${
-                  pchFilter === opt.value
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-surface-muted text-text-secondary hover:bg-border/60"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
         </Card>
 
         {/* ── Grid de cards de usuários ─────────────────────── */}
@@ -690,6 +777,11 @@ export function AdminUsersPage() {
                             <span className="text-[10px] text-text-secondary font-semibold bg-surface-muted rounded-full px-2 py-0.5">
                               🧠 {u.neurodivergente}
                             </span>
+                          )}
+                          {u.strikesCount > 0 && (
+                            <Badge variant="error" className="py-0.5 px-2.5 text-[10px]">
+                              ⚠️ {u.strikesCount} {u.strikesCount === 1 ? "strike" : "strikes"}
+                            </Badge>
                           )}
                         </div>
                       </div>
@@ -1014,6 +1106,58 @@ export function AdminUsersPage() {
                 />
               </div>
             </div>
+
+            {/* 5. Histórico de Strikes (exclusivo Admin pode remover se necessário) */}
+            {(editingUser.strikes?.length ?? 0) > 0 && (
+              <div className="flex flex-col gap-2 rounded-xl border border-error/40 bg-error-light/20 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase text-error">
+                    ⚠️ Strikes de Avaliação ({editingUser.strikes.length})
+                  </span>
+                </div>
+                <ul className="space-y-2">
+                  {editingUser.strikes.map((st) => (
+                    <li
+                      key={st.id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-error/20 bg-white p-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-text-primary">
+                          {st.tipo === "entrevista" ? "Entrevista" : "Dinâmica"} • {st.titulo || "Sessão"}
+                          {st.data ? ` (${st.data})` : ""}
+                        </p>
+                        <p className="text-text-secondary">{st.motivo}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm("Remover este strike do usuário?")) return;
+                          try {
+                            const updated = await removeEvaluatorStrike(editingUser.id, st.id);
+                            setEditingUser((prev) =>
+                              prev ? { ...prev, strikes: updated.strikes, strikesCount: updated.strikesCount } : prev
+                            );
+                            setUsers((prev) =>
+                              prev.map((u) =>
+                                u.id === editingUser.id
+                                  ? { ...u, strikes: updated.strikes, strikesCount: updated.strikesCount }
+                                  : u
+                              )
+                            );
+                            showToast("✅ Strike removido do usuário.");
+                          } catch (_err) {
+                            setModalError("❌ Erro ao remover strike.");
+                          }
+                        }}
+                        className="shrink-0 rounded-md border border-error/30 px-2 py-0.5 text-[10px] font-bold text-error hover:bg-error-light/40 cursor-pointer"
+                      >
+                        Remover
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {modalError && (
               <p className="rounded-xl border border-error/40 bg-error-light/30 p-2.5 text-xs font-semibold text-error">

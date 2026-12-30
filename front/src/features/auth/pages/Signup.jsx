@@ -1,9 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Card } from "../../../components/ui/Card/Card";
+import { Badge } from "../../../components/ui/Badge/Badge";
 import { Input } from "../../../components/ui/Input/Input";
 import { PasswordInput } from "../../../components/ui/Input/PasswordInput";
 import { Button } from "../../../components/ui/Button/Button";
@@ -11,6 +11,11 @@ import { Select } from "../../../components/ui/Select/Select";
 import { cadastrarUsuario, ERROS_FIREBASE } from "../../../app/services/authService";
 import { formatPseEdition } from "../../../app/services/pseService";
 import { PSE_TEAM_OPTIONS } from "../../../app/config/pseTeams";
+import {
+  CURSOS_CEFET_OPTIONS,
+  identificarCursoPorMatricula,
+  normalizarMatricula,
+} from "../../../app/config/cursosCefet";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { signupSchema } from "../schemas/signupSchema";
 import logo from "../../../assets/logo.svg";
@@ -30,9 +35,11 @@ export function Signup() {
     handleSubmit,
     watch,
     trigger,
+    setValue,
     formState: { errors },
   } = useForm({
     resolver: zodResolver(signupSchema),
+    defaultValues: { curso: '' },
     mode: 'onChange',
   });
 
@@ -44,6 +51,29 @@ export function Signup() {
     );
   }
 
+
+  // Identificação automática do curso a partir da matrícula (local, zero leituras no Firestore)
+  const matriculaValue = watch('matricula') ?? '';
+  const deteccaoCurso = useMemo(
+    () => identificarCursoPorMatricula(matriculaValue),
+    [matriculaValue]
+  );
+  const lastAutoCursoRef = useRef(null);
+
+  useEffect(() => {
+    if (deteccaoCurso.curso) {
+      lastAutoCursoRef.current = deteccaoCurso.curso;
+      setValue('curso', deteccaoCurso.curso, { shouldValidate: true });
+    } else if (lastAutoCursoRef.current) {
+      // Se o aluno tinha um curso detectado automaticamente e alterou/apagou a matrícula,
+      // limpa o campo para evitar envio de curso desatualizado.
+      lastAutoCursoRef.current = null;
+      setValue('curso', '', { shouldValidate: Boolean(matriculaValue.trim()) });
+    }
+  }, [deteccaoCurso.curso, matriculaValue, setValue]);
+
+  const showManualCursoFallback =
+    deteccaoCurso.needsManualFallback || (!deteccaoCurso.curso && Boolean(errors.curso));
 
   // Revalida o campo confirmPassword apenas quando ele já tiver algum valor digitado
   const passwordValue = watch('password');
@@ -60,6 +90,19 @@ export function Signup() {
       navigate('/home');
     }
   }, [user, navigate]);
+
+  const PCDOptions = [
+    { value: "sim", label: "Sim" },
+    { value: "nao", label: "Não" },
+  ];
+
+  const neurodivergenteOptions = [
+    { value: "nao", label: "Não" },
+    { value: "TEA", label: "TEA" },
+    { value: "TDAH", label: "TDAH" },
+    { value: "Hiperatividade", label: "Hiperatividade" },
+    { value: "outro", label: "Outro" },
+  ];
 
   // DIDÁTICO [ETAPA 3.1]: Importa a lista única de subequipes abertas do PSE
   // (WolfByte e WolfBotz) centralizada em src/app/config/pseTeams.js.
@@ -90,18 +133,23 @@ export function Signup() {
     setLoading(true);
 
     try {
+      const matriculaNormalizada = normalizarMatricula(data.matricula);
+      const cursoFinal = identificarCursoPorMatricula(matriculaNormalizada).curso || data.curso;
+
       // Chama a função real do Firebase (criada no authService.js)
       // Ela cria a conta no Auth E salva o perfil no Firestore
       await cadastrarUsuario({
         name: data.name,
         email: data.email,
         password: data.password,
-        matricula: data.matricula,
+        matricula: matriculaNormalizada,
         telefone: data.telefone,
         team: data.team,
         genero: data.genero,
+        pcd: data.pcd,
+        neurodivergente: data.neurodivergente,
         dataNascimento: data.dataNascimento,
-        curso: data.curso,
+        curso: cursoFinal,
         periodo: data.periodo,
         edition: activePse.edition,
       });
@@ -292,17 +340,55 @@ export function Signup() {
                           {errors.genero && <p className="mt-1 text-xs text-error">{errors.genero.message}</p>}
                         </label>
 
-                        <label>
-                          <span className="mb-2 text-xs font-semibold text-text-secondary">
-                            Curso
-                          </span>
-                          <Input
-                            type="text"
-                            placeholder="Ex: Engenharia de Computação"
-                            {...register("curso")}
-                          />
-                          {errors.curso && <p className="mt-1 text-xs text-error">{errors.curso.message}</p>}
-                        </label>
+                        <div>
+                          <label className="block">
+                            <span className="mb-2 text-xs font-semibold text-text-secondary">
+                              Matrícula
+                            </span>
+                            <Input
+                              type="text"
+                              placeholder="Ex: 1234567BCC ou 1234567GPROD"
+                              {...register("matricula")}
+                            />
+                          </label>
+                          {errors.matricula && (
+                            <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>
+                          )}
+
+                          {/* Feedback visual imediato do curso identificado automaticamente */}
+                          {deteccaoCurso.curso && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5" role="status" aria-live="polite">
+                              <Badge variant="success" className="text-[11px]">
+                                ✅ Curso identificado: {deteccaoCurso.curso}
+                              </Badge>
+                              <span className="text-[11px] text-text-secondary">
+                                ({deteccaoCurso.sigla})
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Fallback manual exibido apenas para matrículas antigas (só números) ou siglas desconhecidas */}
+                          {showManualCursoFallback && (
+                            <label className="mt-3 block">
+                              <span className="mb-1.5 block text-xs font-semibold text-text-secondary">
+                                Curso (seleção manual)
+                              </span>
+                              <p className="mb-1.5 text-[11px] text-text-secondary">
+                                {deteccaoCurso.sigla
+                                  ? `Sigla "${deteccaoCurso.sigla}" não reconhecida. Selecione seu curso abaixo.`
+                                  : "Não foi possível identificar o curso pela matrícula. Selecione abaixo (ou digite a sigla no final da matrícula)."}
+                              </p>
+                              <Select
+                                options={CURSOS_CEFET_OPTIONS}
+                                placeholder="Selecione seu curso"
+                                {...register("curso")}
+                              />
+                              {errors.curso && (
+                                <p className="mt-1 text-xs text-error">{errors.curso.message}</p>
+                              )}
+                            </label>
+                          )}
+                        </div>
 
                         <label>
                           <span className="mb-2 text-xs font-semibold text-text-secondary">
@@ -314,18 +400,6 @@ export function Signup() {
                             {...register("periodo")}
                           />
                           {errors.periodo && <p className="mt-1 text-xs text-error">{errors.periodo.message}</p>}
-                        </label>
-
-                        <label>
-                          <span className="mb-2 text-xs font-semibold text-text-secondary">
-                            Matrícula
-                          </span>
-                          <Input
-                            type="text"
-                            placeholder="1234567ABC"
-                            {...register("matricula")}
-                          />
-                          {errors.matricula && <p className="mt-1 text-xs text-error">{errors.matricula.message}</p>}
                         </label>
 
                         <label>
@@ -343,6 +417,30 @@ export function Signup() {
                             }}
                           />
                           {errors.telefone && <p className="mt-1 text-xs text-error">{errors.telefone.message}</p>}
+                        </label>
+
+                        <label>
+                          <span className="mb-2 text-xs font-semibold text-text-secondary">
+                            Neurodivergente
+                          </span>
+                          <Select
+                            options={neurodivergenteOptions}
+                            placeholder="Escolha sua condição"
+                            {...register("neurodivergente")}
+                          />
+                          {errors.neurodivergente && <p className="mt-1 text-xs text-error">{errors.neurodivergente.message}</p>}
+                        </label>
+
+                        <label>
+                          <span className="mb-2 text-xs font-semibold text-text-secondary">
+                            PCD
+                          </span>
+                          <Select
+                            options={PCDOptions}
+                            placeholder="Escolha sua condição"
+                            {...register("pcd")}
+                          />
+                          {errors.pcd && <p className="mt-1 text-xs text-error">{errors.pcd.message}</p>}
                         </label>
 
                         <label>

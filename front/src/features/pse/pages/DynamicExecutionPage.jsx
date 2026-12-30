@@ -15,6 +15,8 @@ import { navigationItems } from "../../../app/config/navigation";
 import { formatEquipeDisplayName, getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { listPchBySemester, getSessionPchSlotIds } from "../../../app/services/pchService";
+import { registerEvaluatorStrike } from "../../../app/services/userService";
+import { notifyUser } from "../../../app/services/notificationService";
 import { EvaluateCandidateModal } from "../components/EvaluateCandidateModal";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { ROLES } from "../../../app/auth/roles";
@@ -357,6 +359,8 @@ export function DynamicExecutionPage() {
               email: perfil.email ?? '---',
               team: application.equipeDesejada ?? '---',
               matricula: perfil.matricula ?? '---',
+              pcd: Boolean(perfil.pcd),
+              neurodivergente: perfil.neurodivergente ?? 'nao',
               initials,
               isPresent: isPresentSaved,
             };
@@ -408,6 +412,7 @@ export function DynamicExecutionPage() {
               isPchFree,
               confirmadoPrevia,
               inSessionCall,
+              faltaComputada: Boolean(savedAtt?.faltaComputada),
               addedManually: Boolean(
                 savedAtt && savedAtt.presente === true && !isPchFree && !savedAtt.confirmadoPrevia && !isLeader
               ),
@@ -859,9 +864,16 @@ export function DynamicExecutionPage() {
         finalizadaEm: new Date(),
       });
 
-      // DIDÁTICO: Computa oficialmente a ausência apenas quando a sessão da dinâmica em grupo é finalizada
+      // DIDÁTICO: Computa oficialmente a ausência dos candidatos E aplica strikes nos avaliadores faltantes
+      // apenas quando a sessão da dinâmica em grupo é finalizada.
       const absentCandidates = candidates.filter((c) => !c.isPresent);
+      const absentEvaluators = evaluators.filter(
+        (e) => e.inSessionCall && !e.isPresent && e.id !== sessionLeader?.id && !e.faltaComputada
+      );
       const nowIso = new Date().toISOString();
+      const sessionTitle = sessionInfo?.title || `Dinâmica ${sessionInfo?.date || ''}`;
+      const sessionDate = sessionInfo?.date || '';
+
       await Promise.all([
         // DIDÁTICO: Garante que todos os candidatos presentes tenham presente: true gravado no encerramento
         ...candidates
@@ -892,21 +904,73 @@ export function DynamicExecutionPage() {
             { merge: true }
           )
         ),
+        ...absentEvaluators.map((e) =>
+          setDoc(
+            doc(db, `dynamic_sessions/${id}/attendance`, e.id),
+            {
+              userId: e.id,
+              tipo: "evaluator",
+              presente: false,
+              confirmadoPrevia: Boolean(e.confirmadoPrevia),
+              faltaComputada: true,
+              faltaComputadaEm: new Date(),
+            },
+            { merge: true }
+          )
+        ),
         ...absentCandidates
           .filter((c) => Boolean(c.applicationId))
           .map((c) =>
             updateDoc(doc(db, 'applications', c.applicationId), {
               faltasDinamica: arrayUnion({
                 sessionId: id,
-                sessionTitle: sessionInfo?.title || `Dinâmica ${sessionInfo?.date || ''}`,
-                sessionDate: sessionInfo?.date || '',
+                sessionTitle,
+                sessionDate,
                 computadaEm: nowIso,
               }),
             })
           ),
       ]);
-      if (false) await updateDoc(doc(db, 'dynamic_sessions', id), {
-      });
+
+      // Registra 1 strike por avaliador ausente (idempotente por sessão) e envia notificação não-bloqueante
+      if (absentEvaluators.length > 0 && !sessionInfo?.evaluatorStrikesComputed) {
+        await Promise.allSettled(
+          absentEvaluators.map(async (e) => {
+            const res = await registerEvaluatorStrike(e.id, {
+              id: `dinamica_${id}`,
+              tipo: 'dinamica',
+              referenciaId: id,
+              titulo: sessionTitle,
+              data: sessionDate,
+              motivo: 'Ausência registrada na chamada da Dinâmica em Grupo',
+              registradoPor: currentUserId || '',
+              registradoPorNome: user?.name || 'Líder da Banca',
+            });
+            if (!res.alreadyRegistered) {
+              await notifyUser(e.id, {
+                title: 'Strike registrado — Falta em Dinâmica',
+                description: `Foi registrado um strike pela sua ausência na sessão "${sessionTitle}"${sessionDate ? ` (${sessionDate})` : ''}.`,
+                statusBadgeText: 'Strike',
+                statusBadgeVariant: 'error',
+                avatarInitials: 'ST',
+              }).catch(() => null);
+            }
+          })
+        );
+
+        await updateDoc(doc(db, 'dynamic_sessions', id), {
+          evaluatorStrikesComputed: true,
+          absentEvaluatorIds: absentEvaluators.map((e) => e.id),
+        }).catch(() => null);
+
+        setEvaluators((prev) =>
+          prev.map((ev) =>
+            absentEvaluators.some((a) => a.id === ev.id)
+              ? { ...ev, faltaComputada: true }
+              : ev
+          )
+        );
+      }
     } catch (err) {
       console.error("[DynamicExecution] Erro ao finalizar dinâmica master:", err);
     }
@@ -917,37 +981,26 @@ export function DynamicExecutionPage() {
     ? sessionInfo.presentEvaluatorIds
     : evaluators.filter((e) => e.isPresent).map((e) => e.id);
 
-  // Retorna os nomes dos avaliadores presentes que ainda não lançaram nota para algum candidato presente do grupo
-  const getGroupPendingEvaluatorNames = (group) => {
-    const presentMembers = group.candidateIds.filter((cId) => {
-      const c = candidates.find((cand) => cand.id === cId);
-      return c ? c.isPresent : false;
-    });
-    if (presentMembers.length === 0 || presentEvaluatorIds.length === 0) return [];
-
-    const missingIds = new Set();
-    presentMembers.forEach((cId) => {
-      const byEval = evaluations[cId] || {};
-      presentEvaluatorIds.forEach((evId) => {
-        if (!byEval[evId]) missingIds.add(evId);
+  // Retorna os candidatos presentes do grupo que ainda NÃO receberam nenhuma avaliação (0 notas)
+  const getGroupUnevaluatedCandidates = (group) => {
+    return group.candidateIds
+      .map((cId) => candidates.find((cand) => cand.id === cId))
+      .filter((c) => {
+        if (!c || !c.isPresent) return false;
+        const byEval = evaluations[c.id] || {};
+        return Object.keys(byEval).length === 0;
       });
-    });
-
-    return Array.from(missingIds).map((evId) => {
-      const ev = evaluators.find((e) => e.id === evId);
-      return ev ? ev.name : 'Avaliador';
-    });
   };
 
-  // DIDÁTICO: Um grupo só é considerado totalmente avaliado quando TODOS os avaliadores presentes avaliaram TODOS os candidatos presentes
+  // Nova regra: um grupo está pronto para finalizar quando TODOS os trainees presentes
+  // possuem ao menos 1 avaliação (não é obrigatório que todos os avaliadores avaliem todos).
   const isGroupFullyEvaluated = (group) => {
     const presentMembers = group.candidateIds.filter((cId) => {
       const c = candidates.find((cand) => cand.id === cId);
       return c ? c.isPresent : false;
     });
     if (presentMembers.length === 0) return true;
-    if (presentEvaluatorIds.length === 0) return false;
-    return getGroupPendingEvaluatorNames(group).length === 0;
+    return getGroupUnevaluatedCandidates(group).length === 0;
   };
 
   const allGroupsFinalized = groups.length > 0 && groups.every((g) => g.status === "finalizado");
@@ -1210,7 +1263,28 @@ export function DynamicExecutionPage() {
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <Avatar initials={c.initials} size="sm" className="shrink-0" />
                           <div className="min-w-0 flex-1">
-                            <p className="font-bold text-text-primary text-sm truncate">{c.name}</p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-bold text-text-primary text-sm truncate">{c.name}</p>
+                              {c.pcd && (
+                                <span
+                                  title="Pessoa com Deficiência (PCD)"
+                                  aria-label="Pessoa com Deficiência (PCD)"
+                                  className="inline-flex items-center rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800"
+                                >
+                                  ♿ PCD
+                                </span>
+                              )}
+                              {c.neurodivergente &&
+                                !['nao', 'não', ''].includes(String(c.neurodivergente).trim().toLowerCase()) && (
+                                  <span
+                                    title={`Neurodivergência: ${c.neurodivergente}`}
+                                    aria-label={`Neurodivergência: ${c.neurodivergente}`}
+                                    className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800"
+                                  >
+                                    🧠 {c.neurodivergente}
+                                  </span>
+                                )}
+                            </div>
                             <p className="text-xs text-text-secondary truncate">{getPseTeamOptionLabel(c.team)}</p>
                           </div>
                         </div>
@@ -1399,7 +1473,7 @@ export function DynamicExecutionPage() {
                   // DIDÁTICO: Apenas membros PRESENTES são exibidos como integrantes ativos do grupo
                   const groupMembers = candidates.filter((c) => group.candidateIds.includes(c.id) && c.isPresent);
                   const isFinalized = group.status === "finalizado";
-                  const pendingEvaluatorNames = getGroupPendingEvaluatorNames(group);
+                  const unevaluatedCandidates = getGroupUnevaluatedCandidates(group);
                   const isFullyEvaluated = isGroupFullyEvaluated(group);
                   const isEvaluatingThisGroup = evaluatingGroupId === group.id;
                   const isCollapsed = collapsedGroupIds.has(group.id);
@@ -1480,10 +1554,12 @@ export function DynamicExecutionPage() {
                             {groupMembers.map((member) => {
                               const memberEvals = evaluations[member.id] || {};
                               const myEvalData = currentUserId ? memberEvals[currentUserId] : null;
+                              const totalEvalCount = Object.keys(memberEvals).length;
                               const completedPresentCount = presentEvaluatorIds.filter(
                                 (evId) => Boolean(memberEvals[evId])
                               ).length;
                               const totalPresentEvaluators = presentEvaluatorIds.length;
+                              const hasAtLeastOneEval = totalEvalCount >= 1;
                               const isBeingDragged = draggedCandidateId === member.id;
 
                               return (
@@ -1511,14 +1587,33 @@ export function DynamicExecutionPage() {
                                     <div>
                                       <div className="flex items-center gap-2 flex-wrap">
                                         <p className="font-bold text-text-primary text-sm">{member.name}</p>
+                                        {member.pcd && (
+                                          <span
+                                            title="Pessoa com Deficiência (PCD)"
+                                            aria-label="Pessoa com Deficiência (PCD)"
+                                            className="inline-flex items-center rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800"
+                                          >
+                                            ♿ PCD
+                                          </span>
+                                        )}
+                                        {member.neurodivergente &&
+                                          !['nao', 'não', ''].includes(String(member.neurodivergente).trim().toLowerCase()) && (
+                                            <span
+                                              title={`Neurodivergência: ${member.neurodivergente}`}
+                                              aria-label={`Neurodivergência: ${member.neurodivergente}`}
+                                              className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800"
+                                            >
+                                              🧠 {member.neurodivergente}
+                                            </span>
+                                          )}
                                         {myEvalData ? (
                                           <Badge variant="success">Sua nota: {myEvalData.notaFinal ?? myEvalData.finalScore}</Badge>
                                         ) : null}
-                                        {totalPresentEvaluators > 0 && (
-                                          <Badge variant={completedPresentCount >= totalPresentEvaluators ? "success" : "info"}>
-                                            Avaliações: {completedPresentCount}/{totalPresentEvaluators}
-                                          </Badge>
-                                        )}
+                                        <Badge variant={hasAtLeastOneEval ? "success" : "warning"}>
+                                          {hasAtLeastOneEval
+                                            ? `Avaliado (${Math.max(completedPresentCount, totalEvalCount)}${totalPresentEvaluators > 0 ? `/${totalPresentEvaluators}` : ''})`
+                                            : "Sem avaliação"}
+                                        </Badge>
                                       </div>
                                       <p className="text-xs text-text-secondary">{getPseTeamOptionLabel(member.team)}</p>
                                     </div>
@@ -1546,15 +1641,21 @@ export function DynamicExecutionPage() {
                             </div>
                           )}
 
-                          {/* Footer do grupo: indica pendências individuais e libera finalização para o Líder após todos avaliarem */}
+                          {/* Footer do grupo: garante ao menos 1 avaliação por trainee presente */}
                           {!isFinalized && (
                             <div className="flex flex-col gap-2 pt-3 border-t border-border/60 mt-1">
-                              {pendingEvaluatorNames.length > 0 && (
+                              {unevaluatedCandidates.length > 0 ? (
                                 <p className="text-xs text-text-secondary">
-                                  Aguardando avaliação de:{" "}
-                                  <strong className="text-text-primary">{pendingEvaluatorNames.join(", ")}</strong>
+                                  Falta pelo menos 1 avaliação para:{" "}
+                                  <strong className="text-text-primary">
+                                    {unevaluatedCandidates.map((c) => c.name).join(", ")}
+                                  </strong>
                                 </p>
-                              )}
+                              ) : groupMembers.length > 0 ? (
+                                <p className="text-xs font-semibold text-emerald-700">
+                                  ✅ Todos os trainees deste grupo já possuem ao menos 1 avaliação.
+                                </p>
+                              ) : null}
 
                               {isUserLeader && (
                                 <Button

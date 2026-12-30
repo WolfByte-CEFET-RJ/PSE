@@ -33,10 +33,10 @@ export function Login() {
     mode: 'onChange',
   })
 
-  // Se já estiver logado, redireciona para a Home
+  // Se já existir uma sessão ativa, redireciona para a tela de escolha de visão (sem pedir login/senha novamente)
   useEffect(() => {
     if (user) {
-      navigate('/home');
+      navigate('/selecionar-visao', { replace: true });
     }
   }, [user, navigate]);
 
@@ -49,8 +49,8 @@ export function Login() {
       // Chama a função real de login do authService.js
       await fazerLogin(data.email, data.password)
 
-      // Deu certo! Redireciona para a Home
-      navigate('/home')
+      // Deu tudo certo! Redireciona para a tela de escolha de visão
+      navigate('/selecionar-visao', { replace: true })
 
     } catch (erro) {
       // Traduz o código de erro técnico do Firebase para PT-BR

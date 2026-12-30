@@ -16,7 +16,12 @@ import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { PchScheduleGrid } from "../../../components/composed/PchScheduleGrid/PchScheduleGrid";
 import { navigationItems } from "../../../app/config/navigation";
 import { getPseTeamOptionLabel } from "../../../app/config/pseTeams";
-import { getUserPch, saveUserPch } from "../../../app/services/pchService";
+import {
+  PCH_MIN_WEEKDAY_HOURS,
+  getUserPch,
+  sanitizeSlotModes,
+  saveUserPch,
+} from "../../../app/services/pchService";
 import { buildEditionFilters, formatPseEdition } from "../../../app/services/pseService";
 import { useAuth } from "../../../app/auth/AuthContext";
 
@@ -69,6 +74,7 @@ export function ApplicationSummaryPage() {
 
   // Estados da Grade Semanal do Candidato (PCH — Etapa 05)
   const [pchSlots, setPchSlots] = useState([]);
+  const [pchSlotModes, setPchSlotModes] = useState({});
   const [savingPch, setSavingPch] = useState(false);
   const [pchToast, setPchToast] = useState('');
   const [pchError, setPchError] = useState('');
@@ -170,11 +176,13 @@ export function ApplicationSummaryPage() {
 
           if (Array.isArray(appData.pchSlots) && appData.pchSlots.length > 0) {
             setPchSlots(appData.pchSlots);
+            setPchSlotModes(sanitizeSlotModes(appData.pchSlots, appData.pchSlotModes));
           } else {
             try {
               const pchDoc = await getUserPch(user.id, editionStr);
               if (active && pchDoc && Array.isArray(pchDoc.slots)) {
                 setPchSlots(pchDoc.slots);
+                setPchSlotModes(sanitizeSlotModes(pchDoc.slots, pchDoc.slotModes));
               }
             } catch (pchErr) {
               console.warn('[ApplicationSummary] Erro ao carregar PCH:', pchErr);
@@ -204,6 +212,7 @@ export function ApplicationSummaryPage() {
             const pchDoc = await getUserPch(user.id, editionStr).catch(() => null);
             if (active && pchDoc && Array.isArray(pchDoc.slots)) {
               setPchSlots(pchDoc.slots);
+              setPchSlotModes(sanitizeSlotModes(pchDoc.slots, pchDoc.slotModes));
             }
           }
         }
@@ -236,10 +245,12 @@ export function ApplicationSummaryPage() {
         tipoUsuario: 'trainee',
         equipes: user?.teams ?? [],
         slots: pchSlots,
+        slotModes: pchSlotModes,
         applicationId: appId,
       });
 
       setPchSlots(result.slots);
+      setPchSlotModes(result.slotModes);
       setUser((prev) =>
         prev
           ? {
@@ -252,6 +263,10 @@ export function ApplicationSummaryPage() {
       setPchToast(`✅ Disponibilidade semanal salva com sucesso (${result.totalHorasLivres}h livres)!`);
       setTimeout(() => setPchToast(''), 5000);
     } catch (err) {
+      if (err?.code === 'pch/min-weekday-hours') {
+        setPchError(`⚠️ ${err.message}`);
+        return;
+      }
       console.error('[ApplicationSummary] Erro ao salvar PCH:', err, {
         failedStep: err?.failedStep,
         userId: user.id,
@@ -581,6 +596,9 @@ export function ApplicationSummaryPage() {
           <PchScheduleGrid
             value={pchSlots}
             onChange={setPchSlots}
+            slotModes={pchSlotModes}
+            onSlotModesChange={setPchSlotModes}
+            minWeekdayHours={PCH_MIN_WEEKDAY_HOURS}
           />
 
           {pchToast && (

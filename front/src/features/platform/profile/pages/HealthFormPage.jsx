@@ -171,6 +171,13 @@ export function HealthFormPage() {
               </label>
             </div>
 
+            <div className="rounded-xl border border-info/30 bg-info-light/30 px-3.5 py-2.5 text-xs text-text-secondary leading-relaxed">
+              <strong className="text-primary">Informação para a banca:</strong> os dados de{" "}
+              <strong>PCD</strong> e <strong>neurodivergência</strong> são carregados do seu perfil e{" "}
+              exibidos como um símbolo discreto para os avaliadores na <strong>dinâmica em grupo</strong>,
+              garantindo acolhimento e acessibilidade. Você pode atualizá-los acima sempre que necessário.
+            </div>
+
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-semibold text-text-secondary">
                 Alergias (opcional)

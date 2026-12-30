@@ -13,38 +13,60 @@
 //     rola a tela e a grade horizontalmente sem marcar horários por acidente.
 // ============================================================================
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '../../ui/Badge/Badge';
 import { Button } from '../../ui/Button/Button';
 import {
   PCH_DAYS,
   PCH_HOURS,
+  PCH_MIN_WEEKDAY_HOURS,
+  PCH_MODES,
   PCH_SHIFTS,
   buildSlotId,
+  countWeekdayHours,
+  sanitizeSlotModes,
   sanitizeSlots,
 } from '../../../app/services/pchService';
 
 export function PchScheduleGrid({
   value = [],
   onChange,
+  slotModes = {},
+  onSlotModesChange = null,
+  minWeekdayHours = PCH_MIN_WEEKDAY_HOURS,
   readOnly = false,
   onCopyPrevious = null,
   previousSemesterLabel = '',
   copyLoading = false,
 }) {
+  // Pincel de modalidade ativo (usado ao clicar/arrastar novos blocos)
+  const [activeMode, setActiveMode] = useState(PCH_MODES.PRESENCIAL);
+  const supportsModes = typeof onSlotModesChange === 'function' || (slotModes && Object.keys(slotModes).length > 0);
+
   // Converte a lista de slots em um Set para consulta instantânea O(1) ao renderizar as 84 células
   const selectedSet = useMemo(() => new Set(value), [value]);
+  const normalizedModes = useMemo(
+    () => sanitizeSlotModes(value, slotModes),
+    [value, slotModes]
+  );
 
-  // Ref síncrono com o estado mais recente dos slots (evita que dois eventos rápidos no mesmo
-  // frame leiam um selectedSet desatualizado e sobrescrevam o clique anterior!)
+  // Refs síncronos com o estado mais recente (evita corrida entre cliques rápidos no mesmo frame)
   const latestSetRef = useRef(new Set(value));
+  const latestModesRef = useRef(normalizedModes);
+  const activeModeRef = useRef(activeMode);
   useEffect(() => {
     latestSetRef.current = new Set(value);
   }, [value]);
+  useEffect(() => {
+    latestModesRef.current = normalizedModes;
+  }, [normalizedModes]);
+  useEffect(() => {
+    activeModeRef.current = activeMode;
+  }, [activeMode]);
 
-  // Refs síncronos para controlar o arraste com mouse ("add" ou "remove") sem atraso de re-render
+  // Refs síncronos para controlar o arraste com mouse ("add" | "remove" | "switch") sem atraso de re-render
   const isDraggingRef = useRef(false);
-  const dragModeRef = useRef(null);
+  const dragActionRef = useRef(null);
 
   // Refs para distinguir toque rápido (selecionar) de arraste/rolagem no mobile (touch/pen)
   const lastPointerTypeRef = useRef('mouse');
@@ -66,14 +88,14 @@ export function PchScheduleGrid({
 
     const handlePointerCancel = () => {
       isDraggingRef.current = false;
-      dragModeRef.current = null;
+      dragActionRef.current = null;
       touchMovedRef.current = true;
       touchStartRef.current = null;
     };
 
     const stopDragging = () => {
       isDraggingRef.current = false;
-      dragModeRef.current = null;
+      dragActionRef.current = null;
       touchStartRef.current = null;
     };
 
@@ -91,27 +113,46 @@ export function PchScheduleGrid({
     };
   }, []);
 
-  // Alterna o estado de um único slot (usado no toque mobile e teclado)
-  const toggleSlot = (slotId) => {
-    const isAlreadySelected = latestSetRef.current.has(slotId);
-    const nextMode = isAlreadySelected ? 'remove' : 'add';
-    applySlotChange(slotId, nextMode);
-    return nextMode;
+  const emitChange = (nextSlots, nextModes) => {
+    const cleanSlots = sanitizeSlots(nextSlots);
+    const cleanModes = sanitizeSlotModes(cleanSlots, nextModes);
+    latestSetRef.current = new Set(cleanSlots);
+    latestModesRef.current = cleanModes;
+    if (onChange) onChange(cleanSlots);
+    if (onSlotModesChange) onSlotModesChange(cleanModes);
   };
 
-  // Aplica a adição ou remoção de um único slot de forma síncrona e avisa o pai via onChange
-  const applySlotChange = (slotId, mode) => {
+  // Alterna o estado de um único slot (usado no toque mobile, clique inicial e teclado)
+  // - Mesmo modo já marcado -> remove
+  // - Outro modo marcado -> troca para o pincel ativo
+  // - Vazio -> adiciona com o pincel ativo
+  const toggleSlot = (slotId) => {
+    const isAlreadySelected = latestSetRef.current.has(slotId);
+    const currentMode = latestModesRef.current[slotId] || PCH_MODES.PRESENCIAL;
+    const brushMode = onSlotModesChange ? activeModeRef.current : PCH_MODES.PRESENCIAL;
+    const nextAction =
+      isAlreadySelected && (!onSlotModesChange || currentMode === brushMode)
+        ? { type: 'remove' }
+        : { type: 'set', mode: brushMode };
+    applySlotChange(slotId, nextAction);
+    return nextAction;
+  };
+
+  // Aplica a adição/troca de modalidade ou remoção de um único slot de forma síncrona
+  const applySlotChange = (slotId, action) => {
     if (readOnly || !onChange) return;
     const nextSet = new Set(latestSetRef.current);
+    const nextModes = { ...latestModesRef.current };
 
-    if (mode === 'add') {
+    if (action.type === 'set') {
       nextSet.add(slotId);
+      nextModes[slotId] = action.mode;
     } else {
       nextSet.delete(slotId);
+      delete nextModes[slotId];
     }
 
-    latestSetRef.current = nextSet;
-    onChange(sanitizeSlots(Array.from(nextSet)));
+    emitChange(Array.from(nextSet), nextModes);
   };
 
   // No mouse, inicia imediatamente o clique-e-arraste.
@@ -129,24 +170,24 @@ export function PchScheduleGrid({
     if (e.button !== 0) return;
     e.preventDefault();
 
-    const nextMode = toggleSlot(slotId);
+    const nextAction = toggleSlot(slotId);
     isDraggingRef.current = true;
-    dragModeRef.current = nextMode;
+    dragActionRef.current = nextAction;
   };
 
   // Enquanto o botão esquerdo do mouse estiver pressionado, pinta/limpa por onde passa
   const handleCellPointerEnter = (e, slotId) => {
-    if (readOnly || e.pointerType !== 'mouse' || !isDraggingRef.current || !dragModeRef.current) {
+    if (readOnly || e.pointerType !== 'mouse' || !isDraggingRef.current || !dragActionRef.current) {
       return;
     }
 
     if ((e.buttons & 1) !== 1) {
       isDraggingRef.current = false;
-      dragModeRef.current = null;
+      dragActionRef.current = null;
       return;
     }
 
-    applySlotChange(slotId, dragModeRef.current);
+    applySlotChange(slotId, dragActionRef.current);
   };
 
   // Executa a alternância no toque simples (mobile) ou teclado (Enter/Espaço)
@@ -176,108 +217,178 @@ export function PchScheduleGrid({
     if (readOnly || !onChange) return;
     const hours = PCH_SHIFTS[shiftKey] ?? [];
     const shiftSlots = PCH_DAYS.flatMap((d) => hours.map((h) => buildSlotId(d.id, h)));
+    const brushMode = onSlotModesChange ? activeModeRef.current : PCH_MODES.PRESENCIAL;
 
-    const allMarked = shiftSlots.every((id) => selectedSet.has(id));
+    const allMarkedSameMode = shiftSlots.every(
+      (id) => selectedSet.has(id) && (!onSlotModesChange || (normalizedModes[id] || PCH_MODES.PRESENCIAL) === brushMode)
+    );
     const nextSet = new Set(selectedSet);
+    const nextModes = { ...normalizedModes };
 
     for (const id of shiftSlots) {
-      if (allMarked) {
+      if (allMarkedSameMode) {
         nextSet.delete(id);
+        delete nextModes[id];
       } else {
         nextSet.add(id);
+        nextModes[id] = brushMode;
       }
     }
 
-    onChange(sanitizeSlots(Array.from(nextSet)));
+    emitChange(Array.from(nextSet), nextModes);
   };
 
   // Atalho: clicando no cabeçalho do dia (ex: "Seg"), marca/desmarca o dia inteiro
   const handleToggleDayColumn = (dayId) => {
     if (readOnly || !onChange) return;
     const daySlots = PCH_HOURS.map((h) => buildSlotId(dayId, h));
-    const allMarked = daySlots.every((id) => selectedSet.has(id));
+    const brushMode = onSlotModesChange ? activeModeRef.current : PCH_MODES.PRESENCIAL;
+
+    const allMarkedSameMode = daySlots.every(
+      (id) => selectedSet.has(id) && (!onSlotModesChange || (normalizedModes[id] || PCH_MODES.PRESENCIAL) === brushMode)
+    );
     const nextSet = new Set(selectedSet);
+    const nextModes = { ...normalizedModes };
 
     for (const id of daySlots) {
-      if (allMarked) {
+      if (allMarkedSameMode) {
         nextSet.delete(id);
+        delete nextModes[id];
       } else {
         nextSet.add(id);
+        nextModes[id] = brushMode;
       }
     }
 
-    onChange(sanitizeSlots(Array.from(nextSet)));
+    emitChange(Array.from(nextSet), nextModes);
   };
 
   const handleClearAll = () => {
     if (readOnly || !onChange) return;
-    onChange([]);
+    emitChange([], {});
   };
 
   const totalHours = selectedSet.size;
+  const weekdayHours = useMemo(() => countWeekdayHours(Array.from(selectedSet)), [selectedSet]);
+  const meetsMinWeekday = weekdayHours >= minWeekdayHours;
+  const presencialCount = useMemo(
+    () => Array.from(selectedSet).filter((id) => (normalizedModes[id] || PCH_MODES.PRESENCIAL) === PCH_MODES.PRESENCIAL).length,
+    [selectedSet, normalizedModes]
+  );
+  const onlineCount = totalHours - presencialCount;
 
   return (
     <div className="flex flex-col gap-3 select-none">
-      {/* Barra superior: Contador de horas + Atalhos rápidos de turno */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 rounded-2xl border border-border/80 bg-surface-muted/40 p-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Badge variant={totalHours > 0 ? 'success' : 'info'}>
-            🕒 {totalHours} {totalHours === 1 ? 'hora livre marcada' : 'horas livres marcadas'}
-          </Badge>
-          {!readOnly && (
-            <span className="text-[11px] text-text-secondary">
-              No PC, clique ou arraste nos horários <strong>livres</strong>. No celular, toque para marcar ou arraste para rolar.
-            </span>
+      {/* Barra superior: Contadores (total, mínimo Seg–Sex, Presencial/Online) + Pincel + Atalhos */}
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-border/80 bg-surface-muted/40 p-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge variant={totalHours > 0 ? 'success' : 'info'}>
+              🕒 {totalHours}h {totalHours === 1 ? 'livre' : 'livres'}
+            </Badge>
+            {minWeekdayHours > 0 && (
+              <Badge variant={meetsMinWeekday ? 'success' : 'warning'}>
+                {meetsMinWeekday ? '✅' : '⚠️'} Seg–Sex: {weekdayHours}/{minWeekdayHours}h
+              </Badge>
+            )}
+            {supportsModes && (
+              <>
+                <Badge variant="success">🏢 {presencialCount}h Presencial</Badge>
+                <Badge variant="info">💻 {onlineCount}h Online</Badge>
+              </>
+            )}
+          </div>
+
+          {!readOnly && onSlotModesChange && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-border/80 bg-white p-1 self-start lg:self-auto">
+              <span className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+                Marcar como:
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveMode(PCH_MODES.PRESENCIAL)}
+                aria-pressed={activeMode === PCH_MODES.PRESENCIAL}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  activeMode === PCH_MODES.PRESENCIAL
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-text-secondary hover:bg-surface-muted'
+                }`}
+              >
+                🏢 Presencial
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveMode(PCH_MODES.ONLINE)}
+                aria-pressed={activeMode === PCH_MODES.ONLINE}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  activeMode === PCH_MODES.ONLINE
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-text-secondary hover:bg-surface-muted'
+                }`}
+              >
+                💻 Online
+              </button>
+            </div>
           )}
         </div>
 
-        {!readOnly && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {onCopyPrevious && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={copyLoading}
-                onClick={onCopyPrevious}
-                className="min-h-0 py-1.5 px-2.5 text-[11px] font-bold"
-              >
-                {copyLoading
-                  ? 'Copiando...'
-                  : `📋 Copiar de ${previousSemesterLabel || 'Semestre Anterior'}`}
-              </Button>
-            )}
-            <button
-              type="button"
-              onClick={() => handleToggleShift('manha')}
-              className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-bold text-text-primary hover:border-primary/40 hover:bg-primary-light/30 transition cursor-pointer"
-            >
-              ☀️ Manhã (08h–12h)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleShift('tarde')}
-              className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-bold text-text-primary hover:border-primary/40 hover:bg-primary-light/30 transition cursor-pointer"
-            >
-              ⛅ Tarde (13h–18h)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleShift('noite')}
-              className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-bold text-text-primary hover:border-primary/40 hover:bg-primary-light/30 transition cursor-pointer"
-            >
-              🌙 Noite (18h–22h)
-            </button>
-            {totalHours > 0 && (
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          {!readOnly && (
+            <span className="text-[11px] text-text-secondary">
+              {onSlotModesChange
+                ? 'Escolha Presencial ou Online e clique/arraste nos horários livres (clicar no outro modo converte o bloco).'
+                : 'No PC, clique ou arraste nos horários livres. No celular, toque para marcar ou arraste para rolar.'}
+            </span>
+          )}
+
+          {!readOnly && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {onCopyPrevious && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={copyLoading}
+                  onClick={onCopyPrevious}
+                  className="min-h-0 py-1.5 px-2.5 text-[11px] font-bold"
+                >
+                  {copyLoading
+                    ? 'Copiando...'
+                    : `📋 Copiar de ${previousSemesterLabel || 'Semestre Anterior'}`}
+                </Button>
+              )}
               <button
                 type="button"
-                onClick={handleClearAll}
-                className="rounded-lg border border-error/30 bg-error-light/30 px-2.5 py-1 text-[11px] font-bold text-error hover:bg-error-light/60 transition cursor-pointer"
+                onClick={() => handleToggleShift('manha')}
+                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-bold text-text-primary hover:border-primary/40 hover:bg-primary-light/30 transition cursor-pointer"
               >
-                🗑️ Limpar
+                ☀️ Manhã (08h–12h)
               </button>
-            )}
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => handleToggleShift('tarde')}
+                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-bold text-text-primary hover:border-primary/40 hover:bg-primary-light/30 transition cursor-pointer"
+              >
+                ⛅ Tarde (13h–18h)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleShift('noite')}
+                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-bold text-text-primary hover:border-primary/40 hover:bg-primary-light/30 transition cursor-pointer"
+              >
+                🌙 Noite (18h–22h)
+              </button>
+              {totalHours > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="rounded-lg border border-error/30 bg-error-light/30 px-2.5 py-1 text-[11px] font-bold text-error hover:bg-error-light/60 transition cursor-pointer"
+                >
+                  🗑️ Limpar
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Tabela da Grade Semanal (6 dias x 14 faixas de 1h) */}
@@ -320,6 +431,8 @@ export function PchScheduleGrid({
                   {PCH_DAYS.map((day) => {
                     const slotId = buildSlotId(day.id, hour);
                     const isFree = selectedSet.has(slotId);
+                    const mode = normalizedModes[slotId] || PCH_MODES.PRESENCIAL;
+                    const isOnline = isFree && mode === PCH_MODES.ONLINE;
 
                     return (
                       <td key={slotId} className="p-1">
@@ -329,15 +442,25 @@ export function PchScheduleGrid({
                           onPointerDown={(e) => handleCellPointerDown(e, slotId)}
                           onPointerEnter={(e) => handleCellPointerEnter(e, slotId)}
                           onClick={(e) => handleCellClick(e, slotId)}
-                          aria-label={`${day.label} ${hour}:00 — ${isFree ? 'Livre' : 'Ocupado'}`}
+                          aria-label={`${day.label} ${hour}:00 — ${
+                            isFree ? (isOnline ? 'Livre Online' : 'Livre Presencial') : 'Ocupado'
+                          }`}
                           aria-pressed={isFree}
-                          className={`w-full h-8 md:h-7 rounded-lg text-[11px] font-bold transition-all duration-100 flex items-center justify-center touch-manipulation whitespace-nowrap ${
+                          className={`w-full h-8 md:h-7 rounded-lg text-[11px] font-bold transition-all duration-100 flex items-center justify-center touch-manipulation whitespace-nowrap px-1 ${
                             isFree
-                              ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-700/30'
+                              ? isOnline
+                                ? 'bg-sky-600 text-white shadow-xs ring-1 ring-sky-700/30'
+                                : 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-700/30'
                               : 'bg-surface-muted/60 text-text-secondary/60 hover:bg-border/50'
                           } ${readOnly ? 'cursor-default' : 'cursor-pointer'}`}
                         >
-                          {isFree ? '✅ Livre' : '—'}
+                          {isFree
+                            ? supportsModes
+                              ? isOnline
+                                ? '💻 Online'
+                                : '🏢 Presenc.'
+                              : '✅ Livre'
+                            : '—'}
                         </button>
                       </td>
                     );
@@ -351,11 +474,17 @@ export function PchScheduleGrid({
 
       {/* Legenda didática no rodapé da grade */}
       <div className="flex items-center justify-between flex-wrap gap-2 text-[11px] text-text-secondary px-1">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-3 w-3 rounded-xs bg-emerald-600" />
-            <strong>Verde:</strong> Horário Livre
+            <strong>Verde:</strong> {supportsModes ? 'Presencial' : 'Horário Livre'}
           </span>
+          {supportsModes && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-3 w-3 rounded-xs bg-sky-600" />
+              <strong>Azul:</strong> Online
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-3 w-3 rounded-xs bg-surface-muted border border-border" />
             <strong>Cinza:</strong> Em aula / Ocupado

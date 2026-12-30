@@ -26,7 +26,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 // auth e db: os dois serviços do Firebase configurados em firebase.js
 
-import { getActivePse } from '../services/pseService';
+import { getActivePse, formatPseEdition } from '../services/pseService';
 import { getSystemConfig, buildFallbackSystemConfig, isEligibleForEvaluator } from '../services/systemService';
 import {
   GLOBAL_SCOPE,
@@ -54,8 +54,27 @@ export function AuthProvider({ children }) {
   // Configuração Global do Ramo IEEE (/config/system -> semestreAtivo, pchObrigatorio, etc.)
   const [systemConfig, setSystemConfig] = useState(() => buildFallbackSystemConfig());
 
-  // Escopo de equipe selecionado manualmente na sessão (para Admin ou Líder/Gestor multi-equipe)
-  const [selectedTeamScope, setSelectedTeamScope] = useState(null);
+  // Escopo de equipe selecionado manualmente na sessão (persistido no sessionStorage para sobreviver a F5)
+  const [selectedTeamScope, setSelectedTeamScope] = useState(() => {
+    try {
+      return sessionStorage.getItem('pse_selected_team_scope') || null;
+    } catch (_err) {
+      return null;
+    }
+  });
+
+  const handleSetActiveTeamScope = (scope) => {
+    setSelectedTeamScope(scope);
+    try {
+      if (scope) {
+        sessionStorage.setItem('pse_selected_team_scope', scope);
+      } else {
+        sessionStorage.removeItem('pse_selected_team_scope');
+      }
+    } catch (_err) {
+      // ignora restrições de storage do navegador
+    }
+  };
 
   // Controla se o Firebase ainda está verificando a sessão e carregando o PSE.
   const [carregando, setCarregando] = useState(true);
@@ -147,6 +166,10 @@ export function AuthProvider({ children }) {
               genero: perfil.genero,
               pcd: perfil.pcd,
               neurodivergente: perfil.neurodivergente,
+              strikes: Array.isArray(perfil.strikes) ? perfil.strikes : [],
+              strikesCount: Number(
+                perfil.strikesCount ?? (Array.isArray(perfil.strikes) ? perfil.strikes.length : 0)
+              ),
               cargo: perfil.cargo,
               status: perfil.status,
               photoURL: perfil.photoURL ?? null,
@@ -163,9 +186,10 @@ export function AuthProvider({ children }) {
           }
         } else {
           // 🔴 Ninguém logado (ou acabou de fazer logout)
-          // Limpa todos os dados do usuário no estado global
+          // Limpa todos os dados do usuário no estado global e a visão de equipe salva
           setUser(null);
           setCurrentRole(ROLES.TRAINEE);
+          handleSetActiveTeamScope(null);
         }
       } catch (err) {
         // console.error('[AuthContext] Erro na verificação de sessão:', err);
@@ -274,6 +298,29 @@ export function AuthProvider({ children }) {
       : systemConfig?.pchObrigatorio
   );
 
+  // Helper para comparar semestres/edições ignorando prefixos (ex: "PSE 2026.1" === "2026.1")
+  const normalizeSem = (val) => {
+    const formatted = formatPseEdition(val);
+    return formatted !== '---' ? formatted : String(val ?? '').trim();
+  };
+
+  // Força o preenchimento da PCH como primeira tela ao entrar no sistema (sem permitir pular):
+  // - Trainee ativo em um PSE aberto: precisa ter preenchido o PCH da edição atual.
+  // - Membro ativo (membro, lider, gestor, admin): precisa ter preenchido o PCH do semestre ativo.
+  const needsPchOnboarding = useMemo(() => {
+    if (!user) return false;
+    if (user.status === 'inativo') return false;
+
+    if (currentRole === ROLES.TRAINEE) {
+      if (!activePse?.edition) return false;
+      if (user.pseStatus === 'reprovado' || user.pseStatus === 'desistiu') return false;
+      return normalizeSem(user.ultimoPchSemestre) !== normalizeSem(activePse.edition);
+    }
+
+    if (!activeSemester) return false;
+    return normalizeSem(user.ultimoPchSemestre) !== normalizeSem(activeSemester);
+  }, [user, currentRole, activePse?.edition, activeSemester]);
+
   // DIDÁTICO [ETAPA 05]: Verifica automaticamente se o card de alerta na Home deve aparecer:
   // - Trainee ativo em um PSE aberto: precisa preencher o PCH da edição atual do PSE;
   // - Membro efetivo (membro, lider, gestor, admin): exibe o card na Home quando a coleta está aberta
@@ -285,11 +332,11 @@ export function AuthProvider({ children }) {
     if (currentRole === ROLES.TRAINEE) {
       if (!activePse?.edition) return false;
       if (user.pseStatus === 'reprovado' || user.pseStatus === 'desistiu') return false;
-      return String(user.ultimoPchSemestre ?? '') !== String(activePse.edition);
+      return normalizeSem(user.ultimoPchSemestre) !== normalizeSem(activePse.edition);
     }
 
     if (!isPchCollectionOpen || !isPchHomeAlertEnabled) return false;
-    return String(user.ultimoPchSemestre ?? '') !== String(activeSemester);
+    return normalizeSem(user.ultimoPchSemestre) !== normalizeSem(activeSemester);
   }, [
     user,
     currentRole,
@@ -330,6 +377,7 @@ export function AuthProvider({ children }) {
     isEvaluatorEligible,
     isPchCollectionOpen,
     isPchOutdated,
+    needsPchOnboarding,
     isHealthFormOutdated,
     reloadSystemConfig,
     permissions,
@@ -337,7 +385,7 @@ export function AuthProvider({ children }) {
     hasAnyPermission,
     userTeamScopes,
     activeTeamScope,
-    setActiveTeamScope: setSelectedTeamScope,
+    setActiveTeamScope: handleSetActiveTeamScope,
     canSwitchTeamScope,
   }), [
     user,
@@ -348,6 +396,7 @@ export function AuthProvider({ children }) {
     isEvaluatorEligible,
     isPchCollectionOpen,
     isPchOutdated,
+    needsPchOnboarding,
     isHealthFormOutdated,
     permissions,
     userTeamScopes,

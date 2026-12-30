@@ -150,6 +150,10 @@ service cloud.firestore {
       ) || (
         'evaluatorId' in data &&
         data.evaluatorId == request.auth.uid
+      ) || (
+        'backupEvaluatorIds' in data &&
+        data.backupEvaluatorIds is list &&
+        request.auth.uid in data.backupEvaluatorIds
       );
     }
 
@@ -233,6 +237,9 @@ service cloud.firestore {
       //    bloqueando todos os campos sensíveis de hierarquia, equipe e antiguidade.
       // 4. Na re-inscrição de candidato bloqueado (pseStatus: 'bloqueado' -> null),
       //    permite atualizar 'equipes' e 'cargosAtivos' APENAS para 1 único cargo/equipe de Trainee.
+      // 5. Banca / Líder da sessão de dinâmica ('isBanca()' e não bloqueado) pode apenas
+      //    anexar 1 novo strike de ausência de avaliador ('strikes' e 'strikesCount'),
+      //    sem remover registros anteriores nem editar nenhum outro campo do perfil.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
@@ -255,7 +262,9 @@ service cloud.firestore {
               'status',
               'equipes',
               'semestreIngresso',
-              'semestreIngressoIndex'
+              'semestreIngressoIndex',
+              'strikes',
+              'strikesCount'
             ]) ||
             (
               resource.data.pseStatus == 'bloqueado' &&
@@ -267,11 +276,33 @@ service cloud.firestore {
                 'matricula',
                 'status',
                 'semestreIngresso',
-                'semestreIngressoIndex'
+                'semestreIngressoIndex',
+                'strikes',
+                'strikesCount'
               ]) &&
               isValidInitialTraineeBinding(request.resource.data)
             )
           )
+        ) ||
+        (
+          isBanca() &&
+          !isBloqueado() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['strikes', 'strikesCount']) &&
+          'strikes' in request.resource.data &&
+          request.resource.data.strikes is list &&
+          request.resource.data.strikes.size() <= 100 &&
+          request.resource.data.strikes.size() == (
+            ('strikes' in resource.data && resource.data.strikes is list ? resource.data.strikes.size() : 0) + 1
+          ) &&
+          (
+            !('strikes' in resource.data) ||
+            !(resource.data.strikes is list) ||
+            resource.data.strikes.size() == 0 ||
+            request.resource.data.strikes[0:resource.data.strikes.size()] == resource.data.strikes
+          ) &&
+          'strikesCount' in request.resource.data &&
+          request.resource.data.strikesCount is int &&
+          request.resource.data.strikesCount == request.resource.data.strikes.size()
         )
       );
 
@@ -365,6 +396,7 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'caseDeliveryLink',
             'pchSlots',
+            'pchSlotModes',
             'pchTotalHoras',
             'pchAtualizadoEm'
           ]) &&
@@ -588,6 +620,11 @@ service cloud.firestore {
       allow write: if isStaff();
     }
 
+    match /interview_rooms/{roomId} {
+      allow read: if request.auth != null && !isBloqueado();
+      allow write: if isStaff();
+    }
+
     match /pse_editions/{editionId} {
       // DIDÁTICO: Leitura pública liberada APENAS em pse_editions (contém somente nome do edital,
       // código da edição, fase ativa e datas do cronograma — zero dados pessoais), permitindo que
@@ -649,9 +686,8 @@ service cloud.firestore {
       // Listagem para Mapa de Calor / Smart Matching: exclusivo para a Banca Avaliadora
       allow list: if isBanca();
 
-      // Criação e atualização: apenas o próprio titular autenticado (validando ID determinístico e tipos) ou Admin.
-      // Para membros, exige que a coleta de PCH esteja aberta em /config/system (pchObrigatorio == true).
-      // Trainees continuam liberados para preencher/editar sua disponibilidade durante o PSE.
+      // Criação e atualização: apenas o próprio titular autenticado (validando ID determinístico, tipos e limites) ou Admin.
+      // A edição do PCH permanece liberada tanto para trainees quanto para membros, independentemente de pchObrigatorio.
       allow create, update: if request.auth != null && !isBloqueado() && (
         isAdmin() ||
         (
@@ -662,11 +698,7 @@ service cloud.firestore {
           request.resource.data.slots.size() <= 84 &&
           request.resource.data.totalHorasLivres is int &&
           request.resource.data.totalHorasLivres == request.resource.data.slots.size() &&
-          (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.cargo == 'trainee' ||
-            !exists(/databases/$(database)/documents/config/system) ||
-            get(/databases/$(database)/documents/config/system).data.pchObrigatorio == true
-          )
+          (!('slotModes' in request.resource.data) || (request.resource.data.slotModes is map && request.resource.data.slotModes.size() <= 84))
         )
       );
 

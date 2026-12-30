@@ -139,12 +139,13 @@ export function TraineeDynamicPage() {
               // Em caso de falha de conexão, mantém fallback
             }
 
-            const maxLimit = session.maxVagas || session.availableSeats || 10;
+            const maxLimit = Number(session.maxLimit ?? session.maxVagas ?? session.availableSeats ?? 10);
             const vagasRestantes = Math.max(0, maxLimit - enrolledCount);
             const isEsgotado = enrolledCount >= maxLimit;
 
             return {
               ...session,
+              maxLimit,
               maxVagas: maxLimit,
               enrolledCount,
               vagasRestantes,
@@ -247,7 +248,7 @@ export function TraineeDynamicPage() {
       }
 
       const currentEnrolled = activeDocs.length;
-      const maxLimit = slotToConfirm.maxVagas || slotToConfirm.availableSeats || 10;
+      const maxLimit = Number(slotToConfirm.maxLimit ?? slotToConfirm.maxVagas ?? slotToConfirm.availableSeats ?? 10);
 
       if (currentEnrolled >= maxLimit) {
         alert("As vagas desta sessão acabaram de ser preenchidas por outros candidatos! Escolha outro horário.");
@@ -283,7 +284,8 @@ export function TraineeDynamicPage() {
         prev.map((s) => {
           if (s.id === slotToConfirm.id) {
             const newEnrolled = currentEnrolled + 1;
-            const newVagasRestantes = Math.max(0, (s.maxVagas || 10) - newEnrolled);
+            const sMax = Number(s.maxLimit ?? s.maxVagas ?? s.availableSeats ?? 10);
+            const newVagasRestantes = Math.max(0, sMax - newEnrolled);
             return {
               ...s,
               enrolledCount: newEnrolled,
@@ -347,7 +349,7 @@ export function TraineeDynamicPage() {
       const targetEnrolled = targetAttSnap.docs.filter(
         (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== user.id
       ).length;
-      const targetMax = newSlot.maxVagas || newSlot.availableSeats || 10;
+      const targetMax = Number(newSlot.maxLimit ?? newSlot.maxVagas ?? newSlot.availableSeats ?? 10);
 
       if (targetEnrolled >= targetMax) {
         alert("As vagas do horário selecionado acabaram de ser preenchidas por outros candidatos. Por favor, escolha outro horário.");

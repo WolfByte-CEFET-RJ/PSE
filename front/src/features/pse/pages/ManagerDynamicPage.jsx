@@ -950,6 +950,83 @@ export function ManagerDynamicPage() {
           )}
         </Card>
 
+        {/* Card de Cobertura de Vagas da Dinâmica (impede que falte horário para algum trainee) */}
+        {(() => {
+          const activeDynamicCandidates = dynamicApplicants.filter(
+            (a) =>
+              a.etapaAtual === "dinamica" &&
+              !["reprovado", "desistiu"].includes(a.status)
+          );
+          const needed = activeDynamicCandidates.length;
+          const totalSeats = sessions.reduce(
+            (sum, s) => sum + Number(s.maxLimit ?? s.maxVagas ?? s.availableSeats ?? 10),
+            0
+          );
+          const alreadyScheduled = activeDynamicCandidates.filter((a) => Boolean(a.sessionInfo)).length;
+          const unscheduled = Math.max(0, needed - alreadyScheduled);
+          const deficit = Math.max(0, needed - totalSeats);
+          const avgCapacity =
+            sessions.length > 0 ? Math.max(1, Math.round(totalSeats / sessions.length)) : 10;
+          const suggestedExtraSessions = deficit > 0 ? Math.ceil(deficit / avgCapacity) : 0;
+
+          return (
+            <Card
+              className={`py-4 px-5 border ${
+                deficit > 0
+                  ? "border-warning/60 bg-warning-light/25"
+                  : "border-success/40 bg-success-light/15"
+              }`}
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+                      Cobertura de Vagas da Dinâmica
+                    </span>
+                    <Badge variant={deficit > 0 ? "warning" : "success"}>
+                      {deficit > 0
+                        ? `⚠️ Faltam ${deficit} vaga(s)`
+                        : "✅ Vagas suficientes"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-text-primary leading-relaxed">
+                    {deficit > 0 ? (
+                      <>
+                        Existem <strong>{needed} trainee(s)</strong> que precisam participar da dinâmica, mas apenas{" "}
+                        <strong>{totalSeats} vaga(s)</strong> em {sessions.length} sessão(ões). Crie pelo menos mais{" "}
+                        <strong>{suggestedExtraSessions} sessão(ões)</strong> (ex.: ~{deficit} vaga(s)) para evitar desistências por falta de horário.
+                      </>
+                    ) : needed > 0 ? (
+                      <>
+                        Todas as <strong>{needed} vagas necessárias</strong> estão cobertas ({totalSeats} vagas em {sessions.length} sessão(ões)).
+                      </>
+                    ) : (
+                      <>Nenhum trainee ativo aguardando dinâmica neste momento.</>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[76px]">
+                    <span className="block text-lg font-extrabold text-primary leading-none">{needed}</span>
+                    <span className="text-[10px] font-bold uppercase text-text-secondary">Trainees</span>
+                  </div>
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[76px]">
+                    <span className="block text-lg font-extrabold text-text-primary leading-none">{totalSeats}</span>
+                    <span className="text-[10px] font-bold uppercase text-text-secondary">Vagas</span>
+                  </div>
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[76px]">
+                    <span className={`block text-lg font-extrabold leading-none ${unscheduled > 0 ? "text-warning" : "text-success"}`}>
+                      {unscheduled}
+                    </span>
+                    <span className="text-[10px] font-bold uppercase text-text-secondary">Sem horário</span>
+                  </div>
+                </div>
+              </div>
+            </Card>
+          );
+        })()}
+
         {/* Feedback Temporário (Toast) */}
         {toastMessage ? (
           <div className="rounded-xl border border-primary bg-primary-light p-4 text-sm font-bold text-primary animate-fade-in">
@@ -1691,6 +1768,22 @@ export function ManagerDynamicPage() {
             a.etapaAtual === 'dinamica' &&
             !['reprovado', 'desistiu'].includes(a.status)
         )}
+        coverageSummary={(() => {
+          const needed = dynamicApplicants.filter(
+            (a) =>
+              a.etapaAtual === 'dinamica' &&
+              !['reprovado', 'desistiu'].includes(a.status)
+          ).length;
+          const totalSeats = sessions.reduce(
+            (sum, s) => sum + Number(s.maxLimit ?? s.maxVagas ?? s.availableSeats ?? 10),
+            0
+          );
+          return {
+            needed,
+            totalSeats,
+            deficit: Math.max(0, needed - totalSeats),
+          };
+        })()}
         pseEdition={activePse?.edition ? String(activePse.edition) : ''}
         eligibleEvaluators={eligibleEvaluators}
         pchByUserMap={pchByUserMap}

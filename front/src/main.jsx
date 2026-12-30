@@ -7,11 +7,13 @@ import { ProtectedRoute } from './app/auth/ProtectedRoute'
 import { PERMISSIONS } from './app/auth/permissions'
 
 import { Login } from './features/auth/pages/Login'
+import { WorkspaceSelectPage } from './features/auth/pages/WorkspaceSelectPage'
 import { ForgotPassword } from './features/auth/pages/ForgotPassword'
 import { Signup } from './features/auth/pages/Signup'
 import { HomePage } from './features/platform/home/pages/HomePage'
 import { AgendaPage } from './features/platform/agenda/pages/AgendaPage'
 import { ProfilePage } from './features/platform/profile/pages/ProfilePage'
+import { PchOnboardingPage } from './features/platform/profile/pages/PchOnboardingPage'
 import { HealthFormPage } from './features/platform/profile/pages/HealthFormPage'
 import { NotificationsPage } from './features/platform/notifications/pages/NotificationsPage'
 import { AdminPage } from './features/platform/management/pages/AdminPage'
@@ -43,6 +45,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="/login" element={<Login />} />
             <Route path="/forgot" element={<ForgotPassword />} />
             <Route path="/signup" element={<Signup />} />
+            <Route path="/selecionar-visao" element={<ProtectedRoute allowWithoutPch><WorkspaceSelectPage /></ProtectedRoute>} />
+            <Route path="/pch" element={<ProtectedRoute allowWithoutPch><PchOnboardingPage /></ProtectedRoute>} />
             <Route path="/home" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
             <Route path="/pse/inscricao" element={<ProtectedRoute><ApplicationSummaryPage /></ProtectedRoute>} />
             <Route path="/pse/inscritos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_APPLICANTS}><ApplicantsListPage /></ProtectedRoute>} />
