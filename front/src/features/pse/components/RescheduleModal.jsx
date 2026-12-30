@@ -7,6 +7,7 @@ export function RescheduleModal({
   onSubmit,
   availableSlots = [],
   currentSlotId,
+  allowFullSessions = false,
 }) {
   const [selectedSlotId, setSelectedSlotId] = useState("");
   const [justification, setJustification] = useState("");
@@ -16,16 +17,25 @@ export function RescheduleModal({
 
   // DIDÁTICO: Filtrar apenas slots que:
   // 1. Não são o horário atual já agendado
-  // 2. Não estão ocupados por outro candidato (se for entrevista individual)
-  // 3. Têm vagas restantes se for dinâmica com controle de lotação
+  // 2. Não estão ocupados por outro candidato (entrevista individual 1x1)
+  // 3. Não estão encerrados; em Dinâmica (allowFullSessions=true), sessões cheias continuam
+  //    selecionáveis para que o Gestor possa decidir abrir +1 vaga extra.
   const eligibleSlots = availableSlots.filter((slot) => {
     if (slot.id === currentSlotId) return false;
     if (slot.status === "concluida" || slot.currentStep === "concluido") return false;
     if (slot.candidateId) return false;
-    if (slot.isEsgotado) return false;
-    if (slot.vagasRestantes !== undefined && slot.vagasRestantes <= 0) return false;
+    if (!allowFullSessions && slot.isEsgotado) return false;
+    if (!allowFullSessions && slot.vagasRestantes !== undefined && slot.vagasRestantes <= 0) return false;
     return true;
   });
+
+  const selectedSlotObj = eligibleSlots.find((s) => s.id === selectedSlotId) || null;
+  const isSelectedSlotFull = Boolean(
+    selectedSlotObj &&
+      allowFullSessions &&
+      (selectedSlotObj.isEsgotado ||
+        (selectedSlotObj.vagasRestantes !== undefined && selectedSlotObj.vagasRestantes <= 0))
+  );
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -100,11 +110,19 @@ export function RescheduleModal({
                     /^https?:\/\//i.test(String(rawSlotLoc).trim()) ||
                     /meet\.google\.com|zoom\.us|teams\.microsoft\.com/i.test(String(rawSlotLoc));
                   const slotLoc = isOnlineSlot ? "Sala Virtual (Link liberado após aprovação)" : rawSlotLoc;
-                  const slotDetail = slot.vagasRestantes !== undefined
-                    ? `${slot.vagasRestantes} vaga(s) restante(s)`
-                    : (slot.availableSeats !== undefined
-                      ? `${slot.availableSeats} vaga(s) restante(s)`
-                      : (slot.interviewer ? `Entrevistador: ${slot.interviewer}` : "Horário livre disponível"));
+                  const isFullSession =
+                    allowFullSessions &&
+                    (slot.isEsgotado ||
+                      (slot.vagasRestantes !== undefined && slot.vagasRestantes <= 0));
+                  const slotMax = Number(slot.maxLimit ?? slot.maxVagas ?? slot.availableSeats ?? 0);
+                  const slotEnrolled = Number(slot.enrolledCount ?? slotMax);
+                  const slotDetail = isFullSession
+                    ? `Lotada (${slotEnrolled}/${slotMax} vagas) — sujeito a +1 vaga pela gestão`
+                    : slot.vagasRestantes !== undefined
+                      ? `${slot.vagasRestantes} vaga(s) restante(s)`
+                      : slot.availableSeats !== undefined
+                        ? `${slot.availableSeats} vaga(s) restante(s)`
+                        : "1 vaga disponível";
 
                   return (
                     <label
@@ -112,8 +130,12 @@ export function RescheduleModal({
                       className={`
                         flex items-center justify-between rounded-xl border p-3.5 cursor-pointer transition-all duration-200
                         ${selectedSlotId === slot.id
-                          ? "border-primary bg-primary-light/40 shadow-xs"
-                          : "border-border/70 hover:border-primary/40 bg-background/50"}
+                          ? isFullSession
+                            ? "border-warning bg-warning-light/40 shadow-xs"
+                            : "border-primary bg-primary-light/40 shadow-xs"
+                          : isFullSession
+                            ? "border-warning/40 bg-warning-light/15 hover:border-warning"
+                            : "border-border/70 hover:border-primary/40 bg-background/50"}
                       `}
                     >
                       <div className="flex items-center gap-3">
@@ -129,7 +151,7 @@ export function RescheduleModal({
                           <p className="font-bold text-text-primary text-sm">
                             {slotDate} • {slotTime}
                           </p>
-                          <p className="text-xs text-text-secondary">
+                          <p className={`text-xs ${isFullSession ? "font-semibold text-warning-dark" : "text-text-secondary"}`}>
                             {slotLoc} • {slotDetail}
                           </p>
                         </div>
@@ -150,6 +172,14 @@ export function RescheduleModal({
               </div>
             )}
           </div>
+
+          {isSelectedSlotFull && (
+            <div className="rounded-xl border border-warning/50 bg-warning-light/30 p-3 text-xs text-text-primary leading-relaxed">
+              <strong>Aviso:</strong> esta dinâmica já atingiu o limite atual de vagas. Seu pedido
+              será enviado ao gestor, que avaliará sua justificativa e decidirá se abre{" "}
+              <strong>+1 vaga extra</strong> para comportar você.
+            </div>
+          )}
 
           {/* Campo de Justificativa */}
           <div>

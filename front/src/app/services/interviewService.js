@@ -419,32 +419,48 @@ export function buildIntentionDocId(edition, dateIso, horaInicio, evaluatorId) {
 }
 
 /**
- * DIDÁTICO: Gera automaticamente a janela de dias úteis (Seg–Sex, nunca sábado/domingo)
- * para a coleta de intenções: começa no dia de hoje (ou próximo dia útil) e vai até
- * a deadlineDate da etapa 'entrevista' no cronograma do PSE (garantindo no mínimo 10 dias úteis).
+ * DIDÁTICO: Calcula a segunda-feira (YYYY-MM-DD) da semana atual ou da próxima semana.
+ * Se hoje já for sábado/domingo e nextWeek for false, aponta para a próxima segunda-feira.
  */
-export function getInterviewWeekdaysWindow(activePse, minBusinessDays = 10) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const scheduleItem = Array.isArray(activePse?.schedule)
-    ? activePse.schedule.find((s) => s.id === 'entrevista')
-    : null;
-  let endDate = null;
-  if (scheduleItem?.deadlineDate && /^\d{4}-\d{2}-\d{2}$/.test(scheduleItem.deadlineDate)) {
-    const [y, m, d] = scheduleItem.deadlineDate.split('-').map(Number);
-    endDate = new Date(y, m - 1, d);
-    endDate.setHours(0, 0, 0, 0);
+export function getMondayOfWeekIso(referenceDate = new Date(), nextWeek = false) {
+  const dt = new Date(referenceDate);
+  dt.setHours(0, 0, 0, 0);
+  const day = dt.getDay(); // 0=Dom, 1=Seg ... 6=Sáb
+  let diffToMonday;
+  if (day === 0) {
+    diffToMonday = 1;
+  } else if (day === 6) {
+    diffToMonday = 2;
+  } else {
+    diffToMonday = 1 - day;
   }
+  if (nextWeek) {
+    diffToMonday += 7;
+  }
+  dt.setDate(dt.getDate() + diffToMonday);
+  return toIsoDate(dt);
+}
 
+/**
+ * DIDÁTICO: Gera `count` dias úteis consecutivos (Seg–Sex, pulando sábado/domingo)
+ * a partir de `startFromIso` (YYYY-MM-DD). Usado tanto pelo gestor ao escolher a semana
+ * quanto como fallback padrão caso ainda não haja dias configurados.
+ */
+export function buildWeekdaysFromStartIso(startFromIso = null, count = 5) {
+  let cursor = new Date();
+  if (startFromIso && /^\d{4}-\d{2}-\d{2}$/.test(startFromIso)) {
+    const [y, m, d] = startFromIso.split('-').map(Number);
+    cursor = new Date(y, m - 1, d);
+  }
+  cursor.setHours(0, 0, 0, 0);
+
+  const safeLimit = Math.max(1, Number(count) || 5);
   const days = [];
-  const cursor = new Date(today);
   let safetyCounter = 0;
 
-  while (safetyCounter < 90) {
+  while (days.length < safeLimit && safetyCounter < 30) {
     const wd = cursor.getDay();
-    const isWeekday = wd >= 1 && wd <= 5;
-    if (isWeekday) {
+    if (wd >= 1 && wd <= 5) {
       const dateIso = toIsoDate(cursor);
       const dateBr = toBrDate(dateIso);
       const meta = JS_WEEKDAY_LABELS[wd];
@@ -457,17 +473,51 @@ export function getInterviewWeekdaysWindow(activePse, minBusinessDays = 10) {
         weekdayPch: meta.pch,
       });
     }
-
-    const reachedEndDate = endDate ? cursor >= endDate : true;
-    if (days.length >= minBusinessDays && reachedEndDate) {
-      break;
-    }
-
     cursor.setDate(cursor.getDate() + 1);
     safetyCounter += 1;
   }
 
   return days;
+}
+
+/**
+ * DIDÁTICO: Retorna os dias úteis (Seg–Sex, nunca sábado/domingo) da entrevista,
+ * travados em no máximo 1 semana (5 dias úteis).
+ * Se o gestor já definiu `activePse.interviewAllowedDays`, retorna exatamente esses dias.
+ */
+export function getInterviewWeekdaysWindow(activePse, maxBusinessDays = 5, startFromIso = null) {
+  if (
+    !startFromIso &&
+    Array.isArray(activePse?.interviewAllowedDays) &&
+    activePse.interviewAllowedDays.length > 0
+  ) {
+    const configuredDays = Array.from(new Set(activePse.interviewAllowedDays))
+      .filter((iso) => typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso))
+      .sort((a, b) => a.localeCompare(b))
+      .map((dateIso) => {
+        const [y, m, d] = dateIso.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        const wd = dt.getDay();
+        if (Number.isNaN(dt.getTime()) || wd < 1 || wd > 5) return null;
+        const dateBr = toBrDate(dateIso);
+        const meta = JS_WEEKDAY_LABELS[wd];
+        return {
+          dateIso,
+          dateBr,
+          shortLabel: `${meta.short} ${dateBr.slice(0, 5)}`,
+          weekdayLabel: meta.full,
+          weekdayPch: meta.pch,
+        };
+      })
+      .filter(Boolean)
+      .slice(0, Math.max(1, Number(maxBusinessDays) || 5));
+
+    if (configuredDays.length > 0) {
+      return configuredDays;
+    }
+  }
+
+  return buildWeekdaysFromStartIso(startFromIso, maxBusinessDays);
 }
 
 /** Lista todas as intenções de avaliadores da edição atual. */
@@ -549,12 +599,16 @@ export async function saveEvaluatorIntention({
   rooms = [],
   existingIntentions = [],
   existingSlots = [],
+  allowedDays = [],
 }) {
   if (!edition || !dateIso || !horaInicio || !horaFim || !evaluatorId) {
     throw new Error('Dados incompletos para registrar intenção.');
   }
   if (isSaturdayDate(dateIso)) {
     throw new Error('Entrevistas não podem ser marcadas aos sábados (escolha de segunda a sexta).');
+  }
+  if (Array.isArray(allowedDays) && allowedDays.length > 0 && !allowedDays.includes(dateIso)) {
+    throw new Error('Este dia não está entre os dias liberados pela gestão para entrevistas.');
   }
 
   // Bloqueia apenas conflito simultâneo do próprio avaliador no mesmo dia/horário

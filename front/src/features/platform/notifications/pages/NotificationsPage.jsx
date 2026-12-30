@@ -50,7 +50,8 @@ export function NotificationsPage() {
                 className="text-xs !min-h-[36px] !py-1.5 !px-3"
                 onClick={() => navigate(item.targetRoute, { state: item.targetState })}
               >
-                Analisar remarcação ➔
+                {/* DIDÁTICO: Usa o texto específico da notificação (ex.: PCH ou Entrevista) ou cai no padrão de remarcação */}
+                {item.actionLabel || "Analisar remarcação ➔"}
               </Button>
             ) : null,
           }))

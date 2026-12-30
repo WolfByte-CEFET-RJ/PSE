@@ -251,6 +251,22 @@ export function CreateDynamicModal({
     ? Math.max(1, editingSession?.totalCandidates ?? editingSession?.inscritosCount ?? 0)
     : 1;
 
+  // DIDÁTICO: Decrementador ao vivo de vagas vs. trainees na etapa (funciona em Criar e Editar)
+  const totalNeeded = Number(coverageSummary?.needed ?? 0);
+  const missedPendingCount = Number(coverageSummary?.missedPending ?? 0);
+  const currentEditingOriginalSeats = isEditing
+    ? Number(editingSession?.maxLimit ?? editingSession?.maxVagas ?? editingSession?.availableSeats ?? 0)
+    : 0;
+  const otherSessionsSeats = Math.max(
+    0,
+    Number(coverageSummary?.totalSeats ?? 0) - currentEditingOriginalSeats
+  );
+  const remainingBeforeThis = Math.max(0, totalNeeded - otherSessionsSeats);
+  const typedSeats = Math.max(0, Number(availableSeats) || 0);
+  const projectedTotalSeats = otherSessionsSeats + typedSeats;
+  const projectedRemaining = Math.max(0, totalNeeded - projectedTotalSeats);
+  const projectedExtra = Math.max(0, projectedTotalSeats - totalNeeded);
+
   return (
     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in overflow-y-auto">
       <div className={`w-full ${mode === "pch" && !isEditing ? "max-w-3xl" : "max-w-lg"} rounded-3xl border border-white/80 bg-white p-6 shadow-2xl my-8`}>
@@ -407,9 +423,9 @@ export function CreateDynamicModal({
             />
           </div>
 
-          {/* Limite de Vagas */}
-          <div>
-            <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+          {/* Limite de Vagas + Decrementador ao Vivo (Criar e Editar) */}
+          <div className="flex flex-col gap-2">
+            <label className="block text-xs font-semibold uppercase text-text-secondary">
               Limite de Vagas *
             </label>
             <Input
@@ -419,6 +435,48 @@ export function CreateDynamicModal({
               onChange={(e) => setAvailableSeats(e.target.value)}
               required
             />
+
+            {coverageSummary && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-col gap-1.5 ${
+                  projectedRemaining > 0
+                    ? "border-warning/50 bg-warning-light/25 text-text-primary"
+                    : "border-success/40 bg-success-light/20 text-emerald-900"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-text-secondary">
+                    Trainees na etapa: <strong className="text-text-primary">{totalNeeded}</strong> •{" "}
+                    Outras sessões: <strong className="text-text-primary">{otherSessionsSeats}</strong> vaga(s)
+                    {missedPendingCount > 0 && (
+                      <>
+                        {" "}• <strong className="text-warning-dark">{missedPendingCount} faltoso(s)</strong>
+                      </>
+                    )}
+                  </span>
+
+                  {remainingBeforeThis >= minAllowedSeats && typedSeats !== remainingBeforeThis && (
+                    <button
+                      type="button"
+                      onClick={() => setAvailableSeats(String(remainingBeforeThis))}
+                      className="rounded-lg border border-primary/30 bg-white px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary-light/40 cursor-pointer"
+                    >
+                      Usar restante ({remainingBeforeThis} vagas)
+                    </button>
+                  )}
+                </div>
+
+                <p className="font-bold">
+                  {totalNeeded === 0
+                    ? "Nenhum trainee ativo aguardando dinâmica neste momento."
+                    : projectedRemaining > 0
+                      ? `Faltam alocar ${projectedRemaining} vaga(s) para cobrir os ${totalNeeded} trainees.`
+                      : projectedExtra === 0
+                        ? `Conta exata: 0 restantes (100% dos ${totalNeeded} trainees cobertos).`
+                        : `Todos os ${totalNeeded} trainees cobertos (+${projectedExtra} vaga(s) de folga).`}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Possíveis Avaliadores Sincronizados pela PCH */}

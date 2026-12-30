@@ -291,12 +291,8 @@ export function AuthProvider({ children }) {
   }, [user, currentRole, userTeamScopes, selectedTeamScope]);
 
   const canSwitchTeamScope = currentRole === ROLES.ADMIN || userTeamScopes.length > 1;
-  const isPchCollectionOpen = Boolean(systemConfig?.pchObrigatorio);
-  const isPchHomeAlertEnabled = Boolean(
-    systemConfig?.pchAlertaHome !== undefined
-      ? systemConfig.pchAlertaHome
-      : systemConfig?.pchObrigatorio
-  );
+  // DIDÁTICO: A coleta da PCH permanece sempre aberta (sem trava manual de fechar/reabrir).
+  const isPchCollectionOpen = true;
 
   // Helper para comparar semestres/edições ignorando prefixos (ex: "PSE 2026.1" === "2026.1")
   const normalizeSem = (val) => {
@@ -323,11 +319,10 @@ export function AuthProvider({ children }) {
 
   // DIDÁTICO [ETAPA 05]: Verifica automaticamente se o card de alerta na Home deve aparecer:
   // - Trainee ativo em um PSE aberto: precisa preencher o PCH da edição atual do PSE;
-  // - Membro efetivo (membro, lider, gestor, admin): exibe o card na Home quando a coleta está aberta
-  //   (pchObrigatorio === true), o alerta na Home está ligado (pchAlertaHome === true) e o seu
-  //   ultimoPchSemestre for diferente do Semestre Global ativo.
+  // - Membro ativo (membro, lider, gestor, admin): se o ultimoPchSemestre for diferente do Semestre Global ativo,
+  //   sem depender da antiga trava manual de coleta.
   const isPchOutdated = useMemo(() => {
-    if (!user) return false;
+    if (!user || user.status === 'inativo') return false;
 
     if (currentRole === ROLES.TRAINEE) {
       if (!activePse?.edition) return false;
@@ -335,14 +330,11 @@ export function AuthProvider({ children }) {
       return normalizeSem(user.ultimoPchSemestre) !== normalizeSem(activePse.edition);
     }
 
-    if (!isPchCollectionOpen || !isPchHomeAlertEnabled) return false;
     return normalizeSem(user.ultimoPchSemestre) !== normalizeSem(activeSemester);
   }, [
     user,
     currentRole,
     activePse?.edition,
-    isPchCollectionOpen,
-    isPchHomeAlertEnabled,
     activeSemester,
   ]);
 

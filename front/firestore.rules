@@ -647,6 +647,10 @@ service cloud.firestore {
         isStaff() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'interviewPhase',
+          'interviewWeekStart',
+          'interviewAllowedDays',
+          'interviewDaysConfiguredAt',
+          'interviewDaysConfiguredBy',
           'interviewOpenedAt',
           'interviewOpenedBy',
           'updatedAt'

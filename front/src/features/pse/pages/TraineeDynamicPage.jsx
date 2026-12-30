@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs, doc, setDoc, updateDoc, addDoc, serverTimestamp } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, setDoc, updateDoc, addDoc, serverTimestamp, onSnapshot } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
@@ -72,134 +72,198 @@ export function TraineeDynamicPage() {
   const [candidateStatus, setCandidateStatus] = useState(null);
   const [pastAbsences, setPastAbsences] = useState([]);
 
-  // Buscar sessões de dinâmica reais do Firestore
+  // Refs para sincronizar sessões, presenças e remarcações em tempo real (onSnapshot)
+  const rawSessionsRef = useRef([]);
+  const attBySessionRef = useRef({});
+  const reschedulesRef = useRef([]);
+
+  // Escuta sessões de dinâmica, listas de presença e remarcações em tempo real (onSnapshot)
   useEffect(() => {
-    async function fetchSessions() {
-      if (!activePse || !user) {
-        setLoading(false);
-        return;
-      }
-      try {
-        // Verificar status do candidato na aplicação da edição atual
-        try {
-          const appQ = query(
-            collection(db, 'applications'),
-            where('edition', '==', String(activePse.edition)),
-            where('userId', '==', user.id)
-          );
-          const appSnap = await getDocs(appQ);
-          if (!appSnap.empty) {
-            const appData = appSnap.docs[0].data();
-            setCandidateStatus(appData.status);
-            if (Array.isArray(appData.faltasDinamica)) {
-              setPastAbsences(appData.faltasDinamica);
-            }
-          }
-        } catch (e) {
-          // ignore
-        }
-
-        const q = query(
-          collection(db, 'dynamic_sessions'),
-          where('edition', '==', String(activePse.edition))
-        );
-        const snap = await getDocs(q);
-        const rawSessions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-        let mySession = null;
-        let myAttendance = null;
-
-        // DIDÁTICO: Para cada dinâmica, buscamos a lista de presença real na subcoleção attendance.
-        // Isso nos permite:
-        // 1. Identificar se o candidato atual já confirmou presença em alguma sessão.
-        // 2. Contar com precisão quantos trainees estão inscritos para calcular as vagas restantes em tempo real.
-        const enrichedSessions = await Promise.all(
-          rawSessions.map(async (session) => {
-            let enrolledCount = session.inscritosCount || 0;
-            try {
-              const attQ = query(
-                collection(db, `dynamic_sessions/${session.id}/attendance`),
-                where('tipo', '==', 'trainee')
-              );
-              const attSnap = await getDocs(attQ);
-              // DIDÁTICO: Ignora registros antigos já remarcados para não travar o candidato na sessão que faltou
-              const activeAttDocs = attSnap.docs.filter((d) => d.data().statusRemarcacao !== 'remarcado');
-              enrolledCount = activeAttDocs.length;
-
-              // Identifica se o usuário logado está nesta sessão
-              const userAttDoc = activeAttDocs.find((d) => {
-                const attData = d.data();
-                return (attData.userId || d.id) === user.id;
-              });
-              if (userAttDoc) {
-                mySession = session;
-                myAttendance = userAttDoc.data();
-              }
-            } catch (attErr) {
-              // Em caso de falha de conexão, mantém fallback
-            }
-
-            const maxLimit = Number(session.maxLimit ?? session.maxVagas ?? session.availableSeats ?? 10);
-            const vagasRestantes = Math.max(0, maxLimit - enrolledCount);
-            const isEsgotado = enrolledCount >= maxLimit;
-
-            return {
-              ...session,
-              maxLimit,
-              maxVagas: maxLimit,
-              enrolledCount,
-              vagasRestantes,
-              isEsgotado,
-            };
-          })
-        );
-
-        setSessions(enrichedSessions);
-        setUserAttendance(myAttendance);
-
-        // Query com múltiplos campos -- pode exigir índice composto no Firestore
-        // Se falhar, cai no catch e o loading é liberado
-        let allReschedules = [];
-        try {
-          const resqQ = query(
-            collection(db, 'reschedule_requests'),
-            where('edition', '==', String(activePse.edition)),
-            where('candidateId', '==', user.id),
-            where('stageType', '==', 'dynamic')
-          );
-          const resqSnap = await getDocs(resqQ);
-          allReschedules = resqSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-        } catch (indexErr) {
-          console.warn('[TraineeDynamic] Query de remarcações falhou:', indexErr.message);
-        }
-
-        const pendingReq = allReschedules.find(r => r.status === 'pendente');
-        const rejectedReq = allReschedules.find(r => r.status === 'recusado' && !r.ciente);
-
-        if (rejectedReq) {
-          setRejectedReschedule(rejectedReq);
-        } else {
-          setRejectedReschedule(null);
-        }
-
-        if (pendingReq) {
-          setBookingStatus("aguardando_gestor");
-          setPendingReschedule({ newSlot: enrichedSessions.find(s => s.id === pendingReq.requestedSlotId), justification: pendingReq.justificativa });
-          if (mySession) setConfirmedSlotId(mySession.id);
-        } else if (mySession) {
-          // Mantém o userAttendance carregado do banco (myAttendance)
-        setBookingStatus("confirmado");
-          setConfirmedSlotId(mySession.id);
-        } else {
-          setBookingStatus("nao_agendado");
-        }
-      } catch (err) {
-        console.error('[TraineeDynamic] Erro ao buscar sessões:', err);
-      } finally {
-        setLoading(false);
-      }
+    if (!activePse || !user) {
+      setLoading(false);
+      return undefined;
     }
-    fetchSessions();
+
+    let isActive = true;
+    const attUnsubMap = new Map();
+    rawSessionsRef.current = [];
+    attBySessionRef.current = {};
+    reschedulesRef.current = [];
+
+    // 1. Verificar status e faltas do candidato na inscrição (consulta leve única)
+    getDocs(
+      query(
+        collection(db, 'applications'),
+        where('edition', '==', String(activePse.edition)),
+        where('userId', '==', user.id)
+      )
+    )
+      .then((appSnap) => {
+        if (!isActive || appSnap.empty) return;
+        const appData = appSnap.docs[0].data();
+        setCandidateStatus(appData.status);
+        if (Array.isArray(appData.faltasDinamica)) {
+          setPastAbsences(appData.faltasDinamica);
+        }
+      })
+      .catch(() => null);
+
+    // DIDÁTICO: Recalcula vagas e status do trainee toda vez que qualquer sessão,
+    // inscrição ou pedido de remarcação muda no servidor.
+    const recomputeTraineeState = () => {
+      if (!isActive) return;
+      const rawSessions = rawSessionsRef.current;
+      const attMap = attBySessionRef.current;
+
+      let mySession = null;
+      let myAttendance = null;
+
+      const enrichedSessions = rawSessions.map((session) => {
+        const activeAttDocs = attMap[session.id];
+        const enrolledCount = Array.isArray(activeAttDocs)
+          ? activeAttDocs.length
+          : Number(session.inscritosCount || 0);
+
+        if (Array.isArray(activeAttDocs)) {
+          const userAttDoc = activeAttDocs.find(
+            (attData) => (attData.userId || attData._docId) === user.id
+          );
+          if (userAttDoc) {
+            mySession = session;
+            myAttendance = userAttDoc;
+          }
+        }
+
+        const maxLimit = Number(session.maxLimit ?? session.maxVagas ?? session.availableSeats ?? 10);
+        const vagasRestantes = Math.max(0, maxLimit - enrolledCount);
+        const isEsgotado = enrolledCount >= maxLimit;
+
+        return {
+          ...session,
+          maxLimit,
+          maxVagas: maxLimit,
+          enrolledCount,
+          vagasRestantes,
+          isEsgotado,
+        };
+      });
+
+      setSessions(enrichedSessions);
+      setUserAttendance(myAttendance);
+
+      const allReschedules = reschedulesRef.current;
+      const pendingReq = allReschedules.find((r) => r.status === 'pendente');
+      const rejectedReq = allReschedules.find((r) => r.status === 'recusado' && !r.ciente);
+
+      setRejectedReschedule(rejectedReq || null);
+
+      if (pendingReq) {
+        setBookingStatus("aguardando_gestor");
+        setPendingReschedule({
+          newSlot: enrichedSessions.find((s) => s.id === pendingReq.requestedSlotId),
+          justification: pendingReq.justificativa,
+        });
+        if (mySession) setConfirmedSlotId(mySession.id);
+      } else if (mySession) {
+        setPendingReschedule(null);
+        setBookingStatus("confirmado");
+        setConfirmedSlotId(mySession.id);
+      } else {
+        setPendingReschedule(null);
+        setBookingStatus("nao_agendado");
+        setConfirmedSlotId("");
+      }
+
+      setLoading(false);
+    };
+
+    // 2. Listener em tempo real nas sessões da edição + listener de attendance por sessão
+    const sessionsQuery = query(
+      collection(db, 'dynamic_sessions'),
+      where('edition', '==', String(activePse.edition))
+    );
+
+    const unsubSessions = onSnapshot(
+      sessionsQuery,
+      (snap) => {
+        if (!isActive) return;
+        const rawSessions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        rawSessionsRef.current = rawSessions;
+
+        const activeIds = new Set(rawSessions.map((s) => s.id));
+
+        // Cancela listeners de sessões removidas
+        for (const [sessId, unsub] of attUnsubMap.entries()) {
+          if (!activeIds.has(sessId)) {
+            unsub();
+            attUnsubMap.delete(sessId);
+            delete attBySessionRef.current[sessId];
+          }
+        }
+
+        // Cria listener em tempo real de presença para cada nova sessão
+        rawSessions.forEach((sess) => {
+          if (attUnsubMap.has(sess.id)) return;
+          const attQuery = query(
+            collection(db, `dynamic_sessions/${sess.id}/attendance`),
+            where('tipo', '==', 'trainee')
+          );
+          const unsubAtt = onSnapshot(
+            attQuery,
+            (attSnap) => {
+              if (!isActive) return;
+              // DIDÁTICO: Ignora registros antigos já remarcados para não travar o candidato na sessão que faltou
+              const activeDocs = attSnap.docs
+                .map((d) => ({ _docId: d.id, ...d.data() }))
+                .filter((d) => d.statusRemarcacao !== 'remarcado');
+              attBySessionRef.current[sess.id] = activeDocs;
+              recomputeTraineeState();
+            },
+            () => {
+              recomputeTraineeState();
+            }
+          );
+          attUnsubMap.set(sess.id, unsubAtt);
+        });
+
+        recomputeTraineeState();
+      },
+      (err) => {
+        console.error('[TraineeDynamic] Erro ao ouvir sessões de dinâmica:', err);
+        if (isActive) setLoading(false);
+      }
+    );
+
+    // 3. Listener em tempo real nas solicitações de remarcação do próprio trainee
+    // (filtra stageType em memória para evitar necessidade de índice composto extra)
+    const resqQuery = query(
+      collection(db, 'reschedule_requests'),
+      where('edition', '==', String(activePse.edition)),
+      where('candidateId', '==', user.id)
+    );
+    const unsubResq = onSnapshot(
+      resqQuery,
+      (resqSnap) => {
+        if (!isActive) return;
+        reschedulesRef.current = resqSnap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((r) => !r.stageType || r.stageType === 'dynamic');
+        recomputeTraineeState();
+      },
+      (err) => {
+        console.warn('[TraineeDynamic] Listener de remarcações falhou:', err.message);
+      }
+    );
+
+    return () => {
+      isActive = false;
+      unsubSessions();
+      unsubResq();
+      for (const unsub of attUnsubMap.values()) {
+        unsub();
+      }
+      attUnsubMap.clear();
+    };
   }, [activePse, user]);
 
   const openConfirmModal = (slot) => {
@@ -342,7 +406,8 @@ export function TraineeDynamicPage() {
       return;
     }
     try {
-      // DIDÁTICO: Verifica no banco em tempo real se a sessão solicitada ainda possui vagas antes de enviar o pedido
+      // DIDÁTICO: Checa a lotação atual apenas para sinalizar ao Gestor se a sessão solicitada
+      // está lotada e pode precisar de +1 vaga extra sob aprovação (não bloqueia o pedido).
       const targetAttSnap = await getDocs(
         query(collection(db, `dynamic_sessions/${newSlot.id}/attendance`), where('tipo', '==', 'trainee'))
       );
@@ -350,18 +415,7 @@ export function TraineeDynamicPage() {
         (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== user.id
       ).length;
       const targetMax = Number(newSlot.maxLimit ?? newSlot.maxVagas ?? newSlot.availableSeats ?? 10);
-
-      if (targetEnrolled >= targetMax) {
-        alert("As vagas do horário selecionado acabaram de ser preenchidas por outros candidatos. Por favor, escolha outro horário.");
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === newSlot.id
-              ? { ...s, enrolledCount: targetEnrolled, vagasRestantes: 0, isEsgotado: true }
-              : s
-          )
-        );
-        return;
-      }
+      const isTargetFull = targetEnrolled >= targetMax;
 
       await addDoc(collection(db, 'reschedule_requests'), {
         edition: String(activePse.edition),
@@ -374,6 +428,9 @@ export function TraineeDynamicPage() {
         requestedSlot: newSlot.date,
         justificativa: justification,
         motivoFalta: Boolean(hasMissedDynamic),
+        targetWasFull: isTargetFull,
+        targetEnrolledAtRequest: targetEnrolled,
+        targetMaxAtRequest: targetMax,
         status: "pendente",
         criadoEm: serverTimestamp()
       });
@@ -674,7 +731,7 @@ export function TraineeDynamicPage() {
                     )}
 
                     {bookingStatus === "confirmado" && !isCurrentConfirmed && (
-                      hasMissedDynamic && slot.status !== "concluida" && slot.currentStep !== "concluido" && !slot.isEsgotado ? (
+                      hasMissedDynamic && slot.status !== "concluida" && slot.currentStep !== "concluido" ? (
                         <Button
                           fullWidth
                           variant="primary"
@@ -707,13 +764,14 @@ export function TraineeDynamicPage() {
           </div>
         </div>
 
-        {/* Modal de Remarcação */}
+        {/* Modal de Remarcação (permite selecionar sessões cheias para avaliação de +1 vaga pelo gestor) */}
         <RescheduleModal
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSubmit={handleRescheduleSubmit}
           availableSlots={sessions.filter(s => s.status !== 'concluida' && s.id !== confirmedSlotId)}
           currentSlotId={confirmedSlotId}
+          allowFullSessions
         />
 
         {/* Modal de Confirmação Inicial */}

@@ -140,6 +140,8 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
   }
 
   // Constrói o estado padrão seguro quando o banco ainda não tem /config/system
+  // DIDÁTICO: A coleta da PCH permanece sempre aberta (sem trava manual), mantendo
+  // os booleanos true por compatibilidade com o firestore.rules publicado.
   export function buildFallbackSystemConfig() {
     const fallbackStr = getDefaultSemesterFromDate();
     const parsed = parseSemesterString(fallbackStr);
@@ -149,8 +151,8 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
       ano: parsed.ano,
       periodo: parsed.periodo,
       semestreIndex: parsed.semestreIndex,
-      pchObrigatorio: false,
-      pchAlertaHome: false,
+      pchObrigatorio: true,
+      pchAlertaHome: true,
       isInitialized: false,
       atualizadoEm: null,
       atualizadoPor: null,
@@ -173,10 +175,9 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
       return buildFallbackSystemConfig();
     }
 
-    const pchObrigatorio = Boolean(data.pchObrigatorio);
-    // Se pchAlertaHome ainda não existir no documento antigo, herda o valor de pchObrigatorio
-    const pchAlertaHome =
-      data.pchAlertaHome !== undefined ? Boolean(data.pchAlertaHome) : pchObrigatorio;
+    // DIDÁTICO: Como não existe mais trava manual de coleta, a PCH é sempre considerada aberta.
+    const pchObrigatorio = true;
+    const pchAlertaHome = data.pchAlertaHome !== undefined ? Boolean(data.pchAlertaHome) : true;
 
     return {
       semestreAtivo: parsed.semestreAtivo,
@@ -191,12 +192,12 @@ export function getSemestersTenureCount(semestreIngresso, semestreAtivo) {
     };
   }
 
-  // Cria ou atualiza oficialmente o Semestre Global e as chaves de coleta/alerta de PCH.
-  // No servidor, o firestore.rules exige cargo == 'admin' e valida todos os campos.
+  // Cria ou atualiza oficialmente o Semestre Global e as chaves de PCH.
+  // No servidor, o firestore.rules exige cargo == 'admin' e valida os campos booleanos.
   export async function updateSystemConfig({
     semestreAtivo,
-    pchObrigatorio,
-    pchAlertaHome,
+    pchObrigatorio = true,
+    pchAlertaHome = true,
     uid,
   }) {
     const parsed = parseSemesterString(semestreAtivo);

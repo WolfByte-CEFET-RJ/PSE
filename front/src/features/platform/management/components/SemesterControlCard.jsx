@@ -33,6 +33,7 @@ import {
   parseSemesterString,
   updateSystemConfig,
 } from '../../../../app/services/systemService';
+import { notifyActiveMembersSemesterRollover } from '../../../../app/services/notificationService';
 
 export function SemesterControlCard() {
   const navigate = useNavigate();
@@ -57,10 +58,6 @@ export function SemesterControlCard() {
   const [draftSemester, setDraftSemester] = useState('');
   const [modalError, setModalError] = useState('');
   const [isSavingSemester, setIsSavingSemester] = useState(false);
-  const [isTogglingPch, setIsTogglingPch] = useState(false);
-
-  // Controla a exibição do cardzinho de decisão ao clicar em "Reabrir Coleta de PCH"
-  const [isReopenDecisionOpen, setIsReopenDecisionOpen] = useState(false);
 
   // Lista de usuários para calcular em tempo real quantos membros ainda não enviaram o PCH
   const [allUsers, setAllUsers] = useState([]);
@@ -148,58 +145,9 @@ export function SemesterControlCard() {
     setIsModalOpen(true);
   };
 
-  // Encerra a coleta de PCH do semestre atual (trava a edição no Perfil e oculta o card da Home)
-  const handleClosePchCollection = async () => {
-    if (!isAdmin || isTogglingPch) return;
-    setIsTogglingPch(true);
-    setIsReopenDecisionOpen(false);
-    try {
-      await updateSystemConfig({
-        semestreAtivo: activeSemester,
-        pchObrigatorio: false,
-        pchAlertaHome: false,
-        uid: user?.id ?? null,
-      });
-      await reloadSystemConfig();
-      showToast(
-        `🔒 Coleta de PCH (${activeSemester}) encerrada! A grade no Perfil foi travada e o card da Home ocultado.`
-      );
-    } catch (_err) {
-      showToast('❌ Erro ao encerrar a coleta de PCH.');
-    } finally {
-      setIsTogglingPch(false);
-    }
-  };
-
-  // Reabre a coleta de PCH de acordo com a decisão escolhida pelo Admin no cardzinho:
-  // - withHomeAlert = false -> Só libera a edição no Perfil (sem exibir card na Home)
-  // - withHomeAlert = true  -> Libera a edição no Perfil + exibe o card na Home dos pendentes
-  const handleReopenPchCollection = async (withHomeAlert) => {
-    if (!isAdmin || isTogglingPch) return;
-    setIsTogglingPch(true);
-    try {
-      await updateSystemConfig({
-        semestreAtivo: activeSemester,
-        pchObrigatorio: true,
-        pchAlertaHome: Boolean(withHomeAlert),
-        uid: user?.id ?? null,
-      });
-      await reloadSystemConfig();
-      setIsReopenDecisionOpen(false);
-      showToast(
-        withHomeAlert
-          ? `🔔 Coleta de PCH (${activeSemester}) reaberta com alerta ativo na Home para quem ainda não enviou!`
-          : `🔓 Coleta de PCH (${activeSemester}) reaberta silenciosamente no Perfil (sem alerta na Home).`
-      );
-    } catch (_err) {
-      showToast('❌ Erro ao reabrir a coleta de PCH.');
-    } finally {
-      setIsTogglingPch(false);
-    }
-  };
-
-  // Confirma e grava o novo Semestre Global no Firestore (/config/system),
-  // abrindo e disparando o alerta da PCH na Home automaticamente na virada de semestre!
+  // Confirma e grava o novo Semestre Global no Firestore (/config/system).
+  // DIDÁTICO: A PCH permanece sempre aberta para edição (sem botão manual de travar/reabrir),
+  // e ao realmente virar/oficializar o semestre notificamos automaticamente os membros ativos.
   const handleConfirmSemesterSave = async () => {
     if (!isAdmin || isSavingSemester) return;
     if (activePse) {
@@ -214,20 +162,35 @@ export function SemesterControlCard() {
       return;
     }
 
+    // Só notifica se for a primeira oficialização ou se o código do semestre realmente mudou
+    const shouldNotifyRollover =
+      !systemConfig?.isInitialized || parsed.semestreAtivo !== activeSemester;
+
     setIsSavingSemester(true);
     try {
       await updateSystemConfig({
         semestreAtivo: parsed.semestreAtivo,
+        // Mantemos ambos os booleanos gravados no documento para compatibilidade com o firestore.rules publicado
         pchObrigatorio: true,
         pchAlertaHome: true,
         uid: user?.id ?? null,
       });
       await reloadSystemConfig();
       setIsModalOpen(false);
-      setIsReopenDecisionOpen(false);
-      showToast(
-        `✅ Semestre ${parsed.semestreAtivo} oficializado! A coleta de PCH foi aberta automaticamente e o card de alerta já está ativo na Home dos membros.`
-      );
+
+      if (shouldNotifyRollover) {
+        const notifiedCount = await notifyActiveMembersSemesterRollover(
+          parsed.semestreAtivo
+        ).catch(() => 0);
+
+        showToast(
+          notifiedCount > 0
+            ? `✅ Semestre ${parsed.semestreAtivo} oficializado! ${notifiedCount} membro(s) ativo(s) foram notificados sobre a virada.`
+            : `✅ Semestre ${parsed.semestreAtivo} oficializado! A PCH permanece sempre aberta e a obrigatoriedade na entrada já vale para ${parsed.semestreAtivo}.`
+        );
+      } else {
+        showToast(`✅ Semestre ${parsed.semestreAtivo} atualizado com sucesso!`);
+      }
     } catch (err) {
       setModalError(
         err?.code === 'permission-denied'
@@ -255,15 +218,8 @@ export function SemesterControlCard() {
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="info">Calendário Institucional</Badge>
-            {systemConfig?.pchObrigatorio ? (
-              systemConfig?.pchAlertaHome === false ? (
-                <Badge variant="info">🔓 Coleta de PCH Reaberta (Sem Alerta na Home)</Badge>
-              ) : (
-                <Badge variant="warning">🔔 Coleta de PCH Aberta</Badge>
-              )
-            ) : (
-              <Badge variant="primary">🔒 Coleta de PCH Encerrada</Badge>
-            )}
+            {/* DIDÁTICO: A coleta da PCH agora fica sempre aberta — sem trava manual */}
+            <Badge variant="info">🗓️ PCH Sempre Aberta</Badge>
             {isAdmin && (
               systemConfig?.isInitialized ? (
                 <Badge variant="success">Oficializado no Banco</Badge>
@@ -331,30 +287,9 @@ export function SemesterControlCard() {
             <span className="text-primary">{activeSemester}</span>
           </h3>
 
-          {/* Botões de edição visíveis apenas para o Administrador Geral */}
+          {/* Botão de edição visível apenas para o Administrador Geral */}
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {systemConfig?.pchObrigatorio ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={isTogglingPch}
-                  className="min-h-[42px] px-3.5 py-2 text-xs"
-                  onClick={handleClosePchCollection}
-                >
-                  🔒 Fechar Coleta de PCH
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={isTogglingPch}
-                  className="min-h-[42px] px-3.5 py-2 text-xs"
-                  onClick={() => setIsReopenDecisionOpen((prev) => !prev)}
-                >
-                  🔓 Reabrir Coleta de PCH
-                </Button>
-              )}
               <Button
                 variant="primary"
                 disabled={Boolean(activePse)}
@@ -410,51 +345,6 @@ export function SemesterControlCard() {
             📋 Ver sem envio ({pchMetrics.pendingCount}) ➔
           </Button>
         </div>
-
-        {/* Cardzinho / Target de Decisão ao clicar em "Reabrir Coleta de PCH" */}
-        {isAdmin && isReopenDecisionOpen && !systemConfig?.pchObrigatorio && (
-          <div className="rounded-2xl border-2 border-warning/50 bg-warning-light/30 p-4 flex flex-col gap-3">
-            <div>
-              <h4 className="text-sm font-bold text-text-primary flex items-center gap-1.5">
-                ⚠️ Como deseja reabrir a Coleta de PCH do semestre {activeSemester}?
-              </h4>
-              <p className="text-xs text-text-secondary mt-1 leading-relaxed">
-                Atualmente existem <strong>{pchMetrics.pendingCount} membros ativos</strong> sem envio de PCH em{' '}
-                <strong>{activeSemester}</strong>. Você pode apenas destravar a edição lá no Perfil (para correções pontuais sem avisar todo mundo) ou reabrir exibindo novamente o card de alerta na aba Home dos membros pendentes.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={isTogglingPch}
-                className="min-h-[36px] px-3 py-1.5 text-xs"
-                onClick={() => setIsReopenDecisionOpen(false)}
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={isTogglingPch}
-                className="min-h-[36px] px-3.5 py-1.5 text-xs"
-                onClick={() => handleReopenPchCollection(false)}
-              >
-                🔓 Só Reabrir no Perfil (Sem Alerta)
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={isTogglingPch}
-                className="min-h-[36px] px-3.5 py-1.5 text-xs"
-                onClick={() => handleReopenPchCollection(true)}
-              >
-                🔔 Reabrir + Alerta na Home ({pchMetrics.pendingCount})
-              </Button>
-            </div>
-          </div>
-        )}
 
         {/* Trava informativa quando há PSE ativo em andamento (Etapa 07) */}
         {activePse && (
@@ -572,13 +462,13 @@ export function SemesterControlCard() {
             )}
           </div>
 
-          {/* Card informativo do disparo automático da PCH ao virar o semestre */}
+          {/* Card informativo da notificação automática na virada do semestre */}
           <div className="rounded-xl border border-warning/50 bg-warning-light/30 p-3.5 text-xs text-text-primary flex flex-col gap-1">
             <span className="font-bold text-text-primary flex items-center gap-1.5">
-              📢 Disparo Automático da PCH ({parsedDraft?.semestreAtivo ?? activeSemester})
+              🔔 Notificação Automática na Virada ({parsedDraft?.semestreAtivo ?? activeSemester})
             </span>
             <p className="text-text-secondary leading-relaxed">
-              Ao confirmar a mudança de semestre, a coleta da PCH será <strong>aberta automaticamente</strong> e todos os membros ativos verão o card de alerta no topo da aba <strong>Home</strong> redirecionando-os para preencher os horários no Perfil.
+              Ao confirmar um novo semestre, todos os membros ativos serão <strong>notificados automaticamente na aba Notif.</strong> A obrigatoriedade de preenchimento ao entrar no app passa a valer para <strong>{parsedDraft?.semestreAtivo ?? activeSemester}</strong>, e a edição da PCH continua sempre aberta no Perfil.
             </p>
           </div>
 

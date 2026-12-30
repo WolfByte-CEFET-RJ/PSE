@@ -113,6 +113,49 @@ export async function notifyEligibleEvaluatorsInterviewOpen(edition, activeSemes
         statusBadgeVariant: "info",
         avatarInitials: "EN",
         targetRoute: "/admin/entrevistas",
+        actionLabel: "🗓️ Declarar disponibilidade ➔",
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+      notifiedCount += 1;
+    });
+    await batch.commit();
+  }
+
+  return notifiedCount;
+}
+
+// DIDÁTICO: Dispara notificação em lote para todos os membros ativos quando o Admin
+// oficializa ou vira o Semestre Global, convidando-os a revisar/atualizar a PCH.
+export async function notifyActiveMembersSemesterRollover(newSemester) {
+  const usersQuery = query(
+    collection(db, "users"),
+    where("cargo", "in", ["gestor", "avaliador", "admin", "lider", "membro"])
+  );
+  const usersSnapshot = await getDocs(usersQuery);
+
+  const activeMembers = usersSnapshot.docs.filter((userDocument) => {
+    const profile = userDocument.data();
+    return profile.status !== "inativo";
+  });
+
+  // O Firestore aceita até 500 operações por writeBatch; usamos 400 como margem segura.
+  const BATCH_LIMIT = 400;
+  let notifiedCount = 0;
+
+  for (let i = 0; i < activeMembers.length; i += BATCH_LIMIT) {
+    const chunk = activeMembers.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    chunk.forEach((userDocument) => {
+      const notificationRef = doc(collection(db, "users", userDocument.id, "notifications"));
+      batch.set(notificationRef, {
+        title: `Novo semestre (${newSemester}) — Atualize sua PCH`,
+        description: `O Semestre Global virou para ${newSemester}! Revise e salve seus horários livres da semana (você pode copiar do semestre anterior e editar sempre que quiser no Perfil).`,
+        statusBadgeText: "Novo semestre",
+        statusBadgeVariant: "info",
+        avatarInitials: "PC",
+        targetRoute: "/perfil",
+        actionLabel: "🗓️ Atualizar Meu PCH ➔",
         isRead: false,
         createdAt: serverTimestamp(),
       });
@@ -160,11 +203,16 @@ export async function getPendingRescheduleNotifications(edition) {
         };
       }
 
+      const isFullDynamic = !isInterview && Boolean(data.targetWasFull);
       return {
         id: `reschedule_${item.id}`,
-        title: `Pedido de remarcação (${isInterview ? "Entrevista" : "Dinâmica"})`,
-        description: `${data.candidateName || "Um candidato"} solicitou mudar de ${data.currentSlot || "horário atual"} para ${data.requestedSlot || "novo horário"}.${data.justificativa ? ` Justificativa: "${data.justificativa}"` : ""}`,
-        statusBadgeText: "Pendente",
+        title: isFullDynamic
+          ? "Pedido de remarcação em dia lotado (Dinâmica)"
+          : `Pedido de remarcação (${isInterview ? "Entrevista" : "Dinâmica"})`,
+        description: isFullDynamic
+          ? `${data.candidateName || "Um candidato"} solicitou mudar de ${data.currentSlot || "horário atual"} para ${data.requestedSlot || "novo horário"} (sessão lotada — avalie aumentar +1 vaga).${data.justificativa ? ` Justificativa: "${data.justificativa}"` : ""}`
+          : `${data.candidateName || "Um candidato"} solicitou mudar de ${data.currentSlot || "horário atual"} para ${data.requestedSlot || "novo horário"}.${data.justificativa ? ` Justificativa: "${data.justificativa}"` : ""}`,
+        statusBadgeText: isFullDynamic ? "Dia lotado • +1 vaga?" : "Pendente",
         statusBadgeVariant: "warning",
         avatarInitials: isInterview ? "EN" : "DG",
         isRead: false,
