@@ -1,6 +1,7 @@
 import { collection, doc, getDocs, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
 import { teamOptions } from "../../features/auth/data/teams";
+import { isEligibleForEvaluator } from "./systemService";
 
 const teamValueByLabel = new Map(teamOptions.map((team) => [team.label, team.value]));
 
@@ -81,7 +82,49 @@ export async function notifyUser(userId, notification) {
   });
 }
 
-// Busca solicitações de remarcação pendentes diretamente de reschedule_requests
+// DIDÁTICO: Dispara notificação em lote para todos os avaliadores aptos quando o Admin
+// vira a etapa do PSE para Entrevista, convidando-os a declarar disponibilidade/intenções.
+export async function notifyEligibleEvaluatorsInterviewOpen(edition, activeSemester) {
+  const usersQuery = query(
+    collection(db, "users"),
+    where("cargo", "in", ["gestor", "avaliador", "admin", "lider", "membro"])
+  );
+  const usersSnapshot = await getDocs(usersQuery);
+
+  const eligibleDocs = usersSnapshot.docs.filter((userDocument) => {
+    const profile = userDocument.data();
+    if (profile.status === "inativo") return false;
+    return isEligibleForEvaluator(profile.semestreIngresso, activeSemester, profile.cargo);
+  });
+
+  const BATCH_LIMIT = 400;
+  let notifiedCount = 0;
+
+  for (let i = 0; i < eligibleDocs.length; i += BATCH_LIMIT) {
+    const chunk = eligibleDocs.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    chunk.forEach((userDocument) => {
+      const notificationRef = doc(collection(db, "users", userDocument.id, "notifications"));
+      batch.set(notificationRef, {
+        title: `Entrevistas abertas — Declare sua disponibilidade (PSE ${edition || ""})`.trim(),
+        description:
+          "A etapa de Entrevista Individual começou! Acesse o painel de Entrevistas para marcar os dias e horários em que você pode avaliar trainees da sua equipe.",
+        statusBadgeText: "Coleta aberta",
+        statusBadgeVariant: "info",
+        avatarInitials: "EN",
+        targetRoute: "/admin/entrevistas",
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+      notifiedCount += 1;
+    });
+    await batch.commit();
+  }
+
+  return notifiedCount;
+}
+
+// Busca solicitações de remarcação e dia específico pendentes diretamente de reschedule_requests
 // para exibir na central de notificações da gestão (sem abrir escrita de trainees em /users/{gestor}/notifications).
 export async function getPendingRescheduleNotifications(edition) {
   const constraints = [where("status", "==", "pendente")];
@@ -92,6 +135,31 @@ export async function getPendingRescheduleNotifications(edition) {
     .map((item) => {
       const data = item.data();
       const isInterview = data.stageType === "interview";
+      const isSpecificDay =
+        isInterview && (data.tipo === "dia_especifico" || data.tipo === "sem_disponibilidade");
+
+      if (isSpecificDay) {
+        const modeInfo = data.preferredMode ? ` (${data.preferredMode})` : "";
+        const dateInfo = data.requestedSlot
+          ? `Data desejada: ${data.requestedSlot}${modeInfo}.`
+          : "Sem horário compatível na grade atual.";
+        return {
+          id: `reschedule_${item.id}`,
+          title:
+            data.tipo === "dia_especifico"
+              ? "Solicitação de dia específico (Entrevista)"
+              : "Trainee sem horário compatível (Entrevista)",
+          description: `${data.candidateName || "Um candidato"}: ${dateInfo}${data.justificativa ? ` Motivo: "${data.justificativa}"` : ""}`,
+          statusBadgeText: "Pendente",
+          statusBadgeVariant: "warning",
+          avatarInitials: "EN",
+          isRead: false,
+          createdAt: data.criadoEm ?? null,
+          targetRoute: "/admin/entrevistas",
+          targetState: { tab: "remarcacoes" },
+        };
+      }
+
       return {
         id: `reschedule_${item.id}`,
         title: `Pedido de remarcação (${isInterview ? "Entrevista" : "Dinâmica"})`,

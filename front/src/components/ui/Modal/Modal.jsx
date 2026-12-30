@@ -17,6 +17,7 @@ function CloseIcon() {
 
 export function Modal({
   open = false,
+  isOpen = false,
   title,
   children,
   footer,
@@ -27,7 +28,9 @@ export function Modal({
   showCloseButton = true,
   position = 'center',
 }) {
-  if (!open) {
+  // DIDÁTICO: Aceita tanto `open` (padrão) quanto `isOpen` para manter compatibilidade
+  // com todas as telas que abrem modais no projeto.
+  if (!open && !isOpen) {
     return null;
   }
 

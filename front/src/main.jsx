@@ -20,6 +20,7 @@ import { AdminPage } from './features/platform/management/pages/AdminPage'
 import { AdminTrainingFirestorePage } from './features/platform/management/pages/AdminTrainingFirestorePage'
 import { AdminEventsPage } from './features/platform/management/pages/AdminEventsPage'
 import { AdminUsersPage } from './features/platform/management/pages/AdminUsersPage'
+import { AdminRoomsPage } from './features/platform/management/pages/AdminRoomsPage'
 import { ApplicationSummaryPage } from './features/pse/pages/ApplicationSummaryPage'
 import { ApplicantsListPage } from './features/pse/pages/ApplicantsListPage'
 import { TraineeDynamicPage } from './features/pse/pages/TraineeDynamicPage'
@@ -76,6 +77,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="/admin/eventos" element={<ProtectedRoute permission={PERMISSIONS.VIEW_EVENTS}><AdminEventsPage /></ProtectedRoute>} />
             {/* Usuários: Admin, Gestor e Líder */}
             <Route path="/admin/usuarios" element={<ProtectedRoute permission={PERMISSIONS.VIEW_USERS}><AdminUsersPage /></ProtectedRoute>} />
+            {/* Salas de Entrevista: Admin e Gestor */}
+            <Route path="/admin/salas" element={<ProtectedRoute permission={PERMISSIONS.MANAGE_INTERVIEW}><AdminRoomsPage /></ProtectedRoute>} />
             {/* Histórico de PSEs: exclusivo Admin */}
             <Route path="/admin/historico" element={<ProtectedRoute permission={PERMISSIONS.VIEW_PSE_HISTORY}><PseHistoryPage /></ProtectedRoute>} />
             <Route path="/admin/historico/:edicao" element={<ProtectedRoute permission={PERMISSIONS.VIEW_PSE_HISTORY}><PseEditionDetailsPage /></ProtectedRoute>} />

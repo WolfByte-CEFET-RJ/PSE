@@ -31,7 +31,6 @@ import {
   listAllUsers,
   updateUserByAdmin,
   toggleUserAccountStatus,
-  removeEvaluatorStrike,
 } from "../../../../app/services/userService";
 import {
   GLOBAL_SCOPE,
@@ -778,11 +777,6 @@ export function AdminUsersPage() {
                               🧠 {u.neurodivergente}
                             </span>
                           )}
-                          {u.strikesCount > 0 && (
-                            <Badge variant="error" className="py-0.5 px-2.5 text-[10px]">
-                              ⚠️ {u.strikesCount} {u.strikesCount === 1 ? "strike" : "strikes"}
-                            </Badge>
-                          )}
                         </div>
                       </div>
                     </div>
@@ -1106,58 +1100,6 @@ export function AdminUsersPage() {
                 />
               </div>
             </div>
-
-            {/* 5. Histórico de Strikes (exclusivo Admin pode remover se necessário) */}
-            {(editingUser.strikes?.length ?? 0) > 0 && (
-              <div className="flex flex-col gap-2 rounded-xl border border-error/40 bg-error-light/20 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase text-error">
-                    ⚠️ Strikes de Avaliação ({editingUser.strikes.length})
-                  </span>
-                </div>
-                <ul className="space-y-2">
-                  {editingUser.strikes.map((st) => (
-                    <li
-                      key={st.id}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-error/20 bg-white p-2 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-text-primary">
-                          {st.tipo === "entrevista" ? "Entrevista" : "Dinâmica"} • {st.titulo || "Sessão"}
-                          {st.data ? ` (${st.data})` : ""}
-                        </p>
-                        <p className="text-text-secondary">{st.motivo}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!window.confirm("Remover este strike do usuário?")) return;
-                          try {
-                            const updated = await removeEvaluatorStrike(editingUser.id, st.id);
-                            setEditingUser((prev) =>
-                              prev ? { ...prev, strikes: updated.strikes, strikesCount: updated.strikesCount } : prev
-                            );
-                            setUsers((prev) =>
-                              prev.map((u) =>
-                                u.id === editingUser.id
-                                  ? { ...u, strikes: updated.strikes, strikesCount: updated.strikesCount }
-                                  : u
-                              )
-                            );
-                            showToast("✅ Strike removido do usuário.");
-                          } catch (_err) {
-                            setModalError("❌ Erro ao remover strike.");
-                          }
-                        }}
-                        className="shrink-0 rounded-md border border-error/30 px-2 py-0.5 text-[10px] font-bold text-error hover:bg-error-light/40 cursor-pointer"
-                      >
-                        Remover
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
 
             {modalError && (
               <p className="rounded-xl border border-error/40 bg-error-light/30 p-2.5 text-xs font-semibold text-error">

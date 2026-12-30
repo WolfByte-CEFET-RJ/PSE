@@ -8,6 +8,7 @@ import { Button } from "../../../../components/ui/Button/Button";
 import { useAuth } from "../../../../app/auth/AuthContext";
 import { ROLES } from "../../../../app/auth/roles";
 import { startPse, updatePseConfig, closePse, formatPseEdition, checkPseAvailability } from "../../../../app/services/pseService";
+import { notifyEligibleEvaluatorsInterviewOpen } from "../../../../app/services/notificationService";
 
 // DIDÁTICO: Mapeamento da rota da sub-área de avaliação de cada etapa do PSE
 const STAGE_EVALUATION_ROUTES = {
@@ -141,8 +142,14 @@ export function PseScheduleCard() {
         return;
       }
 
-      // 2. TUDO LIMPO: avança a fase global do PSE no banco
-      await updatePseConfig(activePse.id, { activeStageId: pendingStageId });
+      // 2. TUDO LIMPO: avança a fase global do PSE no banco.
+      // DIDÁTICO: Quando entra em 'entrevista', iniciamos no modo 'coleta' para os avaliadores
+      // declararem suas intenções antes de liberar o agendamento para os trainees.
+      const pseUpdates =
+        pendingStageId === "entrevista"
+          ? { activeStageId: pendingStageId, interviewPhase: "coleta" }
+          : { activeStageId: pendingStageId };
+      await updatePseConfig(activePse.id, pseUpdates);
 
       // 3. BATCH UPDATE ATÔMICO: 
       //    A) Move candidatos APROVADOS para a nova etapa e limpa qualquer bloqueio residual em users (deleteField)
@@ -199,6 +206,11 @@ export function PseScheduleCard() {
       });
 
       await batch.commit();
+
+      // DIDÁTICO: Ao entrar em 'entrevista', notifica todos os avaliadores aptos em segundo plano
+      if (pendingStageId === "entrevista") {
+        notifyEligibleEvaluatorsInterviewOpen(activePse.edition, activeSemester).catch(() => null);
+      }
 
       await reloadPse();
       const targetStage = activePse.schedule.find((s) => s.id === pendingStageId);

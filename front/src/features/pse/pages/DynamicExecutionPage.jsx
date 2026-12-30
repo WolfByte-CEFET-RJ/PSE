@@ -15,7 +15,6 @@ import { navigationItems } from "../../../app/config/navigation";
 import { formatEquipeDisplayName, getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { listPchBySemester, getSessionPchSlotIds } from "../../../app/services/pchService";
-import { registerEvaluatorStrike } from "../../../app/services/userService";
 import { notifyUser } from "../../../app/services/notificationService";
 import { EvaluateCandidateModal } from "../components/EvaluateCandidateModal";
 import { useAuth } from "../../../app/auth/AuthContext";
@@ -864,8 +863,8 @@ export function DynamicExecutionPage() {
         finalizadaEm: new Date(),
       });
 
-      // DIDÁTICO: Computa oficialmente a ausência dos candidatos E aplica strikes nos avaliadores faltantes
-      // apenas quando a sessão da dinâmica em grupo é finalizada.
+      // DIDÁTICO: Computa oficialmente a ausência dos candidatos e avaliadores na chamada
+      // apenas quando a sessão da dinâmica em grupo é finalizada (sem registro de strike).
       const absentCandidates = candidates.filter((c) => !c.isPresent);
       const absentEvaluators = evaluators.filter(
         (e) => e.inSessionCall && !e.isPresent && e.id !== sessionLeader?.id && !e.faltaComputada
@@ -932,37 +931,8 @@ export function DynamicExecutionPage() {
           ),
       ]);
 
-      // Registra 1 strike por avaliador ausente (idempotente por sessão) e envia notificação não-bloqueante
-      if (absentEvaluators.length > 0 && !sessionInfo?.evaluatorStrikesComputed) {
-        await Promise.allSettled(
-          absentEvaluators.map(async (e) => {
-            const res = await registerEvaluatorStrike(e.id, {
-              id: `dinamica_${id}`,
-              tipo: 'dinamica',
-              referenciaId: id,
-              titulo: sessionTitle,
-              data: sessionDate,
-              motivo: 'Ausência registrada na chamada da Dinâmica em Grupo',
-              registradoPor: currentUserId || '',
-              registradoPorNome: user?.name || 'Líder da Banca',
-            });
-            if (!res.alreadyRegistered) {
-              await notifyUser(e.id, {
-                title: 'Strike registrado — Falta em Dinâmica',
-                description: `Foi registrado um strike pela sua ausência na sessão "${sessionTitle}"${sessionDate ? ` (${sessionDate})` : ''}.`,
-                statusBadgeText: 'Strike',
-                statusBadgeVariant: 'error',
-                avatarInitials: 'ST',
-              }).catch(() => null);
-            }
-          })
-        );
-
-        await updateDoc(doc(db, 'dynamic_sessions', id), {
-          evaluatorStrikesComputed: true,
-          absentEvaluatorIds: absentEvaluators.map((e) => e.id),
-        }).catch(() => null);
-
+      // DIDÁTICO: Atualiza localmente o status de falta computada na chamada (sem aplicar strikes)
+      if (absentEvaluators.length > 0) {
         setEvaluators((prev) =>
           prev.map((ev) =>
             absentEvaluators.some((a) => a.id === ev.id)

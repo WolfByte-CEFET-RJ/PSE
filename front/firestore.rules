@@ -143,10 +143,18 @@ service cloud.firestore {
     }
 
     // Verifica se o documento de slot de entrevista atribui o usuário como entrevistador/avaliador.
+    // DIDÁTICO: Agora inclui também interviewer2Id e interviewerIds para não bloquear 2º avaliador / fallback.
     function isInterviewSlotEvaluatorData(data) {
       return (
         'interviewerId' in data &&
         data.interviewerId == request.auth.uid
+      ) || (
+        'interviewer2Id' in data &&
+        data.interviewer2Id == request.auth.uid
+      ) || (
+        'interviewerIds' in data &&
+        data.interviewerIds is list &&
+        request.auth.uid in data.interviewerIds
       ) || (
         'evaluatorId' in data &&
         data.evaluatorId == request.auth.uid
@@ -159,7 +167,7 @@ service cloud.firestore {
 
     // DIDÁTICO [ESCOPO DE SLOT NA ENTREVISTA]:
     // Impede que um avaliador comum (membro +6m / avaliador) leia ou crie avaliações
-    // de entrevistas de outros slots aos quais não está atribuído ('interviewerId' ou 'evaluatorId').
+    // de entrevistas de outros slots aos quais não está atribuído ('interviewerId', 'interviewer2Id', 'interviewerIds', 'evaluatorId' ou 'backupEvaluatorIds').
     function isInterviewSlotEvaluator(slotId) {
       return slotId is string &&
         slotId.size() > 0 &&
@@ -237,9 +245,6 @@ service cloud.firestore {
       //    bloqueando todos os campos sensíveis de hierarquia, equipe e antiguidade.
       // 4. Na re-inscrição de candidato bloqueado (pseStatus: 'bloqueado' -> null),
       //    permite atualizar 'equipes' e 'cargosAtivos' APENAS para 1 único cargo/equipe de Trainee.
-      // 5. Banca / Líder da sessão de dinâmica ('isBanca()' e não bloqueado) pode apenas
-      //    anexar 1 novo strike de ausência de avaliador ('strikes' e 'strikesCount'),
-      //    sem remover registros anteriores nem editar nenhum outro campo do perfil.
       allow update: if request.auth != null && (
         isAdmin() ||
         (
@@ -283,26 +288,6 @@ service cloud.firestore {
               isValidInitialTraineeBinding(request.resource.data)
             )
           )
-        ) ||
-        (
-          isBanca() &&
-          !isBloqueado() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['strikes', 'strikesCount']) &&
-          'strikes' in request.resource.data &&
-          request.resource.data.strikes is list &&
-          request.resource.data.strikes.size() <= 100 &&
-          request.resource.data.strikes.size() == (
-            ('strikes' in resource.data && resource.data.strikes is list ? resource.data.strikes.size() : 0) + 1
-          ) &&
-          (
-            !('strikes' in resource.data) ||
-            !(resource.data.strikes is list) ||
-            resource.data.strikes.size() == 0 ||
-            request.resource.data.strikes[0:resource.data.strikes.size()] == resource.data.strikes
-          ) &&
-          'strikesCount' in request.resource.data &&
-          request.resource.data.strikesCount is int &&
-          request.resource.data.strikesCount == request.resource.data.strikes.size()
         )
       );
 
@@ -625,13 +610,48 @@ service cloud.firestore {
       allow write: if isStaff();
     }
 
+    // DIDÁTICO: Declarações de intenção de horário dos avaliadores na etapa de Entrevista.
+    // Cada integrante da Banca cria/edita/remove apenas a própria intenção (ID determinístico).
+    match /interview_intentions/{intentionId} {
+      allow read: if isBanca();
+      allow create: if isBanca() &&
+        !isBloqueado() &&
+        request.resource.data.evaluatorId == request.auth.uid &&
+        intentionId == (
+          request.resource.data.edition + '_' +
+          request.resource.data.dateIso + '_' +
+          request.resource.data.horaInicio + '_' +
+          request.auth.uid
+        );
+      allow update: if isStaff() || (
+        isBanca() &&
+        !isBloqueado() &&
+        resource.data.evaluatorId == request.auth.uid &&
+        request.resource.data.evaluatorId == resource.data.evaluatorId
+      );
+      allow delete: if isStaff() || isAdmin() || (
+        isBanca() &&
+        resource.data.evaluatorId == request.auth.uid
+      );
+    }
+
     match /pse_editions/{editionId} {
       // DIDÁTICO: Leitura pública liberada APENAS em pse_editions (contém somente nome do edital,
       // código da edição, fase ativa e datas do cronograma — zero dados pessoais), permitindo que
       // as telas públicas /login e /signup exibam o banner de "Inscrições Abertas" antes do login.
-      // Escrita restrita exclusivamente ao Administrador Geral ('admin').
+      // Criação/exclusão exclusivas do Admin; Gestor ('isStaff') pode atualizar apenas a abertura
+      // da coleta/agendamento de entrevistas ('interviewPhase').
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'interviewPhase',
+          'interviewOpenedAt',
+          'interviewOpenedBy',
+          'updatedAt'
+        ])
+      );
     }
 
         // ─── Configuração Global do Sistema (/config/system) ───

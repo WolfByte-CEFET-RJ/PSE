@@ -80,6 +80,21 @@ function HistoryIcon() {
   );
 }
 
+function RoomIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+    >
+      <path d="M4 20h16M6 20V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v15" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10 9h4M10 13h4M11 20v-3h2v3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 // Cada card de atalho recebe sua permissão específica.
 // Quem não tiver a permissão correspondente não verá o card na tela.
 const adminSections = [
@@ -118,6 +133,15 @@ const adminSections = [
     route: "/admin/usuarios",
     permission: PERMISSIONS.VIEW_USERS,
     icon: <UsersIcon />,
+  },
+  {
+    title: "Salas de Entrevista",
+    description:
+      "Cadastre e gerencie as salas físicas das entrevistas presenciais (limite de 3 entrevistas por sala no mesmo horário).",
+    actionLabel: "Abrir salas",
+    route: "/admin/salas",
+    permission: PERMISSIONS.MANAGE_INTERVIEW,
+    icon: <RoomIcon />,
   },
 ];
 

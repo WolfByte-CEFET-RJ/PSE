@@ -6,11 +6,12 @@ import {
   DEFAULT_INTERVIEW_ROOM,
   isDefaultInterviewRoom,
   isOnlineInterviewSlot,
+  isSaturdayDate,
   getSlotPrivateAccess,
 } from "../../../app/services/interviewService";
-import { normalizeTeamRoot } from "../../../app/services/cargosService";
-import { notifyUser } from "../../../app/services/notificationService";
+import { normalizeTeamRoot, formatEquipeDisplayName } from "../../../app/services/cargosService";
 import { Modal } from "../../../components/ui/Modal/Modal";
+import { Input } from "../../../components/ui/Input/Input";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -54,6 +55,7 @@ export function TraineeInterviewPage() {
   const { user, activePse } = useAuth();
 
   const [slots, setSlots] = useState([]);
+  const [myTeamRoot, setMyTeamRoot] = useState("");
   const [loading, setLoading] = useState(true);
 
   // Estados: 'nao_agendado' | 'confirmado' | 'aguardando_gestor'
@@ -65,9 +67,15 @@ export function TraineeInterviewPage() {
   const [candidateStatus, setCandidateStatus] = useState(null);
   const [myMeetingLink, setMyMeetingLink] = useState(null);
   const [dayFilter, setDayFilter] = useState("todos");
+  const [showFallbackOptions, setShowFallbackOptions] = useState(false);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [isUnavailableModalOpen, setIsUnavailableModalOpen] = useState(false);
+  const [unavailableDate, setUnavailableDate] = useState("");
+  const [unavailableStartTime, setUnavailableStartTime] = useState("14:00");
+  const [unavailableEndTime, setUnavailableEndTime] = useState("15:00");
+  const [unavailableMode, setUnavailableMode] = useState("Presencial");
   const [unavailableReason, setUnavailableReason] = useState("");
+  const [unavailableError, setUnavailableError] = useState("");
   const [sendingUnavailable, setSendingUnavailable] = useState(false);
   const [hasSentUnavailable, setHasSentUnavailable] = useState(false);
 
@@ -80,7 +88,7 @@ export function TraineeInterviewPage() {
       }
       try {
         // Verificar status e equipe do candidato na aplicação da edição atual
-        let myTeamRoot = '';
+        let resolvedTeamRoot = '';
         try {
           const appQ = query(
             collection(db, 'applications'),
@@ -91,26 +99,21 @@ export function TraineeInterviewPage() {
           if (!appSnap.empty) {
             const appData = appSnap.docs[0].data();
             setCandidateStatus(appData.status);
-            myTeamRoot = normalizeTeamRoot(appData.equipeDesejada);
+            resolvedTeamRoot = normalizeTeamRoot(appData.equipeDesejada);
           }
         } catch (e) {
           // ignore
         }
+        setMyTeamRoot(resolvedTeamRoot);
 
         const q = query(
           collection(db, 'interview_slots'),
           where('edition', '==', activePse.edition)
         );
         const snap = await getDocs(q);
-        const allSlots = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        // Trainee só enxerga horários da própria equipe (ou legados "Geral" / seu próprio já agendado)
-        const data = allSlots.filter((s) => {
-          if (s.candidateId === user.id) return true;
-          const rawTeam = s.equipe || s.team || '';
-          if (!rawTeam || String(rawTeam).toLowerCase() === 'geral') return true;
-          if (!myTeamRoot) return true;
-          return normalizeTeamRoot(rawTeam) === myTeamRoot;
-        });
+        // DIDÁTICO: Guardamos todos os slots da edição para suportar a cascata:
+        // Nível 1 (mesma equipe) -> Nível 2 (fallback de outra equipe quando sem vaga ou clicado) -> Nível 3 (dia específico).
+        const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         setSlots(data);
         
         const mySlot = data.find(s => s.candidateId === user.id);
@@ -157,10 +160,17 @@ export function TraineeInterviewPage() {
         }
         
         if (activeReschedules.length > 0 && !interviewFinished) {
-           const unavailableReq = activeReschedules.find(r => r.tipo === 'sem_disponibilidade');
+           const unavailableReq = activeReschedules.find(
+             (r) => r.tipo === 'dia_especifico' || r.tipo === 'sem_disponibilidade'
+           );
            if (unavailableReq) {
              setHasSentUnavailable(true);
-             setPendingReschedule({ justification: unavailableReq.justificativa, isUnavailable: true });
+             setPendingReschedule({
+               justification: unavailableReq.justificativa,
+               requestedSlot: unavailableReq.requestedSlot || '',
+               preferredMode: unavailableReq.preferredMode || '',
+               isUnavailable: true,
+             });
              setBookingStatus(mySlot ? "confirmado" : "nao_agendado");
              if (mySlot) setConfirmedSlotId(mySlot.id);
            } else {
@@ -267,63 +277,119 @@ export function TraineeInterviewPage() {
 
   const handleSubmitUnavailable = async (e) => {
     e.preventDefault();
-    if (!unavailableReason.trim() || sendingUnavailable || !activePse) return;
+    if (sendingUnavailable || !activePse) return;
+
+    if (!unavailableDate || !unavailableStartTime || !unavailableEndTime || !unavailableReason.trim()) {
+      setUnavailableError("Preencha data, horário inicial, horário final e motivo.");
+      return;
+    }
+    if (isSaturdayDate(unavailableDate)) {
+      setUnavailableError("Entrevistas não ocorrem aos sábados. Escolha um dia útil (segunda a sexta).");
+      return;
+    }
+    if (unavailableEndTime <= unavailableStartTime) {
+      setUnavailableError("A hora de término deve ser posterior à hora de início.");
+      return;
+    }
+
+    setUnavailableError("");
     setSendingUnavailable(true);
     try {
+      const [year, month, day] = unavailableDate.split("-");
+      const formattedDate = `${day}/${month}/${year}`;
+      const requestedSlotLabel = `${formattedDate} às ${unavailableStartTime} - ${unavailableEndTime}`;
+
+      // DIDÁTICO: Gravamos em reschedule_requests (tipo: 'dia_especifico').
+      // A gestão recebe automaticamente no alerta vermelho da Home, em /notificacoes
+      // e na aba Solicitações de /admin/entrevistas (sem precisar abrir escrita em /users).
       await addDoc(collection(db, 'reschedule_requests'), {
         edition: String(activePse.edition),
         candidateId: user.id,
         candidateName: user.nome || user.name || "Candidato",
         candidateEmail: user.email || "",
+        team: myTeamRoot || null,
         stageType: "interview",
-        tipo: "sem_disponibilidade",
+        tipo: "dia_especifico",
+        requestedDateIso: unavailableDate,
+        requestedDate: formattedDate,
+        requestedStartTime: unavailableStartTime,
+        requestedEndTime: unavailableEndTime,
+        requestedSlot: requestedSlotLabel,
+        preferredMode: unavailableMode,
         justificativa: unavailableReason.trim(),
         status: "pendente",
         criadoEm: serverTimestamp(),
       });
 
-      // Notifica gestores/admins ativos sobre a solicitação (não bloqueia em caso de restrição)
-      try {
-        const staffSnap = await getDocs(
-          query(collection(db, 'users'), where('cargo', 'in', ['gestor', 'admin']))
-        );
-        await Promise.allSettled(
-          staffSnap.docs.map((d) =>
-            notifyUser(d.id, {
-              title: "Trainee sem horário compatível (Entrevista)",
-              description: `${user.nome || user.name || "Um candidato"} informou não poder comparecer nos horários disponíveis. Justificativa: ${unavailableReason.trim()}`,
-              statusBadgeText: "Ação necessária",
-              statusBadgeVariant: "warning",
-              avatarInitials: "EN",
-            })
-          )
-        );
-      } catch (_notifErr) {
-        // ignora caso rules restrinja listagem de users para trainee
-      }
-
       setHasSentUnavailable(true);
-      setPendingReschedule({ justification: unavailableReason.trim(), isUnavailable: true });
+      setPendingReschedule({
+        justification: unavailableReason.trim(),
+        requestedSlot: requestedSlotLabel,
+        preferredMode: unavailableMode,
+        isUnavailable: true,
+      });
       setIsUnavailableModalOpen(false);
+      setUnavailableDate("");
       setUnavailableReason("");
+      setUnavailableError("");
     } catch (_err) {
-      alert("Não foi possível enviar sua solicitação. Tente novamente.");
+      setUnavailableError("Não foi possível enviar sua solicitação. Tente novamente.");
     } finally {
       setSendingUnavailable(false);
     }
   };
 
-  const uniqueDays = Array.from(
-    new Set(slots.map((s) => s.data || s.date || "").filter(Boolean))
+  // DIDÁTICO: Separação da cascata de 3 níveis (Regra 1-A + fallback aberto entre equipes):
+  // - Nível 1: horários da própria equipe (ou legados "Geral" / o próprio slot já agendado).
+  // - Nível 2: horários VAGOS de outra equipe (exibidos se não houver vaga na equipe OU se o trainee clicar).
+  // - Nível 3: solicitação de dia específico com motivo.
+  const isSlotFromSameTeam = (slot) => {
+    const rawTeam = slot.equipe || slot.team || "";
+    if (!rawTeam || String(rawTeam).toLowerCase() === "geral") return true;
+    if (!myTeamRoot) return true;
+    return normalizeTeamRoot(rawTeam) === myTeamRoot;
+  };
+
+  const sameTeamSlots = slots.filter(
+    (s) => s.candidateId === user?.id || isSlotFromSameTeam(s)
   );
-  const filteredSlots = dayFilter === "todos"
-    ? slots
-    : slots.filter((s) => (s.data || s.date || "") === dayFilter);
+  const availableSameTeamCount = sameTeamSlots.filter(
+    (s) => !s.candidateId && (s.status === "disponivel" || !s.status)
+  ).length;
+  const fallbackOtherTeamSlots = slots.filter(
+    (s) =>
+      !s.candidateId &&
+      (s.status === "disponivel" || !s.status) &&
+      !isSlotFromSameTeam(s)
+  );
+
+  const shouldShowFallbackSection =
+    bookingStatus === "nao_agendado" &&
+    (availableSameTeamCount === 0 || showFallbackOptions);
+
+  const allVisibleDaysSource = shouldShowFallbackSection
+    ? [...sameTeamSlots, ...fallbackOtherTeamSlots]
+    : sameTeamSlots;
+  const uniqueDays = Array.from(
+    new Set(allVisibleDaysSource.map((s) => s.data || s.date || "").filter(Boolean))
+  );
+  const filteredSameTeamSlots =
+    dayFilter === "todos"
+      ? sameTeamSlots
+      : sameTeamSlots.filter((s) => (s.data || s.date || "") === dayFilter);
+  const filteredFallbackSlots =
+    dayFilter === "todos"
+      ? fallbackOtherTeamSlots
+      : fallbackOtherTeamSlots.filter((s) => (s.data || s.date || "") === dayFilter);
 
   const activeSlot = slots.find((s) => s.id === confirmedSlotId);
   const myConfirmedLocation = myMeetingLink || activeSlot?.local || activeSlot?.location || DEFAULT_INTERVIEW_ROOM;
   const isMyLocationUrl = /^https?:\/\//i.test(String(myConfirmedLocation || "").trim());
   const isMyRoomDifferent = !isMyLocationUrl && !isDefaultInterviewRoom(myConfirmedLocation);
+
+  // Fase da entrevista: enquanto o gestor coleta intenções ('coleta'), o trainee aguarda abertura.
+  const interviewPhase = activePse?.interviewPhase || (slots.length > 0 ? "aberta" : "coleta");
+  const isWaitingManagerOpen = interviewPhase === "coleta" && !activeSlot && bookingStatus !== "confirmado";
 
   if (loading) {
     return (
@@ -375,6 +441,21 @@ export function TraineeInterviewPage() {
           </div>
         </div>
 
+        {/* Se a etapa ainda está em coleta de intenções dos avaliadores, exibe aviso de espera */}
+        {isWaitingManagerOpen ? (
+          <Card className="flex flex-col items-center justify-center gap-3 border-primary/25 bg-primary-light/20 py-12 text-center">
+            <span className="text-4xl">⏳</span>
+            <h2 className="text-xl font-bold text-text-primary">
+              Horários em organização pela banca
+            </h2>
+            <p className="max-w-md text-sm text-text-secondary leading-relaxed">
+              Os avaliadores estão declarando sua disponibilidade para esta edição. Assim que a gestão abrir o calendário oficial, você poderá escolher o melhor dia e horário aqui.
+            </p>
+            <Badge variant="info">Aguardando abertura</Badge>
+          </Card>
+        ) : (
+        <>
+
         {/* Card do Status Atual do Agendamento */}
         {bookingStatus === "nao_agendado" && (
           <Card className="border-info/30 bg-info-light/30 py-4">
@@ -382,11 +463,12 @@ export function TraineeInterviewPage() {
               <div>
                 <h3 className="font-bold text-text-primary text-base">Agende Sua Entrevista</h3>
                 <p className="text-xs text-text-secondary mt-0.5">
-                  Filtre por dia e escolha um horário (e a sala desejada). Se nenhum servir, avise a gestão.
+                  Filtre por dia e escolha um horário da sua equipe{myTeamRoot ? ` (${formatEquipeDisplayName(myTeamRoot)})` : ""}.
                 </p>
                 {hasSentUnavailable && (
                   <p className="mt-1.5 text-[11px] font-bold text-warning">
-                    ⏳ Você já avisou a gestão que não tem disponibilidade nos horários atuais.
+                    ⏳ Você já enviou uma solicitação de dia específico à gestão
+                    {pendingReschedule?.requestedSlot ? ` (${pendingReschedule.requestedSlot})` : ""}.
                   </p>
                 )}
               </div>
@@ -397,9 +479,12 @@ export function TraineeInterviewPage() {
                     type="button"
                     variant="secondary"
                     className="!min-h-[36px] !py-1.5 !px-3 text-xs border border-warning/40"
-                    onClick={() => setIsUnavailableModalOpen(true)}
+                    onClick={() => {
+                      setUnavailableError("");
+                      setIsUnavailableModalOpen(true);
+                    }}
                   >
-                    Não tenho possibilidade nesses horários
+                    Solicitar dia específico
                   </Button>
                 )}
               </div>
@@ -484,10 +569,12 @@ export function TraineeInterviewPage() {
           </Card>
         )}
 
-        {/* Lista de Horários Disponíveis + Filtro de Dias */}
+        {/* Lista de Horários Disponíveis — Nível 1 (Mesma Equipe) + Filtro de Dias */}
         <div className="flex flex-col gap-3 mt-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h2 className="text-xl font-bold text-text-primary">Horários Individuais Disponíveis</h2>
+            <h2 className="text-xl font-bold text-text-primary">
+              Horários da Sua Equipe{myTeamRoot ? ` • ${formatEquipeDisplayName(myTeamRoot)}` : ""}
+            </h2>
             {uniqueDays.length > 1 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -519,14 +606,18 @@ export function TraineeInterviewPage() {
             )}
           </div>
 
-          {filteredSlots.length === 0 && (
+          {filteredSameTeamSlots.length === 0 && (
             <Card className="p-6">
-              <p className="text-sm text-text-secondary text-center">Nenhum horário de entrevista disponível para o filtro selecionado.</p>
+              <p className="text-sm text-text-secondary text-center">
+                {availableSameTeamCount === 0
+                  ? "No momento não há horários disponíveis da sua equipe. Veja as opções com avaliadores de outra equipe abaixo ou solicite um dia específico."
+                  : "Nenhum horário da sua equipe encontrado para o dia selecionado."}
+              </p>
             </Card>
           )}
 
           <div className="grid gap-4 md:grid-cols-3">
-            {filteredSlots.map((slot) => {
+            {filteredSameTeamSlots.map((slot) => {
               const isCurrentConfirmed = confirmedSlotId === slot.id && bookingStatus === "confirmado";
               const isRequestedReschedule = pendingReschedule?.newSlot?.id === slot.id && bookingStatus === "aguardando_gestor";
               const isOccupiedByOther = Boolean(slot.candidateId && slot.candidateId !== user.id);
@@ -665,6 +756,163 @@ export function TraineeInterviewPage() {
           </div>
         </div>
 
+        {/* Gatilho do Nível 2 (Regra 1-A): só revela horários de outra equipe se o trainee clicar ou acabar as vagas da equipe */}
+        {bookingStatus === "nao_agendado" && availableSameTeamCount > 0 && !showFallbackOptions && (
+          <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-dashed border-primary/40 bg-background py-4 px-5">
+            <div>
+              <p className="text-sm font-bold text-text-primary">
+                Não consigo nos horários da minha equipe
+              </p>
+              <p className="text-xs text-text-secondary mt-0.5">
+                {fallbackOtherTeamSlots.length > 0
+                  ? `Existem ${fallbackOtherTeamSlots.length} horário(s) vago(s) com avaliadores de outra equipe como alternativa.`
+                  : "Se nenhum horário servir para você, solicite um dia específico à gestão."}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              {fallbackOtherTeamSlots.length > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="text-xs !min-h-[36px] !py-1.5 !px-3"
+                  onClick={() => setShowFallbackOptions(true)}
+                >
+                  Ver horários de outra equipe
+                </Button>
+              )}
+              {!hasSentUnavailable && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-xs !min-h-[36px] !py-1.5 !px-3 border border-warning/40 text-warning"
+                  onClick={() => {
+                    setUnavailableError("");
+                    setIsUnavailableModalOpen(true);
+                  }}
+                >
+                  Solicitar dia específico
+                </Button>
+              )}
+            </div>
+          </Card>
+        )}
+
+        {/* Nível 2 — Horários vagos com avaliadores de outra equipe (Fallback) */}
+        {shouldShowFallbackSection && (
+          <div className="flex flex-col gap-3 mt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-lg font-bold text-text-primary">
+                  Horários com Avaliadores de Outra Equipe (Fallback)
+                </h2>
+                <Badge variant="warning">Alternativa</Badge>
+              </div>
+              {availableSameTeamCount > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-xs !min-h-[32px] !py-1 !px-2.5"
+                  onClick={() => setShowFallbackOptions(false)}
+                >
+                  Ocultar fallback
+                </Button>
+              )}
+            </div>
+
+            {filteredFallbackSlots.length === 0 ? (
+              <Card className="p-5 text-center">
+                <p className="text-xs text-text-secondary">
+                  Nenhum horário vago de outra equipe disponível para o filtro atual.
+                </p>
+              </Card>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-3">
+                {filteredFallbackSlots.map((slot) => {
+                  const slotDate = slot.data || slot.date || "Data a definir";
+                  const slotTime = slot.time || (slot.horaInicio ? `${slot.horaInicio} - ${slot.horaFim}` : "Horário a definir");
+                  const rawSlotLoc = slot.local || slot.location || "Local a definir";
+                  const isSlotOnline = Boolean(slot.hasPrivateLink || isOnlineInterviewSlot(rawSlotLoc, slot.mode));
+                  const slotLoc = isSlotOnline ? "Sala Virtual (Link liberado ao agendar)" : rawSlotLoc;
+                  const slotTeamLabel = formatEquipeDisplayName(normalizeTeamRoot(slot.equipe || slot.team));
+
+                  return (
+                    <Card
+                      key={slot.id}
+                      className="flex flex-col justify-between gap-4 border-warning/40 bg-warning-light/10 p-5"
+                    >
+                      <div className="flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <CalendarIcon />
+                            <span className="font-bold text-text-primary text-sm">{slotDate}</span>
+                          </div>
+                          <Badge variant="warning">🔄 Outra equipe</Badge>
+                        </div>
+
+                        <div className="rounded-xl border border-border/60 bg-white/80 p-3">
+                          <p className="text-lg font-bold font-headline text-primary">{slotTime}</p>
+                          <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-1">
+                            <LocationIcon />
+                            <span>{slotLoc}</span>
+                          </div>
+                          {!isSlotOnline && !isDefaultInterviewRoom(slotLoc) && (
+                            <p className="mt-1.5 text-[11px] font-bold text-warning">
+                              ⚠️ Outra sala (diferente da {DEFAULT_INTERVIEW_ROOM})
+                            </p>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-text-secondary">
+                          Avaliador da <strong>{slotTeamLabel}</strong>
+                          {slot.entrevistador || slot.interviewer
+                            ? ` • ${slot.entrevistador || slot.interviewer}`
+                            : ""}
+                        </p>
+                      </div>
+
+                      <Button
+                        fullWidth
+                        variant="primary"
+                        onClick={() => handleConfirmBooking(slot.id)}
+                      >
+                        Confirmar Horário (Fallback)
+                      </Button>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Nível 3 — Solicitação de Dia Específico como último recurso */}
+            {!hasSentUnavailable && (
+              <Card className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-warning/50 bg-warning-light/20 py-4 px-5">
+                <div>
+                  <p className="text-sm font-bold text-text-primary">
+                    Ainda não encontrou um horário que funcione?
+                  </p>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    Envie uma solicitação com a data e horário desejados e o motivo para a gestão confirmar e encaixar um avaliador.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="shrink-0 text-xs border border-warning/50"
+                  onClick={() => {
+                    setUnavailableError("");
+                    setIsUnavailableModalOpen(true);
+                  }}
+                >
+                  📅 Solicitar dia específico
+                </Button>
+              </Card>
+            )}
+          </div>
+        )}
+
+        </>
+        )}
+
         {/* Modal Ver Detalhes da Entrevista Agendada */}
         <Modal
           isOpen={isDetailsModalOpen}
@@ -710,31 +958,98 @@ export function TraineeInterviewPage() {
           ) : null}
         </Modal>
 
-        {/* Modal "Não tenho possibilidade nesses horários" */}
+        {/* Modal Nível 3: Solicitar Dia Específico */}
         <Modal
           isOpen={isUnavailableModalOpen}
           onClose={() => {
             if (!sendingUnavailable) setIsUnavailableModalOpen(false);
           }}
-          title="Avisar Indisponibilidade de Horário"
+          title="Solicitar Dia Específico para Entrevista"
         >
           <form onSubmit={handleSubmitUnavailable} className="flex flex-col gap-4">
             <p className="text-xs text-text-secondary leading-relaxed">
-              Informe por que não consegue comparecer nos horários disponíveis e sugira dias/turnos em que você pode realizar sua entrevista. A gestão será notificada.
+              Caso nenhum dos horários disponíveis (nem da sua equipe nem de fallback) funcione para você, informe a data e o horário desejados (segunda a sexta) e o motivo. A gestão irá avaliar e confirmar o agendamento.
             </p>
+
+            {unavailableError ? (
+              <div className="rounded-xl border border-error/40 bg-error-light p-3 text-xs font-bold text-error">
+                ⚠️ {unavailableError}
+              </div>
+            ) : null}
+
             <div>
               <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Justificativa e melhores dias/horários *
+                Data desejada (Seg–Sex) *
+              </label>
+              <Input
+                type="date"
+                required
+                value={unavailableDate}
+                onChange={(e) => setUnavailableDate(e.target.value)}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                  Hora de início *
+                </label>
+                <Input
+                  type="time"
+                  required
+                  value={unavailableStartTime}
+                  onChange={(e) => setUnavailableStartTime(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                  Hora de término *
+                </label>
+                <Input
+                  type="time"
+                  required
+                  value={unavailableEndTime}
+                  onChange={(e) => setUnavailableEndTime(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                Preferência de modalidade *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {["Presencial", "Online (Remoto)"].map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setUnavailableMode(opt)}
+                    className={`rounded-xl border py-2.5 text-xs font-bold transition cursor-pointer ${
+                      unavailableMode === opt
+                        ? "border-primary bg-primary text-white shadow-xs"
+                        : "border-border bg-background text-text-secondary hover:bg-surface-muted"
+                    }`}
+                  >
+                    {opt === "Presencial" ? "🏢 Presencial" : "💻 Online (Remoto)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
+                Motivo / Justificativa *
               </label>
               <textarea
-                rows={4}
+                rows={3}
                 required
                 value={unavailableReason}
                 onChange={(e) => setUnavailableReason(e.target.value)}
-                placeholder="Ex: Tenho aula/estágio em todos os horários exibidos. Consigo terça ou quinta à tarde (14h–17h)."
+                placeholder="Ex: Tenho aula/estágio em todos os horários listados e consigo comparecer neste dia e horário."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-text-primary focus:outline-none focus:border-primary"
               />
             </div>
+
             <div className="flex justify-end gap-2 border-t border-border/60 pt-3">
               <Button
                 type="button"
@@ -745,7 +1060,7 @@ export function TraineeInterviewPage() {
                 Cancelar
               </Button>
               <Button type="submit" variant="primary" disabled={sendingUnavailable}>
-                {sendingUnavailable ? "Enviando..." : "Enviar aviso à gestão"}
+                {sendingUnavailable ? "Enviando..." : "Enviar solicitação à gestão"}
               </Button>
             </div>
           </form>

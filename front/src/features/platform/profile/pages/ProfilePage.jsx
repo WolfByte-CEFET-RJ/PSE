@@ -368,26 +368,6 @@ export const ProfilePage = () => {
                   ) : null}
                 </div>
               )}
-
-              {/* Strikes registrados por ausência em avaliações */}
-              {Number(user?.strikesCount ?? 0) > 0 && (
-                <div className="rounded-xl border border-error/40 bg-error-light/30 p-3 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-error">
-                      ⚠️ Strikes de Avaliação: {user.strikesCount}
-                    </span>
-                    <Badge variant="error">{user.strikesCount}</Badge>
-                  </div>
-                  <ul className="space-y-1 text-[11px] text-text-primary">
-                    {(user?.strikes ?? []).map((st) => (
-                      <li key={st.id} className="leading-snug">
-                        <strong>{st.tipo === 'entrevista' ? 'Entrevista' : 'Dinâmica'}:</strong>{' '}
-                        {st.titulo || 'Sessão'}{st.data ? ` (${st.data})` : ''} — {st.motivo}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </div>
           )}
 

@@ -6,11 +6,9 @@ import { formatEquipeDisplayName } from "../../../app/config/pseTeams";
 import { GLOBAL_SCOPE, normalizeTeamRoot } from "../../../app/services/cargosService";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { listPchWithModesBySemester } from "../../../app/services/pchService";
-import { autoGenerateInterviewSlots } from "../../../app/services/smartMatchingEngine";
 import {
   DEFAULT_INTERVIEW_ROOM,
   MAX_INTERVIEWS_PER_ROOM_SLOT,
-  MAX_SLOTS_PER_EVALUATOR,
   getEvaluatorSlotCount,
   getRoomSlotOverlapCount,
   hasEvaluatorTimeConflict,
@@ -30,7 +28,6 @@ export function CreateInterviewModal({
   isOpen,
   onClose,
   onCreate,
-  onAutoGenerate = null,
   existingSlots = [],
   rooms = [],
   candidates = [],
@@ -45,7 +42,7 @@ export function CreateInterviewModal({
       : "CS";
   const [selectedTeamRoot, setSelectedTeamRoot] = useState(defaultTeamRoot);
 
-  // 3 modos: 'pch' (Mapa de Calor dos avaliadores), 'auto' (gerador automático), 'manual'
+  // 2 modos: 'pch' (apoio visual da PCH) e 'manual' (Online ou presencial avulso)
   const [panelTab, setPanelTab] = useState("pch");
   const [pchHint, setPchHint] = useState("");
 
@@ -71,12 +68,7 @@ export function CreateInterviewModal({
   const [interviewer2Search, setInterviewer2Search] = useState("");
 
   const [interviewers, setInterviewers] = useState([]);
-  const [pchData, setPchData] = useState({ slotsByUser: {}, modesByUser: {} });
   const [loadingInterviewers, setLoadingInterviewers] = useState(false);
-
-  // Estado do Gerador Automático
-  const [autoTargetCount, setAutoTargetCount] = useState("1");
-  const [autoGenerating, setAutoGenerating] = useState(false);
 
   const [error, setError] = useState("");
 
@@ -141,7 +133,6 @@ export function CreateInterviewModal({
           .sort((a, b) => a.name.localeCompare(b.name));
 
         setInterviewers(validInterviewers);
-        setPchData(memberPch);
       } catch (_err) {
         // ignore
       } finally {
@@ -165,17 +156,7 @@ export function CreateInterviewModal({
     setPanelTab("pch");
     setPchHint("");
     setError("");
-    const def = coverageByTeam?.[defaultTeamRoot]?.deficit;
-    setAutoTargetCount(String(def && def > 0 ? def : 1));
   }, [isOpen, defaultTeamRoot]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Atualiza contagem padrão do gerador quando troca de equipe
-  useEffect(() => {
-    const def = coverageByTeam?.[selectedTeamRoot]?.deficit;
-    if (typeof def === "number" && def > 0) {
-      setAutoTargetCount(String(def));
-    }
-  }, [selectedTeamRoot, coverageByTeam]);
 
   const teamInterviewers = useMemo(
     () =>
@@ -184,19 +165,6 @@ export function CreateInterviewModal({
       ),
     [interviewers, selectedTeamRoot]
   );
-
-  // Prévia em tempo real do gerador automático
-  const autoPreview = useMemo(() => {
-    if (panelTab !== "auto") return { generated: [], warnings: [] };
-    return autoGenerateInterviewSlots({
-      evaluators: teamInterviewers,
-      rooms: roomOptions,
-      existingSlots,
-      neededCount: Number(autoTargetCount) || 0,
-      teamDisplay: formatEquipeDisplayName(selectedTeamRoot),
-      teamRoot: selectedTeamRoot,
-    });
-  }, [panelTab, teamInterviewers, roomOptions, existingSlots, autoTargetCount, selectedTeamRoot]);
 
   if (!isOpen) return null;
 
@@ -234,13 +202,15 @@ export function CreateInterviewModal({
       : 0;
   const isRoomFull = mode === "Presencial" && roomOverlapCount >= MAX_INTERVIEWS_PER_ROOM_SLOT;
 
+  // DIDÁTICO: Não há mais limite máximo de horários por avaliador;
+  // bloqueamos apenas conflito simultâneo no mesmo dia e horário.
   const getEvalStatus = (evId) => {
     const count = getEvaluatorSlotCount(existingSlots, evId);
     const conflict =
       date && horaInicio && horaFim
         ? hasEvaluatorTimeConflict(existingSlots, date, horaInicio, horaFim, evId)
         : false;
-    return { count, atLimit: count >= MAX_SLOTS_PER_EVALUATOR, conflict };
+    return { count, conflict };
   };
 
   // Pré-preenche data/horário da PCH (online é sempre manual com link)
@@ -262,20 +232,6 @@ export function CreateInterviewModal({
       );
     }
     setPanelTab("manual");
-  };
-
-  const handleConfirmAutoGenerate = async () => {
-    if (!onAutoGenerate || autoPreview.generated.length === 0 || autoGenerating) return;
-    setAutoGenerating(true);
-    setError("");
-    try {
-      await onAutoGenerate(autoPreview.generated);
-      onClose();
-    } catch (_err) {
-      setError("Não foi possível criar os horários automaticamente. Tente novamente.");
-    } finally {
-      setAutoGenerating(false);
-    }
   };
 
   const handleSubmit = (e) => {
@@ -315,12 +271,6 @@ export function CreateInterviewModal({
 
     if (selectedInterviewer) {
       const st1 = getEvalStatus(selectedInterviewer.id);
-      if (st1.atLimit) {
-        setError(
-          `${selectedInterviewer.name} já atingiu o limite máximo de ${MAX_SLOTS_PER_EVALUATOR} horários nesta edição.`
-        );
-        return;
-      }
       if (st1.conflict) {
         setError(
           `${selectedInterviewer.name} já está escalado em outra entrevista neste mesmo dia e horário.`
@@ -331,12 +281,6 @@ export function CreateInterviewModal({
 
     if (selectedInterviewer2) {
       const st2 = getEvalStatus(selectedInterviewer2.id);
-      if (st2.atLimit) {
-        setError(
-          `${selectedInterviewer2.name} já atingiu o limite máximo de ${MAX_SLOTS_PER_EVALUATOR} horários nesta edição.`
-        );
-        return;
-      }
       if (st2.conflict) {
         setError(
           `${selectedInterviewer2.name} já está escalado em outra entrevista neste mesmo dia e horário.`
@@ -397,7 +341,7 @@ export function CreateInterviewModal({
 
   const renderEvaluatorBadgeText = (evId) => {
     const st = getEvalStatus(evId);
-    const parts = [`${st.count}/${MAX_SLOTS_PER_EVALUATOR}`];
+    const parts = [`${st.count} horário(s)`];
     if (st.conflict) parts.push("conflito");
     return parts.join(" • ");
   };
@@ -406,7 +350,7 @@ export function CreateInterviewModal({
     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-fade-in overflow-y-auto">
       <div
         className={`w-full ${
-          panelTab === "pch" || panelTab === "auto" ? "max-w-3xl" : "max-w-xl"
+          panelTab === "pch" ? "max-w-3xl" : "max-w-xl"
         } rounded-3xl border border-white/80 bg-white p-6 shadow-2xl my-8`}
       >
         {/* Cabeçalho */}
@@ -416,8 +360,8 @@ export function CreateInterviewModal({
               Cadastrar Horário de Entrevista Individual
             </h2>
             <p className="text-xs text-text-secondary mt-0.5">
-              Baseado na PCH dos avaliadores (Seg–Sex), até {MAX_SLOTS_PER_EVALUATOR} horários por avaliador e{" "}
-              {MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas por sala no mesmo horário.
+              Use para criar horários Online (com link) ou presenciais extras (Seg–Sex, até{" "}
+              {MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas por sala no mesmo horário).
             </p>
           </div>
           <button
@@ -481,12 +425,11 @@ export function CreateInterviewModal({
           </div>
         </div>
 
-        {/* 3 modos: PCH (avaliadores), Gerar Automático, Manual */}
-        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-surface-muted/60 p-1">
+        {/* 2 modos: apoio visual da PCH ou Manual (Online / Extra) */}
+        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-surface-muted/60 p-1">
           {[
-            { id: "pch", label: "🔥 PCH (Avaliadores)" },
-            { id: "auto", label: "⚡ Gerar Automático" },
-            { id: "manual", label: "✏️ Manual" },
+            { id: "pch", label: "🔥 Mapa PCH (Apoio Visual)" },
+            { id: "manual", label: "✏️ Manual (Online / Extra)" },
           ].map((opt) => (
             <button
               key={opt.id}
@@ -519,108 +462,6 @@ export function CreateInterviewModal({
               teamFilter={selectedTeamRoot}
               onUseSlot={handleUsePchSlot}
             />
-          </div>
-        )}
-
-        {panelTab === "auto" && (
-          <div className="mt-4 flex flex-col gap-4">
-            <div className="rounded-xl border border-primary/25 bg-primary-light/20 p-3.5 text-xs text-text-primary leading-relaxed">
-              <p className="font-bold text-primary mb-1">
-                Como o gerador automático funciona:
-              </p>
-              <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-text-secondary">
-                <li>Usa apenas a <strong>PCH presencial</strong> dos avaliadores da equipe ({formatEquipeDisplayName(selectedTeamRoot)}) de <strong>segunda a sexta</strong> (sem sábados).</li>
-                <li>Prioriza duplas (<strong>2 avaliadores</strong> por entrevista); se não houver, aloca <strong>1 avaliador</strong>.</li>
-                <li>Respeita <strong>máx. {MAX_SLOTS_PER_EVALUATOR} horários por avaliador</strong>, sem conflito simultâneo e <strong>máx. {MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas por sala/horário</strong>.</li>
-                <li>Entrevistas <strong>online</strong> não são geradas aqui — crie na aba <strong>Manual</strong> com o link da chamada.</li>
-              </ul>
-            </div>
-
-            {error && (
-              <div className="rounded-xl border border-danger/40 bg-danger-light p-3 text-xs font-bold text-danger">
-                ⚠️ {error}
-              </div>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                  Quantos horários gerar?
-                </label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={autoTargetCount}
-                  onChange={(e) => setAutoTargetCount(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-col justify-end">
-                <p className="text-[11px] text-text-secondary">
-                  Salas disponíveis ({roomOptions.length}):{" "}
-                  <strong className="text-text-primary">{roomOptions.join(", ")}</strong>
-                </p>
-                <p className="text-[11px] text-text-secondary">
-                  Avaliadores com PCH carregados:{" "}
-                  <strong className="text-text-primary">
-                    {teamInterviewers.filter((e) => (pchData.slotsByUser[e.id]?.length ?? 0) > 0).length}
-                  </strong>
-                </p>
-              </div>
-            </div>
-
-            {autoPreview.warnings.length > 0 && (
-              <div className="rounded-xl border border-warning/50 bg-warning-light/30 p-3 text-xs font-semibold text-text-primary">
-                ⚠️ {autoPreview.warnings.join(" ")}
-              </div>
-            )}
-
-            <div className="max-h-60 overflow-y-auto space-y-2 rounded-xl border border-border/70 bg-background p-3">
-              {loadingInterviewers ? (
-                <p className="text-xs text-text-secondary animate-pulse text-center py-4">
-                  Calculando melhores horários...
-                </p>
-              ) : autoPreview.generated.length === 0 ? (
-                <p className="text-xs text-text-secondary text-center py-4">
-                  Nenhum horário presencial pôde ser gerado automaticamente com as restrições atuais.
-                </p>
-              ) : (
-                autoPreview.generated.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-white px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <p className="font-bold text-text-primary">
-                        {s.date} • {s.time} — {s.location}
-                      </p>
-                      <p className="text-[11px] text-text-secondary">
-                        {s.interviewer}
-                      </p>
-                    </div>
-                    <Badge variant={s.interviewer2Id ? "success" : "info"}>
-                      {s.interviewer2Id ? "Dupla (2)" : "Individual (1)"}
-                    </Badge>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-3">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Cancelar
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={autoPreview.generated.length === 0 || autoGenerating || !onAutoGenerate}
-                onClick={handleConfirmAutoGenerate}
-              >
-                {autoGenerating
-                  ? "Criando horários..."
-                  : `⚡ Criar ${autoPreview.generated.length} horário(s) automaticamente`}
-              </Button>
-            </div>
           </div>
         )}
 
@@ -759,7 +600,7 @@ export function CreateInterviewModal({
             {/* Avaliador 1 (Principal) */}
             <div>
               <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Entrevistador Principal * (ideal: 2 da equipe)
+                Entrevistador Principal * (1 já basta; 2º é opcional)
               </label>
 
               {selectedInterviewer || manualInterviewer ? (
@@ -820,7 +661,7 @@ export function CreateInterviewModal({
                         <div className="flex flex-wrap gap-2">
                           {matches1.map((match) => {
                             const st = getEvalStatus(match.id);
-                            const blocked = st.atLimit || st.conflict;
+                            const blocked = st.conflict;
                             return (
                               <Button
                                 key={match.id}
@@ -835,8 +676,8 @@ export function CreateInterviewModal({
                                   setError("");
                                 }}
                               >
-                                + {match.name} ({st.count}/{MAX_SLOTS_PER_EVALUATOR}
-                                {st.conflict ? " • ocupado" : st.atLimit ? " • limite" : ""})
+                                + {match.name} ({st.count}
+                                {st.conflict ? " • ocupado" : ""})
                               </Button>
                             );
                           })}
@@ -910,7 +751,7 @@ export function CreateInterviewModal({
                     <div className="flex flex-wrap gap-2">
                       {matches2.map((match) => {
                         const st = getEvalStatus(match.id);
-                        const blocked = st.atLimit || st.conflict;
+                        const blocked = st.conflict;
                         return (
                           <Button
                             key={match.id}
@@ -923,8 +764,8 @@ export function CreateInterviewModal({
                               setInterviewer2Search("");
                             }}
                           >
-                            + {match.name} ({st.count}/{MAX_SLOTS_PER_EVALUATOR}
-                            {st.conflict ? " • ocupado" : st.atLimit ? " • limite" : ""})
+                            + {match.name} ({st.count}
+                            {st.conflict ? " • ocupado" : ""})
                           </Button>
                         );
                       })}

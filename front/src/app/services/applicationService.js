@@ -401,11 +401,22 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
     operations.push({ type: 'delete', ref: d.ref });
   });
 
-  // 5. [ETAPA 07 - LGPD] Limpar solicitações de remarcação e avaliações individuais da entrevista
+  // 5. [ETAPA 07 - LGPD] Limpar solicitações de remarcação, intenções, eventos temporários e avaliações
   const reschedSnap = await getDocs(
     query(collection(db, 'reschedule_requests'), where('edition', 'in', editionFilters))
   );
   reschedSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
+
+  // Remove intenções temporárias de avaliadores e eventos de entrevista publicados na agenda da edição
+  const intIntentionsSnap = await getDocs(
+    query(collection(db, 'interview_intentions'), where('edition', 'in', editionFilters))
+  );
+  intIntentionsSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
+
+  const agendaEditionSnap = await getDocs(
+    query(collection(db, 'agenda_events'), where('edition', 'in', editionFilters))
+  );
+  agendaEditionSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
 
   const intEvalSnap = await getDocs(collection(db, 'interview_evaluations'));
   intEvalSnap.forEach((d) => {

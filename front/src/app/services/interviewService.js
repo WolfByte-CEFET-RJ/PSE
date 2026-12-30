@@ -17,10 +17,12 @@ const SLOTS_COL = 'interview_slots';
 const EVALUATIONS_COL = 'interview_evaluations';
 const TEMPLATES_COL = 'interview_templates';
 const ROOMS_COL = 'interview_rooms';
+const INTENTIONS_COL = 'interview_intentions';
 
 export const DEFAULT_INTERVIEW_ROOM = 'Sala do Ramo / Sala do IEEE';
 export const MAX_INTERVIEWS_PER_ROOM_SLOT = 3;
 export const MAX_SLOTS_PER_EVALUATOR = 3;
+export const INTERVIEW_HOURS = ['08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21'];
 
 export function isDefaultInterviewRoom(roomName) {
   const clean = String(roomName ?? '').trim().toLowerCase();
@@ -384,5 +386,372 @@ export async function updateInterviewRoom(roomId, data) {
 
 export async function deleteInterviewRoom(roomId) {
   await deleteDoc(doc(db, ROOMS_COL, roomId));
+}
+
+// --- Coleta de Intenções dos Avaliadores (Etapa 1 da Entrevista) ---
+
+const JS_WEEKDAY_LABELS = {
+  1: { short: 'Seg', full: 'Segunda', pch: 'seg' },
+  2: { short: 'Ter', full: 'Terça', pch: 'ter' },
+  3: { short: 'Qua', full: 'Quarta', pch: 'qua' },
+  4: { short: 'Qui', full: 'Quinta', pch: 'qui' },
+  5: { short: 'Sex', full: 'Sexta', pch: 'sex' },
+};
+
+function toIsoDate(dt) {
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function toBrDate(iso) {
+  const [y, m, d] = String(iso).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+/**
+ * Monta o ID determinístico da intenção do avaliador para evitar duplicatas
+ * e facilitar a validação nas Security Rules.
+ */
+export function buildIntentionDocId(edition, dateIso, horaInicio, evaluatorId) {
+  return `${String(edition).trim()}_${dateIso}_${horaInicio}_${evaluatorId}`;
+}
+
+/**
+ * DIDÁTICO: Gera automaticamente a janela de dias úteis (Seg–Sex, nunca sábado/domingo)
+ * para a coleta de intenções: começa no dia de hoje (ou próximo dia útil) e vai até
+ * a deadlineDate da etapa 'entrevista' no cronograma do PSE (garantindo no mínimo 10 dias úteis).
+ */
+export function getInterviewWeekdaysWindow(activePse, minBusinessDays = 10) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const scheduleItem = Array.isArray(activePse?.schedule)
+    ? activePse.schedule.find((s) => s.id === 'entrevista')
+    : null;
+  let endDate = null;
+  if (scheduleItem?.deadlineDate && /^\d{4}-\d{2}-\d{2}$/.test(scheduleItem.deadlineDate)) {
+    const [y, m, d] = scheduleItem.deadlineDate.split('-').map(Number);
+    endDate = new Date(y, m - 1, d);
+    endDate.setHours(0, 0, 0, 0);
+  }
+
+  const days = [];
+  const cursor = new Date(today);
+  let safetyCounter = 0;
+
+  while (safetyCounter < 90) {
+    const wd = cursor.getDay();
+    const isWeekday = wd >= 1 && wd <= 5;
+    if (isWeekday) {
+      const dateIso = toIsoDate(cursor);
+      const dateBr = toBrDate(dateIso);
+      const meta = JS_WEEKDAY_LABELS[wd];
+      const ddMm = dateBr.slice(0, 5);
+      days.push({
+        dateIso,
+        dateBr,
+        shortLabel: `${meta.short} ${ddMm}`,
+        weekdayLabel: meta.full,
+        weekdayPch: meta.pch,
+      });
+    }
+
+    const reachedEndDate = endDate ? cursor >= endDate : true;
+    if (days.length >= minBusinessDays && reachedEndDate) {
+      break;
+    }
+
+    cursor.setDate(cursor.getDate() + 1);
+    safetyCounter += 1;
+  }
+
+  return days;
+}
+
+/** Lista todas as intenções de avaliadores da edição atual. */
+export async function getIntentionsByEdition(edition) {
+  if (!edition) return [];
+  const snap = await getDocs(
+    query(collection(db, INTENTIONS_COL), where('edition', '==', String(edition)))
+  );
+  return snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => {
+      if (a.dateIso !== b.dateIso) return String(a.dateIso || '').localeCompare(String(b.dateIso || ''));
+      return String(a.horaInicio || '').localeCompare(String(b.horaInicio || ''));
+    });
+}
+
+/**
+ * DIDÁTICO: Calcula a ocupação física de todas as salas em um bloco (data + horário),
+ * somando WolfByte + WolfBotz. Evita contagem dupla caso uma intenção já tenha virado slot.
+ * Cada sala aceita no máximo 3 entrevistas simultâneas no mesmo dia e horário.
+ */
+export function getTimeBlockRoomCapacity({
+  dateIso,
+  horaInicio,
+  horaFim,
+  rooms = [],
+  intentions = [],
+  slots = [],
+}) {
+  const roomNames =
+    Array.isArray(rooms) && rooms.length > 0
+      ? rooms.map((r) => (typeof r === 'string' ? r : r.name)).filter(Boolean)
+      : [DEFAULT_INTERVIEW_ROOM];
+  const uniqueRooms = Array.from(new Set(roomNames));
+  const maxCapacity = uniqueRooms.length * MAX_INTERVIEWS_PER_ROOM_SLOT;
+  const targetDate = normalizeDateKey(dateIso);
+
+  const existingSlotIds = new Set(slots.map((s) => s.id));
+
+  // 1. Slots presenciais já criados nesse dia/intervalo
+  const overlappingSlots = slots.filter((s) => {
+    if (isOnlineInterviewSlot(s.local || s.location, s.mode)) return false;
+    if (normalizeDateKey(s.dateIso || s.data || s.date) !== targetDate) return false;
+    const { startMin, endMin } = extractSlotTimes(s);
+    return timesOverlap(horaInicio, horaFim, startMin, endMin);
+  });
+
+  // 2. Intenções ainda não convertidas em slot nesse dia/intervalo
+  const pendingIntentions = intentions.filter((int) => {
+    if (int.slotId && existingSlotIds.has(int.slotId)) return false;
+    if (normalizeDateKey(int.dateIso || int.date) !== targetDate) return false;
+    return timesOverlap(horaInicio, horaFim, int.horaInicio, int.horaFim);
+  });
+
+  const occupied = overlappingSlots.length + pendingIntentions.length;
+  return {
+    occupied,
+    maxCapacity,
+    remaining: Math.max(0, maxCapacity - occupied),
+    isFull: occupied >= maxCapacity,
+    roomCount: uniqueRooms.length,
+    roomNames: uniqueRooms,
+  };
+}
+
+/**
+ * Registra uma intenção de entrevista do avaliador (sem limite de quantidade por avaliador).
+ * Valida apenas sábado, conflito simultâneo do próprio avaliador e capacidade física (3/sala).
+ */
+export async function saveEvaluatorIntention({
+  edition,
+  dateIso,
+  horaInicio,
+  horaFim,
+  evaluatorId,
+  evaluatorName,
+  teamRoot,
+  teamLabel,
+  rooms = [],
+  existingIntentions = [],
+  existingSlots = [],
+}) {
+  if (!edition || !dateIso || !horaInicio || !horaFim || !evaluatorId) {
+    throw new Error('Dados incompletos para registrar intenção.');
+  }
+  if (isSaturdayDate(dateIso)) {
+    throw new Error('Entrevistas não podem ser marcadas aos sábados (escolha de segunda a sexta).');
+  }
+
+  // Bloqueia apenas conflito simultâneo do próprio avaliador no mesmo dia/horário
+  const hasOwnIntentionConflict = existingIntentions.some(
+    (int) =>
+      int.evaluatorId === evaluatorId &&
+      normalizeDateKey(int.dateIso || int.date) === normalizeDateKey(dateIso) &&
+      timesOverlap(horaInicio, horaFim, int.horaInicio, int.horaFim)
+  );
+  const hasOwnSlotConflict = hasEvaluatorTimeConflict(
+    existingSlots,
+    dateIso,
+    horaInicio,
+    horaFim,
+    evaluatorId
+  );
+  if (hasOwnIntentionConflict || hasOwnSlotConflict) {
+    throw new Error('Você já possui uma intenção ou entrevista neste mesmo dia e horário.');
+  }
+
+  const capacity = getTimeBlockRoomCapacity({
+    dateIso,
+    horaInicio,
+    horaFim,
+    rooms,
+    intentions: existingIntentions,
+    slots: existingSlots,
+  });
+  if (capacity.isFull) {
+    throw new Error(
+      `Horário lotado: todas as ${capacity.roomCount} sala(s) já atingiram o limite de ${MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas neste horário.`
+    );
+  }
+
+  const intentionId = buildIntentionDocId(edition, dateIso, horaInicio, evaluatorId);
+  const payload = {
+    edition: String(edition),
+    dateIso,
+    date: toBrDate(dateIso),
+    horaInicio,
+    horaFim,
+    evaluatorId,
+    evaluatorName: evaluatorName || 'Avaliador',
+    teamRoot: teamRoot || 'CS',
+    teamLabel: teamLabel || 'WolfByte',
+    slotId: null,
+    criadoEm: serverTimestamp(),
+  };
+
+  await setDoc(doc(db, INTENTIONS_COL, intentionId), payload);
+  return { id: intentionId, ...payload };
+}
+
+/**
+ * Remove uma intenção do avaliador.
+ * Bloqueia caso já tenha virado slot e algum trainee já tenha agendado aquele horário.
+ */
+export async function removeEvaluatorIntention({
+  intention,
+  existingSlots = [],
+  canDeleteSlot = false,
+  onDeleteAgenda = null,
+}) {
+  if (!intention?.id) return { removedSlotId: null };
+
+  const linkedSlot = intention.slotId
+    ? existingSlots.find((s) => s.id === intention.slotId)
+    : null;
+
+  if (linkedSlot?.candidateId) {
+    throw new Error('Um trainee já agendou este horário. Contate a gestão para remanejar.');
+  }
+
+  if (linkedSlot) {
+    if (!canDeleteSlot) {
+      throw new Error('Este horário já está aberto para trainees. Solicite à gestão para removê-lo.');
+    }
+    await deleteInterviewSlot(linkedSlot.id);
+    if (linkedSlot.agendaEventId && onDeleteAgenda) {
+      await onDeleteAgenda(linkedSlot.agendaEventId).catch(() => null);
+    }
+  }
+
+  await deleteDoc(doc(db, INTENTIONS_COL, intention.id));
+  return { removedSlotId: linkedSlot?.id || null };
+}
+
+/**
+ * DIDÁTICO: Converte as intenções ainda não publicadas em slots reais em `interview_slots`,
+ * preenchendo automaticamente até 3 entrevistas na Sala A, depois até 3 na Sala B, etc.
+ * 1 intenção declarada = 1 vaga de entrevista disponível para trainees da equipe.
+ */
+export async function publishIntentionsToSlots({
+  edition,
+  intentions = [],
+  existingSlots = [],
+  rooms = [],
+  createdByUid = null,
+  onPublishAgenda = null,
+}) {
+  const roomNames =
+    Array.isArray(rooms) && rooms.length > 0
+      ? Array.from(new Set(rooms.map((r) => (typeof r === 'string' ? r : r.name)).filter(Boolean)))
+      : [DEFAULT_INTERVIEW_ROOM];
+
+  const existingSlotIds = new Set(existingSlots.map((s) => s.id));
+  const pending = intentions
+    .filter((int) => !(int.slotId && existingSlotIds.has(int.slotId)))
+    .sort((a, b) => {
+      if (a.dateIso !== b.dateIso) return String(a.dateIso).localeCompare(String(b.dateIso));
+      return String(a.horaInicio).localeCompare(String(b.horaInicio));
+    });
+
+  const workingSlots = [...existingSlots];
+  const createdSlots = [];
+  const updatedIntentionMap = {};
+  const skipped = [];
+
+  for (const int of pending) {
+    if (isSaturdayDate(int.dateIso)) {
+      skipped.push({ id: int.id, reason: 'Sábado não permitido.' });
+      continue;
+    }
+
+    if (hasEvaluatorTimeConflict(workingSlots, int.dateIso, int.horaInicio, int.horaFim, int.evaluatorId)) {
+      skipped.push({ id: int.id, reason: `${int.evaluatorName} já tem entrevista nesse horário.` });
+      continue;
+    }
+
+    // Preenche sequencialmente: até 3 na Sala 1, depois até 3 na Sala 2, etc.
+    const assignedRoom = roomNames.find(
+      (r) => getRoomSlotOverlapCount(workingSlots, int.dateIso, int.horaInicio, int.horaFim, r) < MAX_INTERVIEWS_PER_ROOM_SLOT
+    );
+    if (!assignedRoom) {
+      skipped.push({
+        id: int.id,
+        reason: `Todas as salas atingiram ${MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas em ${int.date} às ${int.horaInicio}.`,
+      });
+      continue;
+    }
+
+    const slotPayload = {
+      edition: String(edition),
+      candidateId: null,
+      candidateName: null,
+      candidateEmail: null,
+      candidateMatricula: null,
+      team: int.teamLabel || 'WolfByte',
+      equipe: int.teamRoot || 'CS',
+      date: int.date || toBrDate(int.dateIso),
+      dateIso: int.dateIso,
+      data: int.date || toBrDate(int.dateIso),
+      time: `${int.horaInicio} - ${int.horaFim}`,
+      horaInicio: int.horaInicio,
+      horaFim: int.horaFim,
+      location: assignedRoom,
+      local: assignedRoom,
+      roomName: assignedRoom,
+      mode: 'Presencial',
+      interviewer: int.evaluatorName || 'Avaliador',
+      interviewerId: int.evaluatorId,
+      interviewer2Id: null,
+      interviewer2Name: null,
+      interviewerIds: [int.evaluatorId],
+      backupEvaluators: [],
+      backupEvaluatorIds: [],
+      intentionId: int.id,
+      status: 'disponivel',
+    };
+
+    const docRef = await addDoc(collection(db, SLOTS_COL), {
+      ...slotPayload,
+      hasPrivateLink: false,
+      criadoPor: createdByUid || null,
+      criadoEm: serverTimestamp(),
+    });
+
+    let agendaEventId = null;
+    if (onPublishAgenda) {
+      try {
+        agendaEventId = await onPublishAgenda(docRef.id, slotPayload);
+        if (agendaEventId) {
+          await updateDoc(doc(db, SLOTS_COL, docRef.id), { agendaEventId }).catch(() => null);
+        }
+      } catch (_err) {
+        // Não bloqueia publicação do slot se a agenda falhar
+      }
+    }
+
+    await updateDoc(doc(db, INTENTIONS_COL, int.id), { slotId: docRef.id }).catch(() => null);
+
+    const finalizedSlot = { id: docRef.id, ...slotPayload, agendaEventId };
+    createdSlots.push(finalizedSlot);
+    workingSlots.push(finalizedSlot);
+    updatedIntentionMap[int.id] = docRef.id;
+  }
+
+  return { createdSlots, updatedIntentionMap, skipped };
 }
 

@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { doc, getDoc, collection, query, where, getDocs, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getTemplates, createInterviewEvaluation, updateInterviewSlot, getSlotPrivateAccess, isOnlineInterviewSlot } from "../../../app/services/interviewService";
+import { getTemplates, createInterviewEvaluation, updateInterviewSlot, getSlotPrivateAccess, isOnlineInterviewSlot, getSlotAssignedEvaluatorIds } from "../../../app/services/interviewService";
 import { formatEquipeDisplayName, normalizeTeamRoot } from "../../../app/services/cargosService";
 import { ROLES } from "../../../app/auth/roles";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
@@ -276,7 +276,9 @@ export function ConductInterviewPage() {
   const slotLocation = slot?.meetingLink ?? slot?.local ?? slot?.location ?? "Local a definir";
   const isSlotLocationUrl = /^https?:\/\//i.test(String(slotLocation).trim());
 
-  // Guarda de equipe: apenas avaliadores da mesma equipe (ou Admin) conduzem a entrevista
+  // DIDÁTICO: Guarda de equipe com suporte a Fallback entre equipes:
+  // Pode conduzir quem é Admin, quem pertence à equipe do slot OU quem está
+  // explicitamente vinculado ao slot (interviewerId, interviewer2Id, interviewerIds ou backupEvaluatorIds).
   const rawSlotTeam = slot?.equipe || slot?.team || "";
   const slotTeamRoot =
     rawSlotTeam && String(rawSlotTeam).toLowerCase() !== "geral"
@@ -290,10 +292,19 @@ export function ConductInterviewPage() {
       ].filter(Boolean)
     )
   );
+  const myUserId = user?.id || user?.uid;
+  const isAssignedToSlot = Boolean(
+    myUserId &&
+      slot &&
+      (getSlotAssignedEvaluatorIds(slot).includes(myUserId) ||
+        (Array.isArray(slot.backupEvaluatorIds) && slot.backupEvaluatorIds.includes(myUserId)) ||
+        slot.evaluatorId === myUserId)
+  );
   const isTeamRestricted =
     Boolean(slotTeamRoot) &&
     user?.role !== ROLES.ADMIN &&
-    !myTeamRoots.includes(slotTeamRoot);
+    !myTeamRoots.includes(slotTeamRoot) &&
+    !isAssignedToSlot;
 
   if (isTeamRestricted) {
     const slotTeamLabel = formatEquipeDisplayName(slotTeamRoot);

@@ -1,19 +1,29 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc, serverTimestamp, onSnapshot } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import {
   DEFAULT_INTERVIEW_ROOM,
+  MAX_INTERVIEWS_PER_ROOM_SLOT,
+  INTERVIEW_HOURS,
   getInterviewSlotsByEdition,
+  getSlotPrivateAccess,
+  isOnlineInterviewSlot,
   createInterviewSlot,
   updateInterviewSlot,
   deleteInterviewSlot,
   sanitizeLegacySlot,
   getSlotAssignedEvaluatorIds,
+  getRoomSlotOverlapCount,
+  hasEvaluatorTimeConflict,
+  isSaturdayDate,
+  getInterviewWeekdaysWindow,
+  getIntentionsByEdition,
+  getTimeBlockRoomCapacity,
+  saveEvaluatorIntention,
+  removeEvaluatorIntention,
+  publishIntentionsToSlots,
   getInterviewRooms,
-  createInterviewRoom,
-  updateInterviewRoom,
-  deleteInterviewRoom,
   getTemplates,
   createTemplateQuestion,
   updateTemplateQuestion,
@@ -23,8 +33,10 @@ import { createAgendaEvent, deleteAgendaEvent } from "../../../app/services/agen
 import { normalizeTeamRoot, formatEquipeDisplayName as formatRootTeamName } from "../../../app/services/cargosService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { notifyUser } from "../../../app/services/notificationService";
-import { registerEvaluatorStrike } from "../../../app/services/userService";
-import { formatPseEdition } from "../../../app/services/pseService";
+import { getUserPch } from "../../../app/services/pchService";
+import { isEligibleForEvaluator } from "../../../app/services/systemService";
+import { formatPseEdition, updatePseConfig } from "../../../app/services/pseService";
+import { filterEvaluatorsBySearch, normalizeSearchText } from "../../../app/utils/evaluatorSearch";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -69,18 +81,44 @@ function PlusIcon() {
 export function ManagerInterviewPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, hasPermission, activePse } = useAuth();
+  const { user, hasPermission, activePse, reloadPse, activeSemester } = useAuth();
   const isManager = hasPermission(PERMISSIONS.MANAGE_INTERVIEW);
   // canApprove: Gestor, Líder e Admin podem aprovar/reprovar trainees na etapa de Entrevista
   const canApprove = hasPermission(PERMISSIONS.APPROVE_PSE_STAGE);
 
-  const [activeTab, setActiveTab] = useState(location.state?.tab || "sessoes");
+  const [activeTab, setActiveTab] = useState(
+    location.state?.tab || (activePse?.interviewPhase === "coleta" ? "intencoes" : "sessoes")
+  );
   const [slots, setSlots] = useState([]);
   const [rooms, setRooms] = useState([]);
+  const [intentions, setIntentions] = useState([]);
+  const [eligibleEvaluators, setEligibleEvaluators] = useState([]);
+  const [myPchSlots, setMyPchSlots] = useState([]);
   const [questions, setQuestions] = useState([]);
   const [reschedules, setReschedules] = useState([]);
   const [evaluations, setEvaluations] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Estados da Coleta de Intenções dos Avaliadores
+  const [intentionWeekIndex, setIntentionWeekIndex] = useState(0);
+  const [intentionTeamRoot, setIntentionTeamRoot] = useState("");
+  const [intentionActionKey, setIntentionActionKey] = useState(null);
+  const [openingForTrainees, setOpeningForTrainees] = useState(false);
+
+  // Modal de Encaixe Manual de Avaliador (para slots gerados via dia específico)
+  const [assignEvaluatorSlot, setAssignEvaluatorSlot] = useState(null);
+  const [assignEvaluatorSearch, setAssignEvaluatorSearch] = useState("");
+  const [assigningEvaluator, setAssigningEvaluator] = useState(false);
+
+  // Modal de Confirmação de Dia Específico (cria slot agendado automaticamente)
+  const [confirmSpecificReq, setConfirmSpecificReq] = useState(null);
+  const [specDate, setSpecDate] = useState("");
+  const [specStart, setSpecStart] = useState("14:00");
+  const [specEnd, setSpecEnd] = useState("15:00");
+  const [specMode, setSpecMode] = useState("Presencial");
+  const [specLocation, setSpecLocation] = useState(DEFAULT_INTERVIEW_ROOM);
+  const [specError, setSpecError] = useState("");
+  const [confirmingSpec, setConfirmingSpec] = useState(false);
 
   // Estado de aprovação dos candidatos na Etapa de Entrevista
   const [interviewApplicants, setInterviewApplicants] = useState([]);
@@ -90,6 +128,12 @@ export function ManagerInterviewPage() {
 
   const [selectedApplicantForDetails, setSelectedApplicantForDetails] = useState(null);
   const [sessionOwnerFilter, setSessionOwnerFilter] = useState("todas"); // 'todas' | 'minhas'
+
+  // Estados da Grade de Entrevistas em Tempo Real (alternador dentro de Sessões)
+  const [sessionsViewMode, setSessionsViewMode] = useState("lista"); // 'lista' | 'grade'
+  const [gridWeekIndex, setGridWeekIndex] = useState(0);
+  const [gridTeamFilter, setGridTeamFilter] = useState("todas"); // 'todas' | 'CS' | 'RAS'
+  const [selectedGridBlock, setSelectedGridBlock] = useState(null); // { dateIso, shortLabel, dateBr, hour, horaInicio, horaFim }
 
   // Buscar dados reais do Firestore com isolamento de falhas por bloco (didático)
   useEffect(() => {
@@ -120,16 +164,58 @@ export function ManagerInterviewPage() {
         console.warn('[ManagerInterview] Erro ao carregar slots de entrevista:', err);
       }
 
-      // 2. Buscar templates de perguntas e salas cadastradas (isolado)
+      // 2. Buscar templates de perguntas, salas cadastradas, intenções e avaliadores aptos (isolado)
       try {
-        const [templatesData, roomsData] = await Promise.all([
+        const evalUsersQ = query(
+          collection(db, 'users'),
+          where('cargo', 'in', ['gestor', 'avaliador', 'admin', 'lider', 'membro'])
+        );
+        const targetSemester = activeSemester || String(activePse.edition);
+        const [templatesData, roomsData, intentionsData, evalUsersSnap, myPchData] = await Promise.all([
           getTemplates(),
           getInterviewRooms(),
+          getIntentionsByEdition(activePse.edition).catch(() => []),
+          getDocs(evalUsersQ).catch(() => null),
+          user?.id ? getUserPch(user.id, targetSemester).catch(() => null) : Promise.resolve(null),
         ]);
         setQuestions(templatesData);
         setRooms(roomsData);
+        setIntentions(intentionsData);
+        setMyPchSlots(Array.isArray(myPchData?.slots) ? myPchData.slots : []);
+
+        if (evalUsersSnap) {
+          const loadedEvals = evalUsersSnap.docs
+            .filter((d) => {
+              const data = d.data();
+              if (data.status === 'inativo') return false;
+              return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
+            })
+            .map((d) => {
+              const data = d.data();
+              const nome = data.nome || data.name || 'Avaliador';
+              const teamRoots = Array.from(
+                new Set(
+                  [
+                    ...(Array.isArray(data.equipes) ? data.equipes.map((t) => normalizeTeamRoot(t)) : []),
+                    ...(Array.isArray(data.cargosAtivos) ? data.cargosAtivos.map((c) => normalizeTeamRoot(c?.equipe)) : []),
+                  ].filter(Boolean)
+                )
+              );
+              const rawTeam = (data.equipes ?? [])[0];
+              return {
+                id: d.id,
+                name: nome,
+                initials: nome.split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'AV',
+                cargo: data.cargo,
+                teamRoots,
+                team: rawTeam ? formatRootTeamName(rawTeam) : 'Ramo IEEE',
+              };
+            })
+            .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+          setEligibleEvaluators(loadedEvals);
+        }
       } catch (err) {
-        // console.warn('[ManagerInterview] Erro ao carregar templates/salas:', err);
+        // console.warn('[ManagerInterview] Erro ao carregar templates/salas/intenções:', err);
       }
 
       // 3. Buscar solicitações de remarcação (isolado)
@@ -249,7 +335,162 @@ export function ManagerInterviewPage() {
       }
     };
     fetchData();
-  }, [activePse]);
+  }, [activePse, activeSemester, user?.id]);
+
+  // DIDÁTICO: Listener em tempo real (onSnapshot) nos slots de entrevista da edição.
+  // Assim, sempre que um trainee confirmar um horário em /entrevista, a Grade e a Lista
+  // do Gestor atualizam na hora sem precisar dar F5 (preservando links online já carregados).
+  useEffect(() => {
+    if (!activePse?.edition) return undefined;
+
+    const rawEdition = activePse.edition;
+    const editionNum = Number(rawEdition);
+    const searchValues = Array.from(
+      new Set([rawEdition, String(rawEdition), !Number.isNaN(editionNum) ? editionNum : null].filter(Boolean))
+    );
+    const requestedLinkIds = new Set();
+    const sanitizedLegacyIds = new Set();
+
+    const slotsQuery = query(
+      collection(db, "interview_slots"),
+      where("edition", "in", searchValues)
+    );
+
+    const unsubscribe = onSnapshot(
+      slotsQuery,
+      (snap) => {
+        const incoming = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+        setSlots((prev) => {
+          const prevMap = new Map(prev.map((s) => [s.id, s]));
+          return incoming.map((slot) => {
+            const old = prevMap.get(slot.id);
+            return {
+              ...slot,
+              meetingLink: old?.meetingLink || slot.meetingLink || null,
+              legacyCandidateName: old?.legacyCandidateName || null,
+              legacyCandidateEmail: old?.legacyCandidateEmail || null,
+            };
+          });
+        });
+
+        // Busca link privado em /private/access apenas 1x por slot online novo
+        incoming.forEach((slot) => {
+          const isOnline =
+            slot.hasPrivateLink || isOnlineInterviewSlot(slot.location || slot.local, slot.mode);
+          if (isOnline && !requestedLinkIds.has(slot.id)) {
+            requestedLinkIds.add(slot.id);
+            getSlotPrivateAccess(slot.id)
+              .then((meetingLink) => {
+                if (!meetingLink) return;
+                setSlots((prev) =>
+                  prev.map((s) => (s.id === slot.id ? { ...s, meetingLink } : s))
+                );
+              })
+              .catch(() => null);
+          }
+
+          if (
+            isManager &&
+            !sanitizedLegacyIds.has(slot.id) &&
+            (slot.candidateName || slot.candidateEmail || slot.candidateMatricula)
+          ) {
+            sanitizedLegacyIds.add(slot.id);
+            sanitizeLegacySlot(slot)
+              .then((cleanSlot) => {
+                setSlots((prev) =>
+                  prev.map((s) => (s.id === slot.id ? { ...s, ...cleanSlot } : s))
+                );
+              })
+              .catch(() => null);
+          }
+        });
+      },
+      (err) => {
+        console.warn("[ManagerInterview] Erro no listener em tempo real de slots:", err);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [activePse?.edition, isManager]);
+
+  // DIDÁTICO: Listener leve nas intenções da edição para refletir em tempo real
+  // quando avaliadores marcam ou desmarcam horários na aba Intenções.
+  useEffect(() => {
+    if (!activePse?.edition) return undefined;
+
+    const intentionsQuery = query(
+      collection(db, "interview_intentions"),
+      where("edition", "==", String(activePse.edition))
+    );
+
+    const unsubscribe = onSnapshot(
+      intentionsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => {
+            if (a.dateIso !== b.dateIso) {
+              return String(a.dateIso || "").localeCompare(String(b.dateIso || ""));
+            }
+            return String(a.horaInicio || "").localeCompare(String(b.horaInicio || ""));
+          });
+        setIntentions(list);
+      },
+      () => {
+        // Ignora erro silenciosamente caso o perfil ainda não tenha permissão de leitura
+      }
+    );
+
+    return () => unsubscribe();
+  }, [activePse?.edition]);
+
+  // DIDÁTICO: Mantém slotInfo e canBeEvaluated de cada candidato em sincronia em tempo real
+  // quando o listener de slots recebe um novo agendamento ou conclusão (0 leituras extras).
+  useEffect(() => {
+    if (interviewApplicants.length === 0) return;
+
+    const candidateSlotMap = {};
+    slots.forEach((slot) => {
+      if (slot.candidateId) {
+        candidateSlotMap[slot.candidateId] = {
+          slotId: slot.id,
+          date: slot.data || slot.date,
+          time: slot.time || `${slot.horaInicio || ""} - ${slot.horaFim || ""}`,
+          isConcluded: slot.status === "concluida",
+          status: slot.status,
+        };
+      }
+    });
+
+    setInterviewApplicants((prev) => {
+      let changed = false;
+      const next = prev.map((app) => {
+        const nextSlotInfo = candidateSlotMap[app.userId] || candidateSlotMap[app.id] || null;
+        const hasEvaluations = (app.evaluations?.length || 0) > 0;
+        const nextCanBeEvaluated = Boolean(nextSlotInfo?.isConcluded || hasEvaluations);
+
+        const prevInfo = app.slotInfo;
+        const isSameInfo =
+          prevInfo?.slotId === nextSlotInfo?.slotId &&
+          prevInfo?.date === nextSlotInfo?.date &&
+          prevInfo?.time === nextSlotInfo?.time &&
+          prevInfo?.status === nextSlotInfo?.status &&
+          prevInfo?.isConcluded === nextSlotInfo?.isConcluded;
+
+        if (isSameInfo && app.canBeEvaluated === nextCanBeEvaluated) {
+          return app;
+        }
+        changed = true;
+        return {
+          ...app,
+          slotInfo: nextSlotInfo,
+          canBeEvaluated: nextCanBeEvaluated,
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [slots, evaluations]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Extrair equipes únicas dos dados reais
   const teamFilterOptions = ["Todos", ...new Set(interviewApplicants.map(a => a.team).filter(Boolean))];
@@ -309,12 +550,28 @@ export function ManagerInterviewPage() {
   const isGateUnlocked = pendingApprovalCount === 0 && interviewApplicants.length > 0;
   const pendingRescheduleCount = reschedules.filter((r) => r.status === "pendente").length;
 
-  // Estados do CRUD de Salas
-  const [isAddingRoom, setIsAddingRoom] = useState(false);
-  const [editingRoomId, setEditingRoomId] = useState(null);
-  const [roomName, setRoomName] = useState("");
-  const [roomNotes, setRoomNotes] = useState("");
-  const [roomIsDefault, setRoomIsDefault] = useState(false);
+  // Fase atual da entrevista ('coleta' antes da abertura; 'aberta' após o Gestor abrir para trainees)
+  const interviewPhase = activePse?.interviewPhase || (slots.length > 0 ? "aberta" : "coleta");
+  const roomOptions = rooms.length > 0
+    ? Array.from(new Set(rooms.map((r) => r.name).filter(Boolean)))
+    : [DEFAULT_INTERVIEW_ROOM];
+
+  // Janela de dias úteis (Seg–Sex) para declaração de intenções dos avaliadores
+  const weekdaysWindow = getInterviewWeekdaysWindow(activePse, 10);
+  const totalWeeks = Math.max(1, Math.ceil(weekdaysWindow.length / 5));
+  const safeWeekIndex = Math.min(intentionWeekIndex, totalWeeks - 1);
+  const visibleWeekDays = weekdaysWindow.slice(safeWeekIndex * 5, safeWeekIndex * 5 + 5);
+
+  // Equipe usada pelo avaliador ao declarar intenção
+  const effectiveIntentionTeamRoot =
+    intentionTeamRoot ||
+    (myTeamRoots.length > 0 ? myTeamRoots[0] : "CS");
+
+  // Quantas intenções ainda não foram convertidas em interview_slot
+  const existingSlotIdsSet = new Set(slots.map((s) => s.id));
+  const unpublishedIntentions = intentions.filter(
+    (int) => !(int.slotId && existingSlotIdsSet.has(int.slotId))
+  );
 
   // Estados do CRUD de Perguntas
 
@@ -333,15 +590,44 @@ export function ManagerInterviewPage() {
 
   // Modal de Criação de Nova Entrevista
   const [isInterviewModalOpen, setIsInterviewModalOpen] = useState(false);
-  // Modal de Registro de Falta do Avaliador (Strike)
-  const [strikeModalSlot, setStrikeModalSlot] = useState(null);
-  const [strikeReason, setStrikeReason] = useState("Ausência na entrevista agendada");
-  const [registeringStrike, setRegisteringStrike] = useState(false);
   const [toast, setToast] = useState("");
 
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(""), 4000);
+  };
+
+  // Helper reutilizável para publicar um slot na agenda oficial da equipe (/agenda_events)
+  const publishSlotAgendaEvent = async (slotId, slotPayload) => {
+    const dateLabel = slotPayload.data || slotPayload.date || "";
+    const dateKey =
+      slotPayload.dateIso ||
+      (dateLabel.includes("/") ? dateLabel.split("/").reverse().join("-") : null);
+    if (!dateKey) return null;
+
+    const teamRoot = getSlotTeamRoot(slotPayload);
+    const teamDisplay = teamRoot ? formatRootTeamName(teamRoot) : "Geral";
+    const isOnline = slotPayload.mode === "Online (Remoto)";
+
+    const agendaEvt = await createAgendaEvent({
+      title: `Entrevista Individual — ${teamDisplay}`,
+      type: "Entrevista PSE",
+      category: "pse",
+      dateKey,
+      date: `Dia ${dateLabel} às ${slotPayload.horaInicio || "—"}`,
+      startTime: slotPayload.horaInicio || null,
+      endTime: slotPayload.horaFim || null,
+      modality: slotPayload.mode || "Presencial",
+      room: isOnline ? "Online (Link privado)" : (slotPayload.location || null),
+      team: teamRoot || null,
+      teamLabel: teamDisplay,
+      edition: String(activePse.edition),
+      sourceSlotId: slotId,
+      interviewerId: slotPayload.interviewerId || null,
+      interviewerName: slotPayload.interviewer || null,
+      createdBy: user?.id || null,
+    });
+    return agendaEvt?.id || null;
   };
 
   // CRIAR NOVO HORÁRIO DE ENTREVISTA (PERSISTE NO FIRESTORE + PUBLICA NA AGENDA OFICIAL DA EQUIPE)
@@ -412,112 +698,296 @@ export function ManagerInterviewPage() {
     }
   };
 
-  // CRIAÇÃO AUTOMÁTICA EM LOTE (GERADOR BASEADO NA PCH DOS AVALIADORES)
-  const handleAutoGenerateSlots = async (generatedSlots = []) => {
-    if (!Array.isArray(generatedSlots) || generatedSlots.length === 0) return;
-    const createdList = [];
-    for (const raw of generatedSlots) {
-      const { id: _tempId, ...slotData } = raw;
-      const slotPayload = {
-        ...slotData,
+  // DECLARAR / REMOVER INTENÇÃO DO AVALIADOR (SEM LIMITE POR AVALIADOR; TRAVA EM 3 POR SALA/HORÁRIO)
+  const handleToggleIntention = async (dayItem, hour) => {
+    if (!user?.id || !activePse) return;
+    const horaInicio = `${hour}:00`;
+    const horaFim = `${String(Number(hour) + 1).padStart(2, "0")}:00`;
+    const key = `${dayItem.dateIso}_${horaInicio}`;
+    if (intentionActionKey) return;
+
+    const existing = intentions.find(
+      (int) =>
+        int.evaluatorId === user.id &&
+        int.dateIso === dayItem.dateIso &&
+        int.horaInicio === horaInicio
+    );
+
+    setIntentionActionKey(key);
+    try {
+      if (existing) {
+        const res = await removeEvaluatorIntention({
+          intention: existing,
+          existingSlots: slots,
+          canDeleteSlot: isManager,
+          onDeleteAgenda: deleteAgendaEvent,
+        });
+        setIntentions((prev) => prev.filter((i) => i.id !== existing.id));
+        if (res.removedSlotId) {
+          setSlots((prev) => prev.filter((s) => s.id !== res.removedSlotId));
+        }
+        showToast(`Intenção removida de ${dayItem.shortLabel} às ${horaInicio}.`);
+      } else {
+        const created = await saveEvaluatorIntention({
+          edition: String(activePse.edition),
+          dateIso: dayItem.dateIso,
+          horaInicio,
+          horaFim,
+          evaluatorId: user.id,
+          evaluatorName: user.name || user.nome || "Avaliador",
+          teamRoot: effectiveIntentionTeamRoot,
+          teamLabel: formatRootTeamName(effectiveIntentionTeamRoot),
+          rooms,
+          existingIntentions: intentions,
+          existingSlots: slots,
+        });
+        setIntentions((prev) => [...prev, created]);
+        showToast(`✅ Intenção registrada para ${dayItem.shortLabel} às ${horaInicio}!`);
+      }
+    } catch (err) {
+      showToast(`⚠️ ${err?.message || "Não foi possível atualizar sua intenção."}`);
+    } finally {
+      setIntentionActionKey(null);
+    }
+  };
+
+  // ABRIR AGENDAMENTO PARA TRAINEES (CONVERTE INTENÇÕES EM SLOTS ALOCANDO ATÉ 3/SALA)
+  const handleOpenForTrainees = async () => {
+    if (!isManager || !activePse || openingForTrainees) return;
+    setOpeningForTrainees(true);
+    try {
+      const { createdSlots, updatedIntentionMap, skipped } = await publishIntentionsToSlots({
         edition: String(activePse.edition),
-        status: "disponivel",
+        intentions,
+        existingSlots: slots,
+        rooms,
+        createdByUid: user?.id || null,
+        onPublishAgenda: publishSlotAgendaEvent,
+      });
+
+      if (interviewPhase !== "aberta") {
+        await updatePseConfig(activePse.id, {
+          interviewPhase: "aberta",
+          interviewOpenedAt: serverTimestamp(),
+          interviewOpenedBy: user?.id || null,
+        });
+        await reloadPse();
+      }
+
+      if (createdSlots.length > 0) {
+        setSlots((prev) => [...createdSlots, ...prev]);
+        setIntentions((prev) =>
+          prev.map((int) =>
+            updatedIntentionMap[int.id]
+              ? { ...int, slotId: updatedIntentionMap[int.id] }
+              : int
+          )
+        );
+      }
+
+      if (skipped.length > 0) {
+        showToast(
+          `✅ ${createdSlots.length} horário(s) publicado(s) (${skipped.length} ignorado(s) por conflito ou lotação de sala).`
+        );
+      } else {
+        showToast(
+          createdSlots.length > 0
+            ? `🔓 Agendamento aberto! ${createdSlots.length} horário(s) criado(s) e distribuído(s) nas salas.`
+            : "🔓 Agendamento aberto para os trainees!"
+        );
+      }
+
+      if (interviewPhase !== "aberta" && createdSlots.length > 0) {
+        setActiveTab("sessoes");
+        setSessionsViewMode("grade");
+      }
+    } catch (err) {
+      console.error("[ManagerInterview] Erro ao abrir agendamento:", err);
+      showToast("❌ Erro ao publicar horários para os trainees.");
+    } finally {
+      setOpeningForTrainees(false);
+    }
+  };
+
+  // ENCAIXAR AVALIADOR MANUALMENTE EM SLOT SEM AVALIADOR (EX.: GERADO POR DIA ESPECÍFICO)
+  const handleAssignEvaluatorToSlot = async (ev) => {
+    if (!assignEvaluatorSlot || !ev?.id || assigningEvaluator) return;
+
+    const conflict = hasEvaluatorTimeConflict(
+      slots,
+      assignEvaluatorSlot.dateIso || assignEvaluatorSlot.data || assignEvaluatorSlot.date,
+      assignEvaluatorSlot.horaInicio,
+      assignEvaluatorSlot.horaFim,
+      ev.id,
+      assignEvaluatorSlot.id
+    );
+    if (conflict) {
+      showToast(`⚠️ ${ev.name} já possui outra entrevista neste mesmo dia e horário.`);
+      return;
+    }
+
+    setAssigningEvaluator(true);
+    try {
+      await updateInterviewSlot(assignEvaluatorSlot.id, {
+        interviewerId: ev.id,
+        interviewer: ev.name,
+        interviewerIds: [ev.id],
+      });
+      setSlots((prev) =>
+        prev.map((s) =>
+          s.id === assignEvaluatorSlot.id
+            ? { ...s, interviewerId: ev.id, interviewer: ev.name, interviewerIds: [ev.id] }
+            : s
+        )
+      );
+      await notifyUser(ev.id, {
+        title: "Você foi escalado para uma entrevista",
+        description: `Você foi atribuído à entrevista de ${assignEvaluatorSlot.data || assignEvaluatorSlot.date} às ${assignEvaluatorSlot.time || `${assignEvaluatorSlot.horaInicio} - ${assignEvaluatorSlot.horaFim}`}.`,
+        statusBadgeText: "Escalada",
+        statusBadgeVariant: "info",
+        avatarInitials: "EN",
+        targetRoute: `/admin/entrevistas/${assignEvaluatorSlot.id}/conduzir`,
+      }).catch(() => null);
+
+      showToast(`✅ ${ev.name} encaixado(a) com sucesso neste horário!`);
+      setAssignEvaluatorSlot(null);
+      setAssignEvaluatorSearch("");
+    } catch (err) {
+      console.error("[ManagerInterview] Erro ao encaixar avaliador:", err);
+      showToast("❌ Erro ao atribuir avaliador ao horário.");
+    } finally {
+      setAssigningEvaluator(false);
+    }
+  };
+
+  // ABRIR MODAL PARA CONFIRMAR DIA ESPECÍFICO (GERA AGENDAMENTO AUTOMÁTICO)
+  const handleOpenConfirmSpecific = (req) => {
+    setConfirmSpecificReq(req);
+    setSpecDate(req.requestedDateIso || "");
+    setSpecStart(req.requestedStartTime || "14:00");
+    setSpecEnd(req.requestedEndTime || "15:00");
+    const preferred = req.preferredMode === "Online (Remoto)" ? "Online (Remoto)" : "Presencial";
+    setSpecMode(preferred);
+    setSpecLocation(preferred === "Presencial" ? roomOptions[0] || DEFAULT_INTERVIEW_ROOM : "");
+    setSpecError("");
+  };
+
+  // CONFIRMAR PEDIDO DE DIA ESPECÍFICO -> CRIA SLOT JÁ AGENDADO COM "A DEFINIR"
+  const handleConfirmSpecificDay = async (e) => {
+    e.preventDefault();
+    if (!confirmSpecificReq || confirmingSpec || !activePse) return;
+
+    if (!specDate || !specStart || !specEnd || !specLocation.trim()) {
+      setSpecError("Preencha data, horários e sala ou link da videochamada.");
+      return;
+    }
+    if (isSaturdayDate(specDate)) {
+      setSpecError("Entrevistas não podem ser marcadas aos sábados (escolha de segunda a sexta).");
+      return;
+    }
+    if (specEnd <= specStart) {
+      setSpecError("A hora de término deve ser posterior à hora de início.");
+      return;
+    }
+
+    if (specMode === "Presencial") {
+      const overlap = getRoomSlotOverlapCount(slots, specDate, specStart, specEnd, specLocation);
+      if (overlap >= MAX_INTERVIEWS_PER_ROOM_SLOT) {
+        setSpecError(
+          `A sala "${specLocation}" já atingiu ${MAX_INTERVIEWS_PER_ROOM_SLOT}/${MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas neste horário. Escolha outra sala, ajuste o horário ou altere para Online.`
+        );
+        return;
+      }
+    }
+
+    setConfirmingSpec(true);
+    setSpecError("");
+    try {
+      const [y, m, d] = specDate.split("-");
+      const formattedDate = `${d}/${m}/${y}`;
+      const applicant = interviewApplicants.find((a) => a.userId === confirmSpecificReq.candidateId);
+      const teamRoot = normalizeTeamRoot(confirmSpecificReq.team || applicant?.team) || "CS";
+      const teamDisplay = formatRootTeamName(teamRoot);
+
+      const slotPayload = {
+        edition: String(activePse.edition),
+        candidateId: confirmSpecificReq.candidateId,
+        team: teamDisplay,
+        equipe: teamRoot,
+        data: formattedDate,
+        date: formattedDate,
+        dateIso: specDate,
+        horaInicio: specStart,
+        horaFim: specEnd,
+        time: `${specStart} - ${specEnd}`,
+        location: specLocation.trim(),
+        local: specLocation.trim(),
+        roomName: specMode === "Presencial" ? specLocation.trim() : null,
+        mode: specMode,
+        interviewer: "A definir",
+        interviewerId: null,
+        interviewer2Id: null,
+        interviewerIds: [],
+        backupEvaluators: [],
+        backupEvaluatorIds: [],
+        status: "agendada",
+        createdFromSpecificRequest: confirmSpecificReq.id,
       };
+
       const docRef = await createInterviewSlot(slotPayload, user?.id);
 
       let agendaEventId = null;
-      const dateLabel = slotPayload.data || slotPayload.date || "";
-      const dateKey =
-        slotPayload.dateIso ||
-        (dateLabel.includes("/") ? dateLabel.split("/").reverse().join("-") : null);
-      const teamRoot = getSlotTeamRoot(slotPayload);
-      const teamDisplay = teamRoot ? formatRootTeamName(teamRoot) : "Geral";
-
-      if (dateKey) {
-        try {
-          const agendaEvt = await createAgendaEvent({
-            title: `Entrevista Individual — ${teamDisplay}`,
-            type: "Entrevista PSE",
-            category: "pse",
-            dateKey,
-            date: `Dia ${dateLabel} às ${slotPayload.horaInicio || "—"}`,
-            startTime: slotPayload.horaInicio || null,
-            endTime: slotPayload.horaFim || null,
-            modality: slotPayload.mode || "Presencial",
-            room: slotPayload.location || null,
-            team: teamRoot || null,
-            teamLabel: teamDisplay,
-            edition: String(activePse.edition),
-            sourceSlotId: docRef.id,
-            interviewerId: slotPayload.interviewerId || null,
-            interviewerName: slotPayload.interviewer || null,
-            createdBy: user?.id || null,
-          });
-          agendaEventId = agendaEvt?.id || null;
-          if (agendaEventId) {
-            await updateInterviewSlot(docRef.id, { agendaEventId }).catch(() => null);
-          }
-        } catch (_agendaErr) {
-          // não bloqueia lote se agenda falhar
+      try {
+        agendaEventId = await publishSlotAgendaEvent(docRef.id, slotPayload);
+        if (agendaEventId) {
+          await updateInterviewSlot(docRef.id, { agendaEventId }).catch(() => null);
         }
+      } catch (_agendaErr) {
+        // ignora erro secundário de agenda
       }
 
-      createdList.push({ id: docRef.id, ...slotPayload, agendaEventId });
-    }
+      await updateDoc(doc(db, "reschedule_requests", confirmSpecificReq.id), {
+        status: "aprovado",
+        generatedSlotId: docRef.id,
+        atualizadoEm: new Date(),
+      });
 
-    setSlots((prev) => [...createdList, ...prev]);
-    showToast(`⚡ ${createdList.length} horário(s) criado(s) automaticamente e publicados na agenda oficial!`);
-  };
+      const createdSlot = {
+        id: docRef.id,
+        ...slotPayload,
+        location: specMode === "Online (Remoto)" ? "Sala Virtual (Link liberado ao agendar)" : specLocation.trim(),
+        local: specMode === "Online (Remoto)" ? "Sala Virtual (Link liberado ao agendar)" : specLocation.trim(),
+        hasPrivateLink: specMode === "Online (Remoto)",
+        meetingLink: specMode === "Online (Remoto)" ? specLocation.trim() : null,
+        agendaEventId,
+      };
 
-  // CRUD DE SALAS
-  const handleSaveRoom = async (e) => {
-    e.preventDefault();
-    if (!roomName.trim()) return;
-    try {
-      if (editingRoomId) {
-        await updateInterviewRoom(editingRoomId, {
-          name: roomName.trim(),
-          notes: roomNotes.trim(),
-          isDefault: Boolean(roomIsDefault),
-        });
-        setRooms((prev) =>
-          prev.map((r) =>
-            r.id === editingRoomId
-              ? { ...r, name: roomName.trim(), notes: roomNotes.trim(), isDefault: Boolean(roomIsDefault) }
-              : r
-          )
-        );
-        showToast("Sala atualizada com sucesso!");
-      } else {
-        const docRef = await createInterviewRoom({
-          name: roomName.trim(),
-          notes: roomNotes.trim(),
-          isDefault: Boolean(roomIsDefault),
-        });
-        setRooms((prev) => [
-          ...prev,
-          { id: docRef.id, name: roomName.trim(), notes: roomNotes.trim(), isDefault: Boolean(roomIsDefault) },
-        ]);
-        showToast("Nova sala cadastrada com sucesso!");
+      setSlots((prev) => [createdSlot, ...prev]);
+      setReschedules((prev) =>
+        prev.map((r) =>
+          r.id === confirmSpecificReq.id ? { ...r, status: "aprovado", generatedSlotId: docRef.id } : r
+        )
+      );
+
+      if (confirmSpecificReq.candidateId) {
+        await notifyUser(confirmSpecificReq.candidateId, {
+          title: "Entrevista agendada para sua data solicitada!",
+          description: `A gestão confirmou sua entrevista para ${formattedDate} às ${specStart} - ${specEnd} (${specMode}). Confira os detalhes na aba Entrevista.`,
+          statusBadgeText: "Confirmada",
+          statusBadgeVariant: "success",
+          avatarInitials: "EN",
+          targetRoute: "/entrevista",
+        }).catch(() => null);
       }
-      setEditingRoomId(null);
-      setRoomName("");
-      setRoomNotes("");
-      setRoomIsDefault(false);
-      setIsAddingRoom(false);
-    } catch (_err) {
-      showToast("❌ Erro ao salvar sala no banco de dados.");
-    }
-  };
 
-  const handleDeleteRoom = async (roomId) => {
-    if (!window.confirm("Deseja realmente excluir esta sala?")) return;
-    try {
-      await deleteInterviewRoom(roomId);
-      setRooms((prev) => prev.filter((r) => r.id !== roomId));
-      showToast("Sala removida com sucesso.");
-    } catch (_err) {
-      showToast("❌ Erro ao remover sala.");
+      showToast("✅ Agendamento gerado! Encaixe um avaliador no card da sessão.");
+      setConfirmSpecificReq(null);
+      setActiveTab("sessoes");
+    } catch (err) {
+      console.error("[ManagerInterview] Erro ao confirmar dia específico:", err);
+      setSpecError("Não foi possível gerar o agendamento. Tente novamente.");
+    } finally {
+      setConfirmingSpec(false);
     }
   };
 
@@ -743,90 +1213,6 @@ export function ManagerInterviewPage() {
     } catch (err) {
       console.error("Erro ao excluir slot:", err);
       showToast("❌ Erro ao excluir horário.");
-    }
-  };
-
-  // REGISTRAR FALTA DO AVALIADOR NA ENTREVISTA (GERA STRIKE NO USUÁRIO)
-  const handleConfirmEvaluatorStrike = async (e) => {
-    e.preventDefault();
-    if (!strikeModalSlot || registeringStrike) return;
-
-    const assignedId =
-      strikeModalSlot.interviewerId ||
-      strikeModalSlot.entrevistadorId ||
-      strikeModalSlot.evaluatorId;
-    if (!assignedId) {
-      showToast("⚠️ Este slot não possui um entrevistador vinculado ao sistema (apenas nome externo).");
-      setStrikeModalSlot(null);
-      return;
-    }
-
-    setRegisteringStrike(true);
-    try {
-      const slotDate = strikeModalSlot.data || strikeModalSlot.date || "";
-      const slotTime =
-        strikeModalSlot.time ||
-        (strikeModalSlot.horaInicio
-          ? `${strikeModalSlot.horaInicio} - ${strikeModalSlot.horaFim}`
-          : "");
-      const motivoFinal = strikeReason.trim() || "Ausência na entrevista agendada";
-      const titulo = `Entrevista ${slotDate} ${slotTime}`.trim();
-
-      const res = await registerEvaluatorStrike(assignedId, {
-        id: `entrevista_${strikeModalSlot.id}`,
-        tipo: "entrevista",
-        referenciaId: strikeModalSlot.id,
-        titulo,
-        data: slotDate,
-        motivo: motivoFinal,
-        registradoPor: user?.id || "",
-        registradoPorNome: user?.name || "Gestão",
-      });
-
-      const nowIso = new Date().toISOString();
-      await updateDoc(doc(db, "interview_slots", strikeModalSlot.id), {
-        avaliadorFaltou: true,
-        strikeComputado: true,
-        strikeMotivo: motivoFinal,
-        strikeRegistradoEm: nowIso,
-      });
-
-      setSlots((prev) =>
-        prev.map((s) =>
-          s.id === strikeModalSlot.id
-            ? {
-                ...s,
-                avaliadorFaltou: true,
-                strikeComputado: true,
-                strikeMotivo: motivoFinal,
-                strikeRegistradoEm: nowIso,
-              }
-            : s
-        )
-      );
-
-      if (!res.alreadyRegistered) {
-        await notifyUser(assignedId, {
-          title: "Strike registrado — Falta em Entrevista",
-          description: `Foi registrado um strike pela sua ausência na ${titulo}. Motivo: ${motivoFinal}.`,
-          statusBadgeText: "Strike",
-          statusBadgeVariant: "error",
-          avatarInitials: "ST",
-        }).catch(() => null);
-      }
-
-      showToast(
-        res.alreadyRegistered
-          ? "ℹ️ Este strike já havia sido registrado anteriormente."
-          : "⚠️ Falta registrada e strike vinculado ao avaliador."
-      );
-      setStrikeModalSlot(null);
-      setStrikeReason("Ausência na entrevista agendada");
-    } catch (err) {
-      console.error("[ManagerInterview] Erro ao registrar strike:", err);
-      showToast("❌ Erro ao registrar strike do avaliador.");
-    } finally {
-      setRegisteringStrike(false);
     }
   };
 
@@ -1107,6 +1493,19 @@ export function ManagerInterviewPage() {
           <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap scrollbar-none min-w-0 max-w-full">
             <button
               type="button"
+              onClick={() => setActiveTab("intencoes")}
+              className={`
+                rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0 flex items-center gap-1.5
+                ${activeTab === "intencoes"
+                  ? "bg-primary text-white shadow-sm"
+                  : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
+              `}
+            >
+              <span>🗓️ Intenções ({intentions.length})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab("sessoes")}
               className={`
                 rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0
@@ -1117,21 +1516,6 @@ export function ManagerInterviewPage() {
             >
               Sessões de Entrevista ({slots.length})
             </button>
-
-            <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
-              <button
-                type="button"
-                onClick={() => setActiveTab("salas")}
-                className={`
-                  rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0 flex items-center gap-1.5
-                  ${activeTab === "salas"
-                    ? "bg-primary text-white shadow-sm"
-                    : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
-                `}
-              >
-                <span>🏢 Salas ({rooms.length || 1})</span>
-              </button>
-            </Can>
 
             <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
               <button
@@ -1192,32 +1576,467 @@ export function ManagerInterviewPage() {
           </div>
 
           <Can permission={PERMISSIONS.MANAGE_INTERVIEW}>
-            <Button
-              variant="primary"
-              className="flex items-center gap-1.5 shadow-sm shrink-0"
-              onClick={() => setIsInterviewModalOpen(true)}
-            >
-              <PlusIcon />
-              <span>Novo Horário</span>
-            </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="secondary"
+                className="flex items-center gap-1.5 shrink-0 text-xs !min-h-[38px] !py-1.5 !px-3"
+                onClick={() => navigate("/admin/salas")}
+              >
+                🏢 Gerenciar Salas
+              </Button>
+              <Button
+                variant="primary"
+                className="flex items-center gap-1.5 shadow-sm shrink-0"
+                onClick={() => setIsInterviewModalOpen(true)}
+              >
+                <PlusIcon />
+                <span>Novo Horário</span>
+              </Button>
+            </div>
           </Can>
         </Card>
 
-        {/* ABA 1: SESSÕES DE ENTREVISTA */}
-        {activeTab === "sessoes" && (
+        {/* ABA: COLETA DE INTENÇÕES DOS AVALIADORES + MONITORAMENTO DO GESTOR */}
+        {activeTab === "intencoes" && (() => {
+          const myDeclaredCount = intentions.filter((int) => int.evaluatorId === user?.id).length;
+          const activeCandidates = interviewApplicants.filter(
+            (a) => a.etapaAtual === "entrevista" && !["reprovado", "desistiu"].includes(a.status)
+          );
+          const csNeeded = activeCandidates.filter((a) => normalizeTeamRoot(a.team) === "CS").length;
+          const rasNeeded = activeCandidates.filter((a) => normalizeTeamRoot(a.team) === "RAS").length;
+          const csIntCount = intentions.filter((int) => normalizeTeamRoot(int.teamRoot) === "CS").length;
+          const rasIntCount = intentions.filter((int) => normalizeTeamRoot(int.teamRoot) === "RAS").length;
+
+          // Agrupa intenções por dia/horário para o Mapa Filtrado do Gestor
+          const groupedByBlock = Object.values(
+            intentions.reduce((acc, int) => {
+              const bKey = `${int.dateIso}_${int.horaInicio}`;
+              if (!acc[bKey]) {
+                acc[bKey] = {
+                  key: bKey,
+                  date: int.date,
+                  dateIso: int.dateIso,
+                  horaInicio: int.horaInicio,
+                  horaFim: int.horaFim,
+                  items: [],
+                };
+              }
+              acc[bKey].items.push(int);
+              return acc;
+            }, {})
+          ).sort((a, b) => {
+            if (a.dateIso !== b.dateIso) return String(a.dateIso).localeCompare(String(b.dateIso));
+            return String(a.horaInicio).localeCompare(String(b.horaInicio));
+          });
+
+          // Agrupa contagem por avaliador para o painel de monitoramento do Gestor
+          const evaluatorSummary = eligibleEvaluators
+            .map((ev) => {
+              const evInts = intentions.filter((i) => i.evaluatorId === ev.id);
+              return { ...ev, count: evInts.length, items: evInts };
+            })
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "pt-BR"));
+
+          return (
+            <div className="flex flex-col gap-4">
+              {/* Banner de Status da Fase + Botão Abrir para Trainees (Gestor/Admin) */}
+              <Card
+                className={`p-5 border ${
+                  interviewPhase === "coleta"
+                    ? "border-primary/30 bg-primary-light/20"
+                    : "border-success/40 bg-success-light/15"
+                }`}
+              >
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={interviewPhase === "coleta" ? "warning" : "success"}>
+                        {interviewPhase === "coleta"
+                          ? "⏳ Coletando Intenções (Fechado para Trainees)"
+                          : "🟢 Calendário Aberto para Trainees"}
+                      </Badge>
+                      <Badge variant="info">
+                        {roomOptions.length} sala(s) • até {MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas/sala
+                      </Badge>
+                    </div>
+                    <h3 className="text-lg font-bold text-text-primary mt-1">
+                      Declaração de Disponibilidade dos Avaliadores
+                    </h3>
+                    <p className="text-xs text-text-secondary leading-relaxed">
+                      Marque quantos dias e horários (Seg–Sex) você deseja entrevistar. Cada sala aceita até{" "}
+                      <strong>{MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas no mesmo dia e horário</strong> (distribuídas automaticamente entre as salas cadastradas).
+                    </p>
+                  </div>
+
+                  {isManager && (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={openingForTrainees || (interviewPhase === "aberta" && unpublishedIntentions.length === 0)}
+                        onClick={handleOpenForTrainees}
+                      >
+                        {openingForTrainees
+                          ? "Publicando horários..."
+                          : interviewPhase === "coleta"
+                            ? `🔓 Abrir Agendamento para Trainees (${unpublishedIntentions.length})`
+                            : unpublishedIntentions.length > 0
+                              ? `🔄 Publicar Novas Intenções (${unpublishedIntentions.length})`
+                              : "✓ Todas intenções publicadas"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {isManager && (
+                  <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+                    <div className="flex items-center justify-between rounded-xl border border-border/70 bg-white px-3.5 py-2.5 text-xs">
+                      <span className="font-bold text-text-primary">💻 WolfByte (CS)</span>
+                      <span className="font-semibold text-text-secondary">
+                        <strong>{csIntCount}</strong> intenção(ões) / <strong>{csNeeded}</strong> trainee(s)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-xl border border-border/70 bg-white px-3.5 py-2.5 text-xs">
+                      <span className="font-bold text-text-primary">🤖 WolfBotz (RAS)</span>
+                      <span className="font-semibold text-text-secondary">
+                        <strong>{rasIntCount}</strong> intenção(ões) / <strong>{rasNeeded}</strong> trainee(s)
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              {/* Calendário Interativo para o Avaliador declarar intenções */}
+              <Card className="p-5 flex flex-col gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-3">
+                  <div>
+                    <h4 className="text-base font-bold text-text-primary">
+                      Suas Intenções: <span className="text-primary">{myDeclaredCount} horário(s)</span>
+                    </h4>
+                    <p className="text-[11px] text-text-secondary mt-0.5">
+                      Clique nos blocos para marcar/desmarcar. A estrela ⭐ destaca onde sua PCH está livre (apoio visual).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(myTeamRoots.length > 1 || isAdminRole) && (
+                      <Select
+                        placeholder=""
+                        value={effectiveIntentionTeamRoot}
+                        onChange={(e) => setIntentionTeamRoot(e.target.value)}
+                        options={[
+                          { value: "CS", label: "💻 WolfByte (CS)" },
+                          { value: "RAS", label: "🤖 WolfBotz (RAS)" },
+                        ]}
+                        className="!min-h-[36px] !w-auto text-xs"
+                      />
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={safeWeekIndex === 0}
+                        className="text-xs !min-h-[34px] !py-1 !px-2.5"
+                        onClick={() => setIntentionWeekIndex((w) => Math.max(0, w - 1))}
+                      >
+                        ‹ Semana
+                      </Button>
+                      <span className="text-xs font-bold text-text-secondary px-1">
+                        {safeWeekIndex + 1}/{totalWeeks}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={safeWeekIndex >= totalWeeks - 1}
+                        className="text-xs !min-h-[34px] !py-1 !px-2.5"
+                        onClick={() => setIntentionWeekIndex((w) => Math.min(totalWeeks - 1, w + 1))}
+                      >
+                        Semana ›
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[600px] border-separate border-spacing-1.5 text-xs">
+                    <thead>
+                      <tr>
+                        <th className="w-16 text-left text-[11px] font-bold uppercase text-text-secondary px-2 py-1">
+                          Hora
+                        </th>
+                        {visibleWeekDays.map((d) => (
+                          <th
+                            key={d.dateIso}
+                            className="rounded-lg bg-surface-muted/70 px-2 py-2 text-center font-bold text-text-primary"
+                          >
+                            {d.shortLabel}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {INTERVIEW_HOURS.map((hour) => {
+                        const horaInicio = `${hour}:00`;
+                        const horaFim = `${String(Number(hour) + 1).padStart(2, "0")}:00`;
+                        return (
+                          <tr key={hour}>
+                            <td className="font-bold text-text-secondary px-2 whitespace-nowrap">
+                              {horaInicio}
+                            </td>
+                            {visibleWeekDays.map((d) => {
+                              const myIntention = intentions.find(
+                                (i) =>
+                                  i.evaluatorId === user?.id &&
+                                  i.dateIso === d.dateIso &&
+                                  i.horaInicio === horaInicio
+                              );
+                              const linkedSlot = myIntention?.slotId
+                                ? slots.find((s) => s.id === myIntention.slotId)
+                                : null;
+                              const isBookedByTrainee = Boolean(linkedSlot?.candidateId);
+                              const cap = getTimeBlockRoomCapacity({
+                                dateIso: d.dateIso,
+                                horaInicio,
+                                horaFim,
+                                rooms,
+                                intentions,
+                                slots,
+                              });
+                              const isPchFree = myPchSlots.includes(`${d.weekdayPch}_${hour}`);
+                              const isBusy = intentionActionKey === `${d.dateIso}_${horaInicio}`;
+                              const disabled =
+                                isBusy ||
+                                (!myIntention && cap.isFull) ||
+                                (myIntention && (isBookedByTrainee || (linkedSlot && !isManager)));
+
+                              return (
+                                <td key={d.dateIso}>
+                                  <button
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() => handleToggleIntention(d, hour)}
+                                    className={`w-full rounded-xl border px-2 py-2 text-[11px] font-bold transition cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                                      myIntention
+                                        ? isBookedByTrainee
+                                          ? "border-success bg-success-light/60 text-success-dark cursor-not-allowed"
+                                          : "border-primary bg-primary text-white shadow-xs hover:bg-primary/90"
+                                        : cap.isFull
+                                          ? "border-border/50 bg-surface-muted/70 text-text-muted cursor-not-allowed"
+                                          : isPchFree
+                                            ? "border-amber-300 bg-amber-50 text-text-primary hover:border-primary hover:bg-primary-light/30"
+                                            : "border-border/70 bg-background text-text-secondary hover:border-primary/60 hover:bg-primary-light/20"
+                                    }`}
+                                    title={
+                                      isBookedByTrainee
+                                        ? "Trainee já agendou neste horário"
+                                        : cap.isFull
+                                          ? `Lotado: ${cap.occupied}/${cap.maxCapacity} vagas de sala`
+                                          : isPchFree
+                                            ? "Sua PCH está livre neste horário"
+                                            : "Clique para declarar intenção"
+                                    }
+                                  >
+                                    <span>
+                                      {myIntention
+                                        ? isBookedByTrainee
+                                          ? "✓ Agendada"
+                                          : "✓ Marcado"
+                                        : cap.isFull
+                                          ? "🔒 Lotado"
+                                          : isPchFree
+                                            ? "⭐ Livre"
+                                            : "+"}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-semibold ${
+                                        myIntention && !isBookedByTrainee ? "text-white/85" : "text-text-muted"
+                                      }`}
+                                    >
+                                      {cap.occupied}/{cap.maxCapacity}
+                                    </span>
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+
+              {/* Monitoramento do Gestor: Mapa Filtrado + Lista por Avaliador */}
+              {isManager && (
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <Card className="p-5 flex flex-col gap-3">
+                    <div>
+                      <h4 className="text-base font-bold text-text-primary">
+                        Mapa Filtrado de Horários com Intenções
+                      </h4>
+                      <p className="text-xs text-text-secondary">
+                        Apenas dias e horários onde há avaliadores realmente disponíveis.
+                      </p>
+                    </div>
+                    {groupedByBlock.length === 0 ? (
+                      <p className="text-xs text-text-secondary py-6 text-center italic">
+                        Nenhuma intenção declarada ainda.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                        {groupedByBlock.map((block) => {
+                          const csCount = block.items.filter((i) => normalizeTeamRoot(i.teamRoot) === "CS").length;
+                          const rasCount = block.items.filter((i) => normalizeTeamRoot(i.teamRoot) === "RAS").length;
+                          const cap = getTimeBlockRoomCapacity({
+                            dateIso: block.dateIso,
+                            horaInicio: block.horaInicio,
+                            horaFim: block.horaFim,
+                            rooms,
+                            intentions,
+                            slots,
+                          });
+                          return (
+                            <div
+                              key={block.key}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-background p-3 text-xs"
+                            >
+                              <div>
+                                <p className="font-bold text-text-primary">
+                                  {block.date} • {block.horaInicio} - {block.horaFim}
+                                </p>
+                                <p className="text-[11px] text-text-secondary">
+                                  {block.items.map((i) => i.evaluatorName).join(", ")}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {csCount > 0 && <Badge variant="primary">CS: {csCount}</Badge>}
+                                {rasCount > 0 && <Badge variant="info">RAS: {rasCount}</Badge>}
+                                <Badge variant={cap.isFull ? "warning" : "success"}>
+                                  Salas: {cap.occupied}/{cap.maxCapacity}
+                                </Badge>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </Card>
+
+                  <Card className="p-5 flex flex-col gap-3">
+                    <div>
+                      <h4 className="text-base font-bold text-text-primary">
+                        Resumo por Avaliador
+                      </h4>
+                      <p className="text-xs text-text-secondary">
+                        Quantidade de horários declarados por cada membro apto.
+                      </p>
+                    </div>
+                    <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                      {evaluatorSummary.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="flex items-start justify-between gap-2 rounded-xl border border-border/70 bg-background p-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-text-primary truncate">{ev.name}</p>
+                            <p className="text-[11px] text-text-secondary truncate">
+                              {ev.team}
+                              {ev.items.length > 0
+                                ? ` • ${ev.items.map((i) => `${i.date.slice(0, 5)} ${i.horaInicio}`).join(", ")}`
+                                : " • Ainda não declarou"}
+                            </p>
+                          </div>
+                          <Badge variant={ev.count > 0 ? "success" : "secondary"} className="shrink-0">
+                            {ev.count} {ev.count === 1 ? "horário" : "horários"}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* ABA 1: SESSÕES DE ENTREVISTA (LISTA OU GRADE EM TEMPO REAL) */}
+        {activeTab === "sessoes" && (() => {
+          // DIDÁTICO: Helpers em memória para mapear qualquer slot (incluindo datas extras)
+          // para a grade semanal (Dias × Horas 08:00..21:00) em tempo real.
+          const normalizeSlotDateIso = (slot) => {
+            if (slot?.dateIso && /^\d{4}-\d{2}-\d{2}$/.test(slot.dateIso)) {
+              return slot.dateIso;
+            }
+            const raw = String(slot?.data || slot?.date || "").trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+            const br = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            if (br) return `${br[3]}-${br[2].padStart(2, "0")}-${br[1].padStart(2, "0")}`;
+            return "";
+          };
+
+          const extractSlotHour = (slot) => {
+            let start = String(slot?.horaInicio || "").trim();
+            if (!start && typeof slot?.time === "string") {
+              start = slot.time.split(/\s*-\s*/)[0]?.trim() || "";
+            }
+            const m = start.match(/^(\d{1,2})/);
+            return m ? String(m[1]).padStart(2, "0") : "";
+          };
+
+          const formatShortName = (fullName = "") => {
+            const parts = String(fullName).trim().split(/\s+/).filter(Boolean);
+            if (parts.length === 0) return "—";
+            if (parts.length === 1) return parts[0];
+            return `${parts[0]} ${parts[1][0]}.`;
+          };
+
+          const weekdayShortMap = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+          const daysByIso = new Map(weekdaysWindow.map((d) => [d.dateIso, d]));
+          slots.forEach((s) => {
+            const iso = normalizeSlotDateIso(s);
+            if (!iso || daysByIso.has(iso)) return;
+            const [y, m, d] = iso.split("-").map(Number);
+            const dt = new Date(y, m - 1, d);
+            if (Number.isNaN(dt.getTime())) return;
+            const wdLabel = weekdayShortMap[dt.getDay()] || "";
+            const dateBr = `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y}`;
+            daysByIso.set(iso, {
+              dateIso: iso,
+              dateBr,
+              shortLabel: `${wdLabel} ${dateBr.slice(0, 5)}`,
+              weekdayLabel: wdLabel,
+            });
+          });
+
+          const gridAllDays = Array.from(daysByIso.values()).sort((a, b) =>
+            String(a.dateIso).localeCompare(String(b.dateIso))
+          );
+          const gridTotalWeeks = Math.max(1, Math.ceil(gridAllDays.length / 5));
+          const safeGridWeekIndex = Math.min(gridWeekIndex, gridTotalWeeks - 1);
+          const visibleGridDays = gridAllDays.slice(safeGridWeekIndex * 5, safeGridWeekIndex * 5 + 5);
+
+          const gridFilteredSlots = visibleSlots.filter((s) => {
+            if (gridTeamFilter === "todas") return true;
+            return getSlotTeamRoot(s) === gridTeamFilter;
+          });
+
+          const bookedTotalCount = gridFilteredSlots.filter((s) => Boolean(s.candidateId)).length;
+          const freeTotalCount = gridFilteredSlots.length - bookedTotalCount;
+
+          return (
           <div className="flex flex-col gap-4">
             {slots.length === 0 ? (
               <Card className="p-8 text-center text-text-secondary">
                 <span className="text-4xl">📅</span>
                 <p className="text-base font-bold text-text-primary mt-2">Nenhum horário de entrevista cadastrado.</p>
                 <p className="text-xs text-text-secondary mt-1">
-                  Clique no botão "Novo Horário" para disponibilizar datas e horários de entrevista para os trainees.
+                  Clique no botão "Novo Horário" ou publique as intenções na aba Intenções para disponibilizar datas para os trainees.
                 </p>
               </Card>
             ) : (
               <>
-                {/* Filtro rápido de sessões: Todas vs associadas ao usuário logado */}
-                <Card className="flex flex-wrap items-center justify-between gap-2 py-3 px-4">
+                {/* Barra de Filtros + Alternador (Lista vs Grade Entrevistas ao Vivo) */}
+                <Card className="flex flex-wrap items-center justify-between gap-3 py-3 px-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-text-secondary">Visualizar:</span>
                     <button
@@ -1242,10 +2061,266 @@ export function ManagerInterviewPage() {
                     >
                       Minhas Entrevistas ({myAssociatedSlotsCount})
                     </button>
+
+                    {sessionsViewMode === "grade" && (
+                      <div className="flex items-center gap-1.5 pl-1 border-l border-border/70">
+                        {[
+                          { value: "todas", label: "Equipes" },
+                          { value: "CS", label: "💻 WolfByte" },
+                          { value: "RAS", label: "🤖 WolfBotz" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setGridTeamFilter(opt.value)}
+                            className={`rounded-full px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                              gridTeamFilter === opt.value
+                                ? "bg-primary-light text-primary border border-primary/40"
+                                : "bg-background text-text-secondary border border-border/60 hover:bg-surface-muted"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Alternador: Lista de Sessões vs Grade Entrevistas (Tempo Real) */}
+                  <div className="flex items-center gap-1 rounded-full bg-surface-muted/80 p-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSessionsViewMode("lista")}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        sessionsViewMode === "lista"
+                          ? "bg-white text-primary shadow-xs"
+                          : "text-text-secondary hover:text-text-primary"
+                      }`}
+                    >
+                      🗂️ Lista
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSessionsViewMode("grade")}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        sessionsViewMode === "grade"
+                          ? "bg-white text-primary shadow-xs"
+                          : "text-text-secondary hover:text-text-primary"
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                      <span>📅 Grade Entrevistas</span>
+                    </button>
                   </div>
                 </Card>
 
-                {visibleSlots.length === 0 ? (
+                {sessionsViewMode === "grade" ? (
+                  <Card className="p-5 flex flex-col gap-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-base font-bold text-text-primary">
+                            Grade de Entrevistas em Tempo Real
+                          </h4>
+                          <Badge variant="success">● Ao vivo</Badge>
+                        </div>
+                        <p className="text-[11px] text-text-secondary mt-0.5">
+                          <strong className="text-success-dark">{bookedTotalCount} agendada(s)</strong> •{" "}
+                          <strong className="text-primary">{freeTotalCount} vaga(s) livre(s)</strong> — clique em um horário para ver ou gerenciar os detalhes.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={safeGridWeekIndex === 0}
+                          className="text-xs !min-h-[34px] !py-1 !px-2.5"
+                          onClick={() => setGridWeekIndex((w) => Math.max(0, w - 1))}
+                        >
+                          ‹ Semana
+                        </Button>
+                        <span className="text-xs font-bold text-text-secondary px-1">
+                          {safeGridWeekIndex + 1}/{gridTotalWeeks}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={safeGridWeekIndex >= gridTotalWeeks - 1}
+                          className="text-xs !min-h-[34px] !py-1 !px-2.5"
+                          onClick={() => setGridWeekIndex((w) => Math.min(gridTotalWeeks - 1, w + 1))}
+                        >
+                          Semana ›
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[700px] border-separate border-spacing-1.5 text-xs">
+                        <thead>
+                          <tr>
+                            <th className="w-16 text-left text-[11px] font-bold uppercase text-text-secondary px-2 py-1">
+                              Hora
+                            </th>
+                            {visibleGridDays.map((d) => (
+                              <th
+                                key={d.dateIso}
+                                className="rounded-lg bg-surface-muted/70 px-2 py-2 text-center font-bold text-text-primary"
+                              >
+                                {d.shortLabel}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {INTERVIEW_HOURS.map((hour) => {
+                            const horaInicio = `${hour}:00`;
+                            const horaFim = `${String(Number(hour) + 1).padStart(2, "0")}:00`;
+                            return (
+                              <tr key={hour}>
+                                <td className="font-bold text-text-secondary px-2 whitespace-nowrap align-top pt-2.5">
+                                  {horaInicio}
+                                </td>
+                                {visibleGridDays.map((d) => {
+                                  const cellSlots = gridFilteredSlots.filter(
+                                    (s) => normalizeSlotDateIso(s) === d.dateIso && extractSlotHour(s) === hour
+                                  );
+
+                                  if (cellSlots.length === 0) {
+                                    return (
+                                      <td key={d.dateIso}>
+                                        <div className="flex min-h-[54px] items-center justify-center rounded-xl border border-border/50 bg-background/60 text-[11px] text-text-muted">
+                                          —
+                                        </div>
+                                      </td>
+                                    );
+                                  }
+
+                                  const bookedCount = cellSlots.filter((s) => Boolean(s.candidateId)).length;
+                                  const completedCount = cellSlots.filter(
+                                    (s) =>
+                                      s.status === "concluida" ||
+                                      evaluations.some(
+                                        (e) =>
+                                          e.slotId === s.id ||
+                                          (s.candidateId &&
+                                            (e.candidateId === s.candidateId || e.candidateId === s.userId))
+                                      )
+                                  ).length;
+                                  const allDone = completedCount === cellSlots.length;
+                                  const hasBooked = bookedCount > 0;
+
+                                  return (
+                                    <td key={d.dateIso} className="align-top">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSelectedGridBlock({
+                                            dateIso: d.dateIso,
+                                            shortLabel: d.shortLabel,
+                                            dateBr: d.dateBr,
+                                            hour,
+                                            horaInicio,
+                                            horaFim,
+                                          })
+                                        }
+                                        className={`flex min-h-[58px] w-full flex-col items-start gap-1 rounded-xl border px-2.5 py-2 text-left transition cursor-pointer hover:shadow-sm ${
+                                          allDone
+                                            ? "border-emerald-400 bg-emerald-50/70 text-emerald-900 hover:border-emerald-500"
+                                            : hasBooked
+                                              ? "border-primary bg-primary-light/35 text-text-primary hover:bg-primary-light/55"
+                                              : "border-primary/35 bg-background text-text-primary hover:border-primary hover:bg-primary-light/20"
+                                        }`}
+                                      >
+                                        <div className="flex w-full items-center justify-between gap-1 text-[10px] font-extrabold">
+                                          <span>
+                                            {allDone
+                                              ? `✅ ${completedCount}/${cellSlots.length} concl.`
+                                              : hasBooked
+                                                ? `🟢 ${bookedCount}/${cellSlots.length} agend.`
+                                                : `⏳ 0/${cellSlots.length} agend.`}
+                                          </span>
+                                          {cellSlots.some((s) => !s.interviewerId && s.candidateId) && (
+                                            <span title="Há entrevista aguardando avaliador">⚠️</span>
+                                          )}
+                                        </div>
+
+                                        <div className="flex w-full flex-col gap-0.5">
+                                          {cellSlots.slice(0, 2).map((slot) => {
+                                            const bookedApplicant = slot.candidateId
+                                              ? interviewApplicants.find(
+                                                  (a) => a.userId === slot.candidateId || a.id === slot.candidateId
+                                                )
+                                              : null;
+                                            const traineeName = slot.candidateId
+                                              ? formatShortName(
+                                                  bookedApplicant?.name ||
+                                                    slot.legacyCandidateName ||
+                                                    slot.candidateName ||
+                                                    "Trainee"
+                                                )
+                                              : null;
+                                            const evaluatorName =
+                                              slot.interviewerId || (slot.interviewer && slot.interviewer !== "A definir")
+                                                ? formatShortName(slot.entrevistador || slot.interviewer)
+                                                : "A definir";
+                                            const slotTeamRoot = getSlotTeamRoot(slot);
+                                            const isFallback = Boolean(
+                                              slot.candidateId &&
+                                                slotTeamRoot &&
+                                                bookedApplicant?.team &&
+                                                normalizeTeamRoot(bookedApplicant.team) !== slotTeamRoot
+                                            );
+                                            const isOnline = isOnlineInterviewSlot(
+                                              slot.local || slot.location,
+                                              slot.mode
+                                            );
+
+                                            return (
+                                              <p
+                                                key={slot.id}
+                                                className="truncate text-[10px] leading-tight text-text-secondary"
+                                              >
+                                                {traineeName ? (
+                                                  <>
+                                                    <strong className="text-text-primary">{traineeName}</strong> →{" "}
+                                                    {evaluatorName}
+                                                    {isFallback ? " 🔄" : ""}
+                                                    {isOnline ? " 💻" : ""}
+                                                  </>
+                                                ) : (
+                                                  <>Vago • {evaluatorName}</>
+                                                )}
+                                              </p>
+                                            );
+                                          })}
+                                          {cellSlots.length > 2 && (
+                                            <p className="text-[10px] font-bold text-primary">
+                                              +{cellSlots.length - 2} mais
+                                            </p>
+                                          )}
+                                        </div>
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 border-t border-border/60 pt-3 text-[11px] text-text-secondary">
+                      <span>🟢 Agendada (Trainee → Avaliador)</span>
+                      <span>⏳ Horário vago</span>
+                      <span>✅ Concluída</span>
+                      <span>🔄 Fallback</span>
+                      <span>💻 Online</span>
+                      <span>⚠️ Sem avaliador</span>
+                    </div>
+                  </Card>
+                ) : visibleSlots.length === 0 ? (
                   <Card className="p-8 text-center text-text-secondary flex flex-col items-center gap-3">
                     <p className="text-sm font-bold text-text-primary">
                       Você não está associado como entrevistador em nenhuma sessão desta edição.
@@ -1289,10 +2364,16 @@ export function ManagerInterviewPage() {
                       const isUserBackup = Boolean(user?.id && backupIds.includes(user.id));
                       const isUserPrimary = Boolean(
                         user?.id &&
-                          (slot.interviewerId === user.id ||
-                            slot.entrevistadorId === user.id ||
-                            slot.evaluatorId === user.id)
+                          getSlotAssignedEvaluatorIds(slot).includes(user.id)
                       );
+                      const isMissingEvaluator = isOccupied && !slot.interviewerId && (!slot.interviewer || slot.interviewer === "A definir");
+                      const isFallbackMatch = Boolean(
+                        isOccupied &&
+                          slotTeamRoot &&
+                          bookedApplicant?.team &&
+                          normalizeTeamRoot(bookedApplicant.team) !== slotTeamRoot
+                      );
+                      const canConductSlot = allowedByTeam || isUserPrimary || isUserBackup;
 
                       return (
                         <Card
@@ -1314,6 +2395,12 @@ export function ManagerInterviewPage() {
                                   <Badge variant="primary">
                                     {slotTeamRoot === "CS" ? "💻" : "🤖"} {slotTeamLabel}
                                   </Badge>
+                                )}
+                                {isMissingEvaluator && (
+                                  <Badge variant="warning">⚠️ Aguardando avaliador</Badge>
+                                )}
+                                {isFallbackMatch && (
+                                  <Badge variant="warning">🔄 Fallback</Badge>
                                 )}
                                 {isMine && <Badge variant="info">{isUserBackup ? "Seu backup" : "Sua entrevista"}</Badge>}
                                 <Badge variant={isCompleted ? "success" : isOccupied ? "primary" : "info"}>
@@ -1338,12 +2425,6 @@ export function ManagerInterviewPage() {
                               {backupList.map((b) => b.name).join(", ")}
                             </strong>
                           </p>
-                        )}
-                        {slot.avaliadorFaltou && (
-                          <div className="mt-1 rounded-lg border border-error/40 bg-error-light/30 px-2.5 py-1.5 text-[11px] font-bold text-error">
-                            ⚠️ Falta do avaliador registrada (Strike vinculado)
-                            {slot.strikeMotivo ? ` — ${slot.strikeMotivo}` : ""}
-                          </div>
                         )}
                         {isOccupied && bookedEmail && (
                           <p className="text-[11px] text-text-secondary">
@@ -1378,7 +2459,7 @@ export function ManagerInterviewPage() {
                           </div>
                         ) : isOccupied ? (
                           <div className="flex flex-wrap items-center gap-2 w-full">
-                            {allowedByTeam ? (
+                            {canConductSlot ? (
                               <Button
                                 variant="primary"
                                 className="flex-1 shadow-sm text-xs py-2"
@@ -1391,25 +2472,25 @@ export function ManagerInterviewPage() {
                                 🔒 Exclusivo para avaliadores da {slotTeamLabel}
                               </div>
                             )}
-                            {allowedByTeam && !isUserPrimary && (
+                            {isManager && isMissingEvaluator && (
+                              <Button
+                                variant="secondary"
+                                className="text-xs border border-warning/50 shrink-0 py-2"
+                                onClick={() => {
+                                  setAssignEvaluatorSlot(slot);
+                                  setAssignEvaluatorSearch("");
+                                }}
+                              >
+                                👤 Encaixar Avaliador
+                              </Button>
+                            )}
+                            {allowedByTeam && !isUserPrimary && !isMissingEvaluator && (
                               <Button
                                 variant={isUserBackup ? "secondary" : "ghost"}
                                 className="text-xs border border-primary/30 shrink-0 py-2"
                                 onClick={() => handleToggleBackupEvaluator(slot)}
                               >
                                 {isUserBackup ? "Cancelar Backup" : "🙋 Ser Backup"}
-                              </Button>
-                            )}
-                            {canApprove && !slot.avaliadorFaltou && Boolean(slot.interviewerId || slot.entrevistadorId || slot.evaluatorId) && (
-                              <Button
-                                variant="ghost"
-                                className="text-xs text-error border border-error/30 hover:bg-error-light/40 shrink-0 py-2"
-                                onClick={() => {
-                                  setStrikeModalSlot(slot);
-                                  setStrikeReason("Ausência na entrevista agendada");
-                                }}
-                              >
-                                ⚠️ Falta do Avaliador
                               </Button>
                             )}
                           </div>
@@ -1447,7 +2528,8 @@ export function ManagerInterviewPage() {
               </>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* ABA: SOLICITAÇÕES DE REMARCAÇÃO */}
         {activeTab === "remarcacoes" && (
@@ -1488,12 +2570,20 @@ export function ManagerInterviewPage() {
                                 ? "Recusado"
                                 : "Pendente"}
                         </Badge>
-                        {req.tipo === "sem_disponibilidade" && (
-                          <Badge variant="error">Sem horário compatível</Badge>
+                        {(req.tipo === "sem_disponibilidade" || req.tipo === "dia_especifico") && (
+                          <Badge variant="error">
+                            {req.tipo === "dia_especifico" ? "Dia específico" : "Sem horário compatível"}
+                          </Badge>
                         )}
                       </div>
 
-                      {req.tipo === "sem_disponibilidade" ? (
+                      {req.tipo === "dia_especifico" ? (
+                        <p className="text-xs text-text-secondary">
+                          <strong className="text-primary">Data solicitada:</strong>{" "}
+                          {req.requestedSlot || `${req.requestedDate || ""} ${req.requestedStartTime || ""} - ${req.requestedEndTime || ""}`}
+                          {req.preferredMode ? ` • Preferência: ${req.preferredMode}` : ""}
+                        </p>
+                      ) : req.tipo === "sem_disponibilidade" ? (
                         <p className="text-xs text-text-secondary">
                           <strong className="text-error">Aviso de indisponibilidade:</strong> o trainee informou não conseguir comparecer em nenhum dos horários disponíveis.
                         </p>
@@ -1505,19 +2595,36 @@ export function ManagerInterviewPage() {
                       )}
 
                       <p className="text-xs text-text-primary font-medium mt-1 bg-white p-2.5 rounded-xl border border-border/60">
-                        <span className="font-bold">Justificativa:</span> {req.justificativa}
+                        <span className="font-bold">Motivo:</span> {req.justificativa}
                       </p>
                     </div>
 
                     {req.status === "pendente" && isManager ? (
-                      req.tipo === "sem_disponibilidade" ? (
+                      req.tipo === "dia_especifico" ? (
                         <div className="flex items-center gap-2 shrink-0">
                           <Button
                             variant="secondary"
-                            onClick={() => setIsInterviewModalOpen(true)}
+                            onClick={() => handleRejectReschedule(req)}
                             className="text-xs px-3"
                           >
-                            + Abrir Horário
+                            Recusar
+                          </Button>
+                          <Button
+                            variant="success"
+                            onClick={() => handleOpenConfirmSpecific(req)}
+                            className="text-xs px-3"
+                          >
+                            ✅ Confirmar e Gerar Horário
+                          </Button>
+                        </div>
+                      ) : req.tipo === "sem_disponibilidade" ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Button
+                            variant="secondary"
+                            onClick={() => handleOpenConfirmSpecific(req)}
+                            className="text-xs px-3"
+                          >
+                            + Gerar Horário
                           </Button>
                           <Button
                             variant="primary"
@@ -1555,146 +2662,6 @@ export function ManagerInterviewPage() {
               </div>
             )}
           </Card>
-        )}
-
-        {/* ABA: CRUD DE SALAS DE ENTREVISTA */}
-        {activeTab === "salas" && (
-          <div className="flex flex-col gap-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-bold text-text-primary">Salas de Entrevista (Presencial)</h3>
-                <p className="text-xs text-text-secondary">
-                  A sala padrão é <strong>{DEFAULT_INTERVIEW_ROOM}</strong>. Cada sala aceita até 3 entrevistas simultâneas no mesmo horário (online não tem limite).
-                </p>
-              </div>
-              {!isAddingRoom && (
-                <Button
-                  variant="primary"
-                  className="flex items-center gap-1.5"
-                  onClick={() => {
-                    setEditingRoomId(null);
-                    setRoomName("");
-                    setRoomNotes("");
-                    setRoomIsDefault(rooms.length === 0);
-                    setIsAddingRoom(true);
-                  }}
-                >
-                  <PlusIcon />
-                  <span>Adicionar Sala</span>
-                </Button>
-              )}
-            </div>
-
-            {isAddingRoom && (
-              <Card className="border-primary/40 bg-primary-light/10 p-5">
-                <form onSubmit={handleSaveRoom} className="flex flex-col gap-3">
-                  <h4 className="font-bold text-primary text-base">
-                    {editingRoomId ? "Editar Sala" : "Nova Sala de Entrevista"}
-                  </h4>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                        Nome da Sala *
-                      </label>
-                      <Input
-                        placeholder={`Ex: ${DEFAULT_INTERVIEW_ROOM}`}
-                        value={roomName}
-                        onChange={(e) => setRoomName(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
-                        Observação / Bloco (opcional)
-                      </label>
-                      <Input
-                        placeholder="Ex: Bloco E, 3º andar"
-                        value={roomNotes}
-                        onChange={(e) => setRoomNotes(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-text-primary cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={roomIsDefault}
-                      onChange={(e) => setRoomIsDefault(e.target.checked)}
-                    />
-                    Definir como sala padrão do Ramo
-                  </label>
-                  <div className="flex justify-end gap-2 pt-2 border-t border-border/60">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        setIsAddingRoom(false);
-                        setEditingRoomId(null);
-                      }}
-                    >
-                      Cancelar
-                    </Button>
-                    <Button type="submit" variant="primary">
-                      💾 Salvar Sala
-                    </Button>
-                  </div>
-                </form>
-              </Card>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              {rooms.length === 0 ? (
-                <Card className="p-5 sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-text-primary text-sm">
-                      🏢 {DEFAULT_INTERVIEW_ROOM}
-                    </p>
-                    <p className="text-xs text-text-secondary">
-                      Sala padrão utilizada automaticamente enquanto nenhuma outra sala é cadastrada.
-                    </p>
-                  </div>
-                  <Badge variant="info">Padrão</Badge>
-                </Card>
-              ) : (
-                rooms.map((room) => (
-                  <Card key={room.id} className="p-4 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-bold text-text-primary text-sm truncate">🏢 {room.name}</p>
-                        {room.isDefault && <Badge variant="success">Padrão</Badge>}
-                      </div>
-                      {room.notes && (
-                        <p className="text-xs text-text-secondary mt-0.5 truncate">{room.notes}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="text-xs !min-h-[32px] !py-1 !px-2.5"
-                        onClick={() => {
-                          setEditingRoomId(room.id);
-                          setRoomName(room.name || "");
-                          setRoomNotes(room.notes || "");
-                          setRoomIsDefault(Boolean(room.isDefault));
-                          setIsAddingRoom(true);
-                        }}
-                      >
-                        Editar
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="text-xs text-error !min-h-[32px] !py-1 !px-2.5 hover:bg-error-light/40"
-                        onClick={() => handleDeleteRoom(room.id)}
-                      >
-                        Excluir
-                      </Button>
-                    </div>
-                  </Card>
-                ))
-              )}
-            </div>
-          </div>
         )}
 
         {/* ABA 2: CRUD DE PERGUNTAS DO FORMULÁRIO */}
@@ -2258,62 +3225,442 @@ export function ManagerInterviewPage() {
         )}
       </Modal>
 
-      {/* Modal de Registro de Falta / Strike do Avaliador */}
+      {/* Modal de Encaixe Manual de Avaliador */}
       <Modal
-        isOpen={Boolean(strikeModalSlot)}
+        open={Boolean(assignEvaluatorSlot)}
         onClose={() => {
-          if (!registeringStrike) setStrikeModalSlot(null);
+          if (!assigningEvaluator) {
+            setAssignEvaluatorSlot(null);
+            setAssignEvaluatorSearch("");
+          }
         }}
-        title="Registrar Falta do Avaliador (Strike)"
+        title="Encaixar Avaliador na Entrevista"
       >
-        {strikeModalSlot && (
-          <form onSubmit={handleConfirmEvaluatorStrike} className="flex flex-col gap-4">
+        {assignEvaluatorSlot && (() => {
+          const normalized = normalizeSearchText(assignEvaluatorSearch);
+          const filteredList = normalized
+            ? filterEvaluatorsBySearch(eligibleEvaluators, normalized, 12)
+            : eligibleEvaluators.slice(0, 12);
+
+          return (
+            <div className="flex flex-col gap-4">
+              <p className="text-xs text-text-secondary">
+                Horário:{" "}
+                <strong className="text-text-primary">
+                  {assignEvaluatorSlot.data || assignEvaluatorSlot.date} •{" "}
+                  {assignEvaluatorSlot.time || `${assignEvaluatorSlot.horaInicio} - ${assignEvaluatorSlot.horaFim}`}
+                </strong>
+              </p>
+
+              <Input
+                type="text"
+                value={assignEvaluatorSearch}
+                onChange={(e) => setAssignEvaluatorSearch(e.target.value)}
+                placeholder="Buscar avaliador por nome ou equipe..."
+              />
+
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                {filteredList.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-text-secondary">
+                    Nenhum avaliador encontrado.
+                  </p>
+                ) : (
+                  filteredList.map((ev) => {
+                    const conflict = hasEvaluatorTimeConflict(
+                      slots,
+                      assignEvaluatorSlot.dateIso || assignEvaluatorSlot.data || assignEvaluatorSlot.date,
+                      assignEvaluatorSlot.horaInicio,
+                      assignEvaluatorSlot.horaFim,
+                      ev.id,
+                      assignEvaluatorSlot.id
+                    );
+                    return (
+                      <div
+                        key={ev.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background p-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar initials={ev.initials} size="sm" className="shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-text-primary truncate">{ev.name}</p>
+                            <p className="text-[11px] text-text-secondary truncate">
+                              {ev.team}
+                              {conflict ? " • ⚠️ Já ocupado neste horário" : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant={conflict ? "ghost" : "primary"}
+                          disabled={conflict || assigningEvaluator}
+                          className="shrink-0 text-xs !min-h-[32px] !py-1 !px-3"
+                          onClick={() => handleAssignEvaluatorToSlot(ev)}
+                        >
+                          Selecionar
+                        </Button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal de Confirmação de Dia Específico (Gera Slot Já Agendado com "A definir") */}
+      <Modal
+        open={Boolean(confirmSpecificReq)}
+        onClose={() => {
+          if (!confirmingSpec) setConfirmSpecificReq(null);
+        }}
+        title="Confirmar e Gerar Horário de Entrevista"
+      >
+        {confirmSpecificReq && (
+          <form onSubmit={handleConfirmSpecificDay} className="flex flex-col gap-4">
             <p className="text-xs text-text-secondary leading-relaxed">
-              Você está prestes a registrar um <strong className="text-error">strike</strong> para{" "}
+              Ao confirmar, o agendamento será criado automaticamente para{" "}
               <strong className="text-text-primary">
-                {strikeModalSlot.entrevistador || strikeModalSlot.interviewer || "Avaliador"}
+                {confirmSpecificReq.candidateName || "o trainee"}
               </strong>{" "}
-              por ausência na entrevista de{" "}
-              <strong className="text-text-primary">
-                {strikeModalSlot.data || strikeModalSlot.date}{" "}
-                {strikeModalSlot.time ||
-                  (strikeModalSlot.horaInicio
-                    ? `${strikeModalSlot.horaInicio} - ${strikeModalSlot.horaFim}`
-                    : "")}
-              </strong>
-              .
+              com <strong>Entrevistador: A definir</strong>, para você encaixar manualmente depois.
             </p>
 
+            {specError ? (
+              <div className="rounded-xl border border-error/40 bg-error-light p-3 text-xs font-bold text-error">
+                ⚠️ {specError}
+              </div>
+            ) : null}
+
             <div>
-              <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
-                Motivo / Observação
+              <label className="mb-1 block text-xs font-semibold uppercase text-text-secondary">
+                Data (Seg–Sex) *
               </label>
               <Input
-                value={strikeReason}
-                onChange={(e) => setStrikeReason(e.target.value)}
-                placeholder="Ex: Não compareceu sem aviso prévio"
+                type="date"
+                required
+                value={specDate}
+                onChange={(e) => setSpecDate(e.target.value)}
               />
             </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-text-secondary">
+                  Início *
+                </label>
+                <Input
+                  type="time"
+                  required
+                  value={specStart}
+                  onChange={(e) => setSpecStart(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-text-secondary">
+                  Término *
+                </label>
+                <Input
+                  type="time"
+                  required
+                  value={specEnd}
+                  onChange={(e) => setSpecEnd(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase text-text-secondary">
+                Modalidade *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {["Presencial", "Online (Remoto)"].map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setSpecMode(opt);
+                      setSpecLocation(
+                        opt === "Presencial" ? roomOptions[0] || DEFAULT_INTERVIEW_ROOM : ""
+                      );
+                    }}
+                    className={`rounded-xl border py-2.5 text-xs font-bold transition cursor-pointer ${
+                      specMode === opt
+                        ? "border-primary bg-primary text-white shadow-xs"
+                        : "border-border bg-background text-text-secondary hover:bg-surface-muted"
+                    }`}
+                  >
+                    {opt === "Presencial" ? "🏢 Presencial" : "💻 Online (Remoto)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {specMode === "Presencial" ? (
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-text-secondary">
+                  Sala Física *
+                </label>
+                <Select
+                  placeholder=""
+                  value={roomOptions.includes(specLocation) ? specLocation : roomOptions[0]}
+                  onChange={(e) => setSpecLocation(e.target.value)}
+                  options={roomOptions.map((r) => {
+                    const count =
+                      specDate && specStart && specEnd
+                        ? getRoomSlotOverlapCount(slots, specDate, specStart, specEnd, r)
+                        : 0;
+                    return { value: r, label: `${r} (${count}/${MAX_INTERVIEWS_PER_ROOM_SLOT})` };
+                  })}
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-text-secondary">
+                  Link da Videochamada *
+                </label>
+                <Input
+                  type="url"
+                  required
+                  placeholder="https://meet.google.com/..."
+                  value={specLocation}
+                  onChange={(e) => setSpecLocation(e.target.value)}
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-3">
               <Button
                 type="button"
                 variant="ghost"
-                disabled={registeringStrike}
-                onClick={() => setStrikeModalSlot(null)}
+                disabled={confirmingSpec}
+                onClick={() => setConfirmSpecificReq(null)}
               >
                 Cancelar
               </Button>
-              <Button
-                type="submit"
-                variant="danger"
-                disabled={registeringStrike}
-              >
-                {registeringStrike ? "Registrando..." : "⚠️ Confirmar Strike"}
+              <Button type="submit" variant="primary" disabled={confirmingSpec}>
+                {confirmingSpec ? "Gerando..." : "✅ Confirmar e Agendar"}
               </Button>
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Modal em Tempo Real: Raio-X de um Horário da Grade Entrevistas */}
+      <Modal
+        open={Boolean(selectedGridBlock)}
+        onClose={() => setSelectedGridBlock(null)}
+        title={
+          selectedGridBlock
+            ? `Entrevistas • ${selectedGridBlock.shortLabel} às ${selectedGridBlock.horaInicio}`
+            : ""
+        }
+      >
+        {selectedGridBlock && (() => {
+          const toDateIso = (slot) => {
+            if (slot?.dateIso && /^\d{4}-\d{2}-\d{2}$/.test(slot.dateIso)) return slot.dateIso;
+            const raw = String(slot?.data || slot?.date || "").trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+            const br = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            return br ? `${br[3]}-${br[2].padStart(2, "0")}-${br[1].padStart(2, "0")}` : "";
+          };
+          const toHour = (slot) => {
+            let start = String(slot?.horaInicio || "").trim();
+            if (!start && typeof slot?.time === "string") {
+              start = slot.time.split(/\s*-\s*/)[0]?.trim() || "";
+            }
+            const m = start.match(/^(\d{1,2})/);
+            return m ? String(m[1]).padStart(2, "0") : "";
+          };
+
+          const blockSlots = visibleSlots.filter((s) => {
+            if (gridTeamFilter !== "todas" && getSlotTeamRoot(s) !== gridTeamFilter) return false;
+            return toDateIso(s) === selectedGridBlock.dateIso && toHour(s) === selectedGridBlock.hour;
+          });
+
+          return (
+            <div className="flex flex-col gap-3">
+              <p className="text-xs text-text-secondary">
+                Visão em tempo real de <strong>{selectedGridBlock.dateBr}</strong> ({selectedGridBlock.horaInicio} - {selectedGridBlock.horaFim}) •{" "}
+                <strong>{blockSlots.length}</strong> horário(s).
+              </p>
+
+              {blockSlots.length === 0 ? (
+                <Card className="p-6 text-center text-xs text-text-secondary">
+                  Nenhuma entrevista encontrada neste horário com os filtros atuais.
+                </Card>
+              ) : (
+                blockSlots.map((slot) => {
+                  const isCompleted =
+                    slot.status === "concluida" ||
+                    evaluations.some(
+                      (e) =>
+                        e.slotId === slot.id ||
+                        (slot.candidateId && (e.candidateId === slot.candidateId || e.candidateId === slot.userId))
+                    );
+                  const isOccupied = Boolean(slot.candidateId);
+                  const bookedApplicant = isOccupied
+                    ? interviewApplicants.find((a) => a.userId === slot.candidateId || a.id === slot.candidateId)
+                    : null;
+                  const bookedName =
+                    bookedApplicant?.name || slot.legacyCandidateName || slot.candidateName || "Trainee Agendado";
+                  const slotInterviewer = slot.entrevistador || slot.interviewer || "A definir";
+                  const slotTeamRoot = getSlotTeamRoot(slot);
+                  const slotTeamLabel = slotTeamRoot ? formatRootTeamName(slotTeamRoot) : "Geral";
+                  const allowedByTeam = canEvaluateSlotByTeam(slot);
+                  const backupList = Array.isArray(slot.backupEvaluators) ? slot.backupEvaluators : [];
+                  const backupIds = Array.isArray(slot.backupEvaluatorIds)
+                    ? slot.backupEvaluatorIds
+                    : backupList.map((b) => b.id).filter(Boolean);
+                  const isUserBackup = Boolean(user?.id && backupIds.includes(user.id));
+                  const isUserPrimary = Boolean(user?.id && getSlotAssignedEvaluatorIds(slot).includes(user.id));
+                  const isMissingEvaluator =
+                    isOccupied && !slot.interviewerId && (!slot.interviewer || slot.interviewer === "A definir");
+                  const isFallbackMatch = Boolean(
+                    isOccupied &&
+                      slotTeamRoot &&
+                      bookedApplicant?.team &&
+                      normalizeTeamRoot(bookedApplicant.team) !== slotTeamRoot
+                  );
+                  const canConductSlot = allowedByTeam || isUserPrimary || isUserBackup;
+                  const slotLoc = slot.meetingLink || slot.local || slot.location || "Local a definir";
+                  const isSlotLocUrl = /^https?:\/\//i.test(String(slotLoc).trim());
+
+                  return (
+                    <Card
+                      key={slot.id}
+                      className={`flex flex-col gap-3 p-4 ${
+                        isCompleted
+                          ? "border-success/40 bg-success-light/10"
+                          : isOccupied
+                            ? "border-primary/40 bg-primary-light/10"
+                            : "border-border/70"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {slotTeamRoot && (
+                            <Badge variant="primary">
+                              {slotTeamRoot === "CS" ? "💻" : "🤖"} {slotTeamLabel}
+                            </Badge>
+                          )}
+                          {isMissingEvaluator && <Badge variant="warning">⚠️ Aguardando avaliador</Badge>}
+                          {isFallbackMatch && <Badge variant="warning">🔄 Fallback</Badge>}
+                        </div>
+                        <Badge variant={isCompleted ? "success" : isOccupied ? "primary" : "info"}>
+                          {isCompleted ? "Concluída ✅" : isOccupied ? "Agendada ⏳" : "Disponível"}
+                        </Badge>
+                      </div>
+
+                      <div className="space-y-1 text-xs">
+                        <p className="text-text-secondary">
+                          <strong className="text-text-primary">Trainee:</strong>{" "}
+                          {isOccupied ? (
+                            <>
+                              {bookedName}
+                              {bookedApplicant?.team ? ` (${getPseTeamOptionLabel(bookedApplicant.team)})` : ""}
+                            </>
+                          ) : (
+                            <span className="italic">Aguardando escolha de um trainee</span>
+                          )}
+                        </p>
+                        <p className="text-text-secondary">
+                          <strong className="text-text-primary">Avaliador:</strong> {slotInterviewer}
+                          {backupList.length > 0
+                            ? ` • Backup: ${backupList.map((b) => b.name).join(", ")}`
+                            : ""}
+                        </p>
+                        <p className="text-text-secondary">
+                          <strong className="text-text-primary">Sala / Link:</strong>{" "}
+                          {isSlotLocUrl ? (
+                            <a
+                              href={slotLoc}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-primary underline break-all"
+                            >
+                              Abrir videochamada ↗
+                            </a>
+                          ) : (
+                            slotLoc
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2.5">
+                        {isCompleted ? (
+                          <Button
+                            variant="secondary"
+                            className="text-xs !min-h-[34px] !py-1.5 !px-3"
+                            onClick={() => {
+                              setSelectedGridBlock(null);
+                              const app = interviewApplicants.find(
+                                (a) => a.userId === slot.candidateId || a.id === slot.candidateId
+                              );
+                              if (app) setSelectedApplicantForDetails(app);
+                              else setActiveTab("aprovacao");
+                            }}
+                          >
+                            Ver Parecer 🔍
+                          </Button>
+                        ) : isOccupied ? (
+                          <>
+                            {canConductSlot && (
+                              <Button
+                                variant="primary"
+                                className="text-xs !min-h-[34px] !py-1.5 !px-3"
+                                onClick={() => {
+                                  setSelectedGridBlock(null);
+                                  navigate(`/admin/entrevistas/${slot.id}/conduzir`);
+                                }}
+                              >
+                                Conduzir Entrevista ao Vivo ➔
+                              </Button>
+                            )}
+                            {isManager && isMissingEvaluator && (
+                              <Button
+                                variant="secondary"
+                                className="text-xs !min-h-[34px] !py-1.5 !px-3 border border-warning/50"
+                                onClick={() => {
+                                  setSelectedGridBlock(null);
+                                  setAssignEvaluatorSlot(slot);
+                                  setAssignEvaluatorSearch("");
+                                }}
+                              >
+                                👤 Encaixar Avaliador
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {allowedByTeam && !isUserPrimary && (
+                              <Button
+                                variant={isUserBackup ? "secondary" : "ghost"}
+                                className="text-xs !min-h-[34px] !py-1.5 !px-3 border border-primary/30"
+                                onClick={() => handleToggleBackupEvaluator(slot)}
+                              >
+                                {isUserBackup ? "Cancelar Backup" : "🙋 Ser Backup"}
+                              </Button>
+                            )}
+                            {isManager && (
+                              <Button
+                                variant="secondary"
+                                className="text-xs !min-h-[34px] !py-1.5 !px-3 text-danger hover:bg-danger-light"
+                                onClick={() => handleDeleteSlot(slot.id)}
+                              >
+                                Excluir Horário
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })
+              )}
+            </div>
+          );
+        })()}
       </Modal>
 
       {/* Modal de Criação de Entrevista */}
@@ -2321,7 +3668,6 @@ export function ManagerInterviewPage() {
         isOpen={isInterviewModalOpen}
         onClose={() => setIsInterviewModalOpen(false)}
         onCreate={handleCreateInterview}
-        onAutoGenerate={handleAutoGenerateSlots}
         existingSlots={slots}
         rooms={rooms}
         candidates={interviewApplicants.filter(
