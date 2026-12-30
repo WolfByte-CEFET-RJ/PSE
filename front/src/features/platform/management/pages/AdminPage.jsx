@@ -8,7 +8,13 @@ import { PERMISSIONS } from "../../../../app/auth/permissions";
 import { AdminShortcutCard } from "../components/AdminShortcutCard";
 import { PseScheduleCard } from "../components/PseScheduleCard";
 import { SemesterControlCard } from "../components/SemesterControlCard";
-import { TeamContextSelector } from "../../../../components/composed/TeamContextSelector/TeamContextSelector";
+import { Card } from "../../../../components/ui/Card/Card";
+import { Badge } from "../../../../components/ui/Badge/Badge";
+import { Button } from "../../../../components/ui/Button/Button";
+import {
+  GLOBAL_SCOPE,
+  formatEquipeDisplayName,
+} from "../../../../app/services/cargosService";
 
 function TrainingIcon() {
   return (
@@ -117,8 +123,12 @@ const adminSections = [
 
 export function AdminPage() {
   const navigate = useNavigate();
-  const { currentRole, hasPermission } = useAuth();
+  const { currentRole, hasPermission, activeTeamScope, canSwitchTeamScope } = useAuth();
   const isAdmin = currentRole === ROLES.ADMIN;
+  const activeScopeLabel =
+    activeTeamScope === GLOBAL_SCOPE
+      ? "🌐 Visão Global (Todas)"
+      : formatEquipeDisplayName(activeTeamScope);
 
   // Filtra os cards mantendo apenas os que o usuário logado tem permissão para acessar;
   // os demais ficam completamente ocultos na tela.
@@ -143,8 +153,27 @@ export function AdminPage() {
           </div>
         )}
 
-        {/* Seletor / Indicador de Equipe de Trabalho logo na entrada da aba Admin (Etapa 04) */}
-        <TeamContextSelector title="Equipe de Trabalho" />
+        {/* Resumo compacto da visão ativa + atalho para trocar na tela de seleção de sessão */}
+        <Card className="py-3 px-4 border-primary/20 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold uppercase tracking-wider text-text-secondary">
+                Visão ativa:
+              </span>
+              <Badge variant="primary">{activeScopeLabel}</Badge>
+            </div>
+            {canSwitchTeamScope && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="!min-h-[36px] !py-1.5 !px-3 text-xs"
+                onClick={() => navigate("/selecionar-visao")}
+              >
+                🔄 Trocar visão / equipe
+              </Button>
+            )}
+          </div>
+        </Card>
 
         {/* Semestre Global: Admin edita; Gestor e Líder apenas visualizam */}
         <SemesterControlCard />

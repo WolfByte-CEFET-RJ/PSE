@@ -15,7 +15,7 @@
 //     -> Documento minúsculo (~0,6 KB por pessoa).
 // ============================================================================
 
-import { collection, doc, getDoc, getDocs, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { getPreviousSemesterString } from './systemService';
 
@@ -30,6 +30,17 @@ export const PCH_DAYS = [
   { id: 'sex', label: 'Sex' },
   { id: 'sab', label: 'Sáb' },
 ];
+
+// Dias úteis (exigência mínima semanal de PCH)
+export const PCH_WEEKDAYS = ['seg', 'ter', 'qua', 'qui', 'sex'];
+export const PCH_WEEKDAY_SET = new Set(PCH_WEEKDAYS);
+export const PCH_MIN_WEEKDAY_HOURS = 4;
+
+// Modalidades aceitas por bloco horário da PCH
+export const PCH_MODES = {
+  PRESENCIAL: 'presencial',
+  ONLINE: 'online',
+};
 
 // Faixas de 1 hora: 08 (08:00–09:00) até 21 (21:00–22:00) = 14 faixas
 export const PCH_HOURS = Array.from({ length: 14 }, (_, i) => String(8 + i).padStart(2, '0'));
@@ -61,6 +72,28 @@ export function sanitizeSlots(slots = []) {
   return PCH_DAYS.flatMap((d) =>
     PCH_HOURS.map((h) => `${d.id}_${h}`).filter((id) => unique.has(id))
   );
+}
+
+/**
+ * Normaliza o mapa de modalidades por slot ({ [slotId]: 'presencial' | 'online' }),
+ * mantendo apenas slots válidos presentes em `slots` (documentos legados assumem 'presencial').
+ */
+export function sanitizeSlotModes(slots = [], slotModes = {}) {
+  const cleanSlots = sanitizeSlots(slots);
+  const modes = {};
+  const raw = slotModes && typeof slotModes === 'object' ? slotModes : {};
+  for (const id of cleanSlots) {
+    modes[id] = raw[id] === PCH_MODES.ONLINE ? PCH_MODES.ONLINE : PCH_MODES.PRESENCIAL;
+  }
+  return modes;
+}
+
+/** Conta quantos blocos livres caem em dias úteis (Segunda a Sexta). */
+export function countWeekdayHours(slots = []) {
+  return sanitizeSlots(slots).filter((slotId) => {
+    const dayId = slotId.split('_')[0];
+    return PCH_WEEKDAY_SET.has(dayId);
+  }).length;
 }
 
 /** Monta o ID determinístico do documento: "uid123_2026.2" */
@@ -102,41 +135,88 @@ export async function saveUserPch({
   tipoUsuario,
   equipes = [],
   slots = [],
+  slotModes = {},
   applicationId = null,
 }) {
   if (!userId || !semestre) {
     throw new Error('Usuário ou semestre não informado para salvar o PCH.');
   }
 
+  const cleanSemestre = String(semestre).trim();
   const cleanSlots = sanitizeSlots(slots);
+  const cleanSlotModes = sanitizeSlotModes(cleanSlots, slotModes);
   const totalHorasLivres = cleanSlots.length;
-  const batch = writeBatch(db);
+  const weekdayHours = countWeekdayHours(cleanSlots);
 
-  batch.set(doc(db, PCH_COLLECTION, buildPchDocId(userId, semestre)), {
-    userId,
-    semestre,
-    tipoUsuario: tipoUsuario === 'trainee' ? 'trainee' : 'membro',
-    equipes: Array.isArray(equipes) ? equipes : [],
-    slots: cleanSlots,
-    totalHorasLivres,
-    atualizadoEm: serverTimestamp(),
-  });
-
-  batch.update(doc(db, 'users', userId), {
-    ultimoPchSemestre: semestre,
-    pchTotalHoras: totalHorasLivres,
-  });
-
-  if (applicationId) {
-    batch.update(doc(db, 'applications', applicationId), {
-      pchSlots: cleanSlots,
-      pchTotalHoras: totalHorasLivres,
-      pchAtualizadoEm: serverTimestamp(),
-    });
+  if (weekdayHours < PCH_MIN_WEEKDAY_HOURS) {
+    const err = new Error(
+      `Marque pelo menos ${PCH_MIN_WEEKDAY_HOURS} horas livres em dias úteis (Segunda a Sexta). Atual: ${weekdayHours}h.`
+    );
+    err.code = 'pch/min-weekday-hours';
+    throw err;
   }
 
-  await batch.commit();
-  return { slots: cleanSlots, totalHorasLivres };
+  let currentStep = 'pch_disponibilidades';
+  try {
+    // 1. Grade completa em /pch_disponibilidades/{uid}_{semestre}
+    await setDoc(doc(db, PCH_COLLECTION, buildPchDocId(userId, cleanSemestre)), {
+      userId,
+      semestre: cleanSemestre,
+      tipoUsuario: tipoUsuario === 'trainee' ? 'trainee' : 'membro',
+      equipes: Array.isArray(equipes) ? equipes : [],
+      slots: cleanSlots,
+      slotModes: cleanSlotModes,
+      totalHorasLivres,
+      atualizadoEm: serverTimestamp(),
+    });
+
+    // 2. Resumo enxuto em /users/{uid}
+    currentStep = 'users';
+    await updateDoc(doc(db, 'users', userId), {
+      ultimoPchSemestre: cleanSemestre,
+      pchTotalHoras: totalHorasLivres,
+    });
+
+    // 3. Cópia na inscrição (só Trainee) para o Mapa de Calor / Smart Matching
+    if (applicationId) {
+      currentStep = 'applications';
+      await updateDoc(doc(db, 'applications', applicationId), {
+        pchSlots: cleanSlots,
+        pchSlotModes: cleanSlotModes,
+        pchTotalHoras: totalHorasLivres,
+        pchAtualizadoEm: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      err.failedStep = currentStep;
+    }
+    throw err;
+  }
+
+  return { slots: cleanSlots, slotModes: cleanSlotModes, totalHorasLivres, weekdayHours };
+}
+
+/**
+ * [ETAPA 06] Lista todos os PCHs de um semestre/edição em UMA única consulta.
+ * Retorna tanto os slots quanto o mapa de modalidades por usuário ({ slotsByUser, modesByUser }).
+ */
+export async function listPchWithModesBySemester(semestre) {
+  if (!semestre) return { slotsByUser: {}, modesByUser: {} };
+  const snap = await getDocs(
+    query(collection(db, PCH_COLLECTION), where('semestre', '==', String(semestre)))
+  );
+  const slotsByUser = {};
+  const modesByUser = {};
+  snap.forEach((d) => {
+    const data = d.data();
+    if (data?.userId) {
+      const cleanSlots = sanitizeSlots(data.slots);
+      slotsByUser[data.userId] = cleanSlots;
+      modesByUser[data.userId] = sanitizeSlotModes(cleanSlots, data.slotModes);
+    }
+  });
+  return { slotsByUser, modesByUser };
 }
 
 /**
@@ -145,16 +225,8 @@ export async function saveUserPch({
  * Pelo firestore.rules, apenas a Banca (isBanca) pode listar esta coleção.
  */
 export async function listPchBySemester(semestre) {
-  if (!semestre) return {};
-  const snap = await getDocs(
-    query(collection(db, PCH_COLLECTION), where('semestre', '==', String(semestre)))
-  );
-  const map = {};
-  snap.forEach((d) => {
-    const data = d.data();
-    if (data?.userId) map[data.userId] = sanitizeSlots(data.slots);
-  });
-  return map;
+  const { slotsByUser } = await listPchWithModesBySemester(semestre);
+  return slotsByUser;
 }
 
 const JS_WEEKDAY_TO_PCH = {

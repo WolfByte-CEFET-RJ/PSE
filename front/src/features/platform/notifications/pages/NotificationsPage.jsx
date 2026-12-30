@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader"
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation"
 import { navigationItems } from "../../../../app/config/navigation"
@@ -6,10 +7,14 @@ import { NotificationCard } from "../../../../components/composed/NotificationCa
 import { Button } from "../../../../components/ui/Button/Button"
 import { useAuth } from "../../../../app/auth/AuthContext"
 import { ROLES } from "../../../../app/auth/roles"
-import { getUserNotifications } from "../../../../app/services/notificationService";
+import {
+  getPendingRescheduleNotifications,
+  getUserNotifications,
+} from "../../../../app/services/notificationService";
 
 export function NotificationsPage() {
-  const { currentRole, user } = useAuth();
+  const navigate = useNavigate();
+  const { currentRole, user, activePse } = useAuth();
   const [notifications, setNotifications] = useState([]);
   const isAdmin = currentRole === ROLES.ADMIN || currentRole === ROLES.GESTOR;
 
@@ -20,21 +25,44 @@ export function NotificationsPage() {
     }
 
     let active = true;
-    getUserNotifications(user.id)
-      .then((items) => {
+    const loadNotifications = async () => {
+      try {
+        const [personalItems, rescheduleItems] = await Promise.all([
+          getUserNotifications(user.id),
+          isAdmin
+            ? getPendingRescheduleNotifications(activePse?.edition).catch(() => [])
+            : Promise.resolve([]),
+        ]);
         if (!active) return;
-        setNotifications(items.map((item) => ({
-          ...item,
-          date: item.createdAt?.toDate?.().toLocaleString("pt-BR") ?? "Agora",
-          actions: null,
-        })));
-      })
-      .catch((_error) => {
-        // console.error("Não foi possível carregar suas notificações.", _error);
-      });
 
+        const merged = [...rescheduleItems, ...personalItems].sort(
+          (left, right) => (right.createdAt?.toMillis?.() ?? 0) - (left.createdAt?.toMillis?.() ?? 0)
+        );
+
+        setNotifications(
+          merged.map((item) => ({
+            ...item,
+            date: item.createdAt?.toDate?.().toLocaleString("pt-BR") ?? "Agora",
+            actions: item.targetRoute ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className="text-xs !min-h-[36px] !py-1.5 !px-3"
+                onClick={() => navigate(item.targetRoute, { state: item.targetState })}
+              >
+                Analisar remarcação ➔
+              </Button>
+            ) : null,
+          }))
+        );
+      } catch (_error) {
+        // Falha transitória ao carregar notificações
+      }
+    };
+
+    loadNotifications();
     return () => { active = false; };
-  }, [user?.id]);
+  }, [user?.id, isAdmin, activePse?.edition, navigate]);
 
   // Contagem de não lidas para exibir no header
   const unreadCount = notifications.filter((n) => !n.isRead).length;

@@ -68,6 +68,7 @@ export function TraineeDynamicPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [slotToConfirm, setSlotToConfirm] = useState(null);
+  const [bookingLoading, setBookingLoading] = useState(false);
   const [candidateStatus, setCandidateStatus] = useState(null);
   const [pastAbsences, setPastAbsences] = useState([]);
 
@@ -138,12 +139,13 @@ export function TraineeDynamicPage() {
               // Em caso de falha de conexão, mantém fallback
             }
 
-            const maxLimit = session.maxVagas || session.availableSeats || 10;
+            const maxLimit = Number(session.maxLimit ?? session.maxVagas ?? session.availableSeats ?? 10);
             const vagasRestantes = Math.max(0, maxLimit - enrolledCount);
             const isEsgotado = enrolledCount >= maxLimit;
 
             return {
               ...session,
+              maxLimit,
               maxVagas: maxLimit,
               enrolledCount,
               vagasRestantes,
@@ -206,85 +208,109 @@ export function TraineeDynamicPage() {
   };
 
   const handleConfirmBooking = async () => {
-    if (slotToConfirm) {
-      // DIDÁTICO: Trava de segurança para impedir confirmação se as vagas acabaram
-      if (slotToConfirm.isEsgotado) {
-        alert("Desculpe, as vagas para esta dinâmica foram preenchidas.");
-        setConfirmModalOpen(false);
-        setSlotToConfirm(null);
+    if (!slotToConfirm || bookingLoading) return;
+
+    // DIDÁTICO: Trava de segurança para impedir confirmação se as vagas acabaram
+    if (slotToConfirm.isEsgotado) {
+      alert("Desculpe, as vagas para esta dinâmica foram preenchidas.");
+      setConfirmModalOpen(false);
+      setSlotToConfirm(null);
+      return;
+    }
+
+    setBookingLoading(true);
+    try {
+      // DIDÁTICO: Verifica no banco em tempo real se ainda há vagas na sessão antes de confirmar
+      const attQ = query(
+        collection(db, `dynamic_sessions/${slotToConfirm.id}/attendance`),
+        where('tipo', '==', 'trainee')
+      );
+      const attSnap = await getDocs(attQ);
+      const activeDocs = attSnap.docs.filter((d) => d.data().statusRemarcacao !== 'remarcado');
+
+      // Se o trainee já possui inscrição ativa neste horário, apenas sincroniza a tela
+      // (evita chamar setDoc de novo, o que viraria UPDATE e daria permission-denied nas regras)
+      const myExistingActiveDoc = activeDocs.find((d) => (d.data().userId || d.id) === user.id);
+      if (myExistingActiveDoc) {
+        setConfirmedSlotId(slotToConfirm.id);
+        setUserAttendance(myExistingActiveDoc.data());
+        setBookingStatus("confirmado");
+        setSessions((prev) =>
+          prev.map((s) => {
+            if (s.id !== slotToConfirm.id) return s;
+            const maxLimit = s.maxVagas || s.availableSeats || 10;
+            const enrolledCount = activeDocs.length;
+            const vagasRestantes = Math.max(0, maxLimit - enrolledCount);
+            return { ...s, enrolledCount, vagasRestantes, isEsgotado: vagasRestantes === 0 };
+          })
+        );
         return;
       }
 
-      try {
-        // DIDÁTICO: Verifica no banco em tempo real se ainda há vagas na sessão antes de confirmar
-        const attQ = query(
-          collection(db, `dynamic_sessions/${slotToConfirm.id}/attendance`),
-          where('tipo', '==', 'trainee')
-        );
-        const attSnap = await getDocs(attQ);
-        const currentEnrolled = attSnap.docs.filter(
-          (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== user.id
-        ).length;
-        const maxLimit = slotToConfirm.maxVagas || slotToConfirm.availableSeats || 10;
+      const currentEnrolled = activeDocs.length;
+      const maxLimit = Number(slotToConfirm.maxLimit ?? slotToConfirm.maxVagas ?? slotToConfirm.availableSeats ?? 10);
 
-        if (currentEnrolled >= maxLimit) {
-          alert("As vagas desta sessão acabaram de ser preenchidas por outros candidatos! Escolha outro horário.");
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === slotToConfirm.id
-                ? { ...s, enrolledCount: currentEnrolled, vagasRestantes: 0, isEsgotado: true }
-                : s
-            )
-          );
-          setConfirmModalOpen(false);
-          setSlotToConfirm(null);
-          return;
-        }
-
-        const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.id);
-        await setDoc(attRef, {
-          userId: user.id,
-          tipo: "trainee",
-          presente: false,
-          registradoEm: serverTimestamp()
-        });
-
-        // Também incrementa inscritosCount (wrapped em try/catch para evitar FirebaseError de permission)
-        try {
-          const sessionRef = doc(db, 'dynamic_sessions', slotToConfirm.id);
-          const newCount = (slotToConfirm.inscritosCount || 0) + 1;
-          await updateDoc(sessionRef, { inscritosCount: newCount });
-        } catch (updateErr) {
-          // console.warn("Sem permissão para atualizar inscritosCount. O gestor poderá recalcular se necessário.", updateErr);
-        }
-
-        // DIDÁTICO: Atualiza o estado local imediatamente com o novo número de vagas
+      if (currentEnrolled >= maxLimit) {
+        alert("As vagas desta sessão acabaram de ser preenchidas por outros candidatos! Escolha outro horário.");
         setSessions((prev) =>
-          prev.map((s) => {
-            if (s.id === slotToConfirm.id) {
-              const newEnrolled = (s.enrolledCount || 0) + 1;
-              const newVagasRestantes = Math.max(0, (s.maxVagas || 10) - newEnrolled);
-              return {
-                ...s,
-                enrolledCount: newEnrolled,
-                vagasRestantes: newVagasRestantes,
-                isEsgotado: newVagasRestantes === 0,
-              };
-            }
-            return s;
-          })
+          prev.map((s) =>
+            s.id === slotToConfirm.id
+              ? { ...s, enrolledCount: currentEnrolled, vagasRestantes: 0, isEsgotado: true }
+              : s
+          )
         );
-
-        setConfirmedSlotId(slotToConfirm.id);
-        setUserAttendance({ userId: user.id, tipo: "trainee", presente: false });
-        setBookingStatus("confirmado");
-      } catch (e) {
-        // console.error(e);
-        alert("Erro ao confirmar presença.");
+        return;
       }
+
+      const attRef = doc(db, `dynamic_sessions/${slotToConfirm.id}/attendance`, user.id);
+      await setDoc(attRef, {
+        userId: user.id,
+        tipo: "trainee",
+        presente: false,
+        registradoEm: serverTimestamp()
+      });
+
+      // Também incrementa inscritosCount (wrapped em try/catch para evitar FirebaseError de permission)
+      try {
+        const sessionRef = doc(db, 'dynamic_sessions', slotToConfirm.id);
+        const newCount = (slotToConfirm.inscritosCount || 0) + 1;
+        await updateDoc(sessionRef, { inscritosCount: newCount });
+      } catch (_updateErr) {
+        // Sem permissão para atualizar inscritosCount; o gestor recalcula pela subcoleção attendance.
+      }
+
+      // DIDÁTICO: Atualiza o estado local imediatamente com o novo número de vagas
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id === slotToConfirm.id) {
+            const newEnrolled = currentEnrolled + 1;
+            const sMax = Number(s.maxLimit ?? s.maxVagas ?? s.availableSeats ?? 10);
+            const newVagasRestantes = Math.max(0, sMax - newEnrolled);
+            return {
+              ...s,
+              enrolledCount: newEnrolled,
+              vagasRestantes: newVagasRestantes,
+              isEsgotado: newVagasRestantes === 0,
+            };
+          }
+          return s;
+        })
+      );
+
+      setConfirmedSlotId(slotToConfirm.id);
+      setUserAttendance({ userId: user.id, tipo: "trainee", presente: false });
+      setBookingStatus("confirmado");
+    } catch (e) {
+      console.error("[TraineeDynamic] Erro ao confirmar presença:", e);
+      const detalhe = e?.code === "permission-denied"
+        ? "Sem permissão para registrar sua presença nesta sessão. Atualize a página e tente novamente."
+        : "Erro ao confirmar presença. Verifique sua conexão e tente novamente.";
+      alert(detalhe);
+    } finally {
+      setBookingLoading(false);
+      setConfirmModalOpen(false);
+      setSlotToConfirm(null);
     }
-    setConfirmModalOpen(false);
-    setSlotToConfirm(null);
   };
 
   const handleDismissRejection = async () => {
@@ -323,7 +349,7 @@ export function TraineeDynamicPage() {
       const targetEnrolled = targetAttSnap.docs.filter(
         (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== user.id
       ).length;
-      const targetMax = newSlot.maxVagas || newSlot.availableSeats || 10;
+      const targetMax = Number(newSlot.maxLimit ?? newSlot.maxVagas ?? newSlot.availableSeats ?? 10);
 
       if (targetEnrolled >= targetMax) {
         alert("As vagas do horário selecionado acabaram de ser preenchidas por outros candidatos. Por favor, escolha outro horário.");
@@ -701,6 +727,7 @@ export function TraineeDynamicPage() {
               <Button
                 variant="ghost"
                 className="flex-1"
+                disabled={bookingLoading}
                 onClick={() => setConfirmModalOpen(false)}
               >
                 Cancelar
@@ -708,9 +735,10 @@ export function TraineeDynamicPage() {
               <Button
                 variant="primary"
                 className="flex-1"
+                disabled={bookingLoading}
                 onClick={handleConfirmBooking}
               >
-                Sim, confirmar
+                {bookingLoading ? "Confirmando..." : "Sim, confirmar"}
               </Button>
             </div>
           }

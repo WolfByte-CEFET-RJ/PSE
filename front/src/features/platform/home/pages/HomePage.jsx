@@ -96,12 +96,13 @@ function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { user, activePse, activeSemester, isPchOutdated } = useAuth();
+  const { user, activePse, activeSemester, isPchOutdated, isHealthFormOutdated } = useAuth();
   const [activeFilter, setActiveFilter] = useState("all");
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [latestApp, setLatestApp] = useState(null);
   const [fetchError, setFetchError] = useState(false); // Diferencia erro de conexão de "sem inscrição"
+  const [interviewAlertStats, setInterviewAlertStats] = useState(null);
 
   const memberEligibility = user?.role === 'membro'
     ? getEvaluatorEligibilityDetails(user?.semestreIngresso, activeSemester, user?.role)
@@ -263,6 +264,54 @@ export function HomePage() {
     fetchProgress();
   }, [user?.id, user?.role, user?.pseStatus, user?.isEvaluatorEligible, activePse]);
 
+  useEffect(() => {
+    let active = true;
+    const isStaff = user?.role === 'admin' || user?.role === 'gestor';
+    if (!isStaff || !activePse?.edition || activePse.activeStageId !== 'entrevista') {
+      setInterviewAlertStats(null);
+      return;
+    }
+
+    const loadInterviewStats = async () => {
+      try {
+        const [appsSnap, slotsSnap, reschedSnap] = await Promise.all([
+          getDocs(query(collection(db, 'applications'), where('edition', '==', activePse.edition))),
+          getDocs(query(collection(db, 'interview_slots'), where('edition', '==', String(activePse.edition)))),
+          getDocs(query(collection(db, 'reschedule_requests'), where('edition', '==', String(activePse.edition)))),
+        ]);
+        if (!active) return;
+
+        const interviewCandidates = appsSnap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter(
+            (a) =>
+              a.etapaAtual === 'entrevista' &&
+              !['reprovado', 'desistiu'].includes(a.status)
+          );
+        const bookedIds = new Set(
+          slotsSnap.docs.map((d) => d.data()?.candidateId).filter(Boolean)
+        );
+        const agendados = interviewCandidates.filter(
+          (a) => bookedIds.has(a.userId) || bookedIds.has(a.id)
+        ).length;
+        const naoAgendados = Math.max(0, interviewCandidates.length - agendados);
+        const pedidosMudanca = reschedSnap.docs.filter((d) => {
+          const r = d.data();
+          return r?.stageType === 'interview' && r?.status === 'pendente';
+        }).length;
+
+        setInterviewAlertStats({ agendados, naoAgendados, pedidosMudanca });
+      } catch (_err) {
+        if (active) setInterviewAlertStats(null);
+      }
+    };
+
+    loadInterviewStats();
+    return () => {
+      active = false;
+    };
+  }, [user?.role, activePse?.edition, activePse?.activeStageId]);
+
   const initials = (user?.name ?? user?.nome ?? 'U')
     .split(' ')
     .filter(Boolean)
@@ -275,6 +324,22 @@ export function HomePage() {
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 py-6 md:px-8">
         <DashboardHeader title="Home" initials={initials} />
+
+        {interviewAlertStats && (
+          <div className="rounded-2xl border-2 border-error bg-error-light/60 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <p className="text-xs sm:text-sm font-bold text-error leading-snug">
+              🚨 {interviewAlertStats.agendados} trainee(s) foram agendados, {interviewAlertStats.naoAgendados} ainda não foram e {interviewAlertStats.pedidosMudanca} pediram mudança de horário.
+            </p>
+            <Button
+              type="button"
+              variant="danger"
+              className="shrink-0 !min-h-[36px] !py-1.5 !px-3.5 text-xs"
+              onClick={() => navigate('/admin/entrevistas')}
+            >
+              Gerenciar Entrevistas ➔
+            </Button>
+          </div>
+        )}
 
         {activePse && (
           <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between shadow-xs mt-1 mb-2">
@@ -318,6 +383,26 @@ export function HomePage() {
               }
             >
               {user?.role === 'trainee' ? '🗓️ Preencher Horários ➔' : '🗓️ Atualizar Meu PCH ➔'}
+            </Button>
+          </div>
+        )}
+
+        {/* Lembrete discreto de atualização anual do Formulário de Saúde (apenas membros) */}
+        {isHealthFormOutdated && (
+          <div className="rounded-xl border border-border/80 bg-surface px-4 py-2.5 flex items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-base shrink-0">🩺</span>
+              <p className="text-xs text-text-secondary truncate">
+                <strong className="text-text-primary">Formulário de Saúde ({new Date().getFullYear()}):</strong> atualização anual pendente.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="shrink-0 !min-h-[32px] !px-3 !py-1 text-xs"
+              onClick={() => navigate('/perfil/saude')}
+            >
+              Preencher ➔
             </Button>
           </div>
         )}

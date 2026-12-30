@@ -19,6 +19,8 @@ import { extractTeamsFromCargos, sanitizeCargoLinks } from './userService';
 import { resolveInitialTraineeCargo } from '../config/pseTeams';
 import { buildPchDocId, sanitizeSlots } from './pchService';
 import { getDefaultSemesterFromDate, parseSemesterString } from './systemService';
+import { buildEditionFilters } from './pseService';
+import { getPseTeamOptionLabel } from '../config/pseTeams';
 
 const APPS_COL = 'applications';
 const USERS_COL = 'users';
@@ -183,6 +185,81 @@ function resolvePromotedMemberCargo(catalogCargos = [], equipeDesejada) {
   };
 }
 
+const STAGE_ORDER = ['inscricao', 'dinamica', 'entrevista', 'case'];
+const STAGE_LABELS = {
+  inscricao: '1. Inscrição',
+  dinamica: '2. Dinâmica em grupo',
+  entrevista: '3. Entrevista',
+  case: '4. Case',
+};
+
+/**
+ * Monta o resumo consolidado (métricas, equipes e funil) a partir de inscrições
+ * ou registros de `pseHistory` para arquivar em `pse_editions/{id}` antes da limpeza LGPD.
+ */
+export function buildEditionSummaryFromEntries(entries = []) {
+  const totalInscritos = entries.length;
+  let totalAprovados = 0;
+  let totalReprovados = 0;
+  let totalDesistentes = 0;
+  const teamsSet = new Set();
+
+  entries.forEach((entry) => {
+    const status = String(entry.status ?? '').toLowerCase();
+    const lastStage = entry.lastStage ?? entry.etapaAtual ?? 'inscricao';
+    if (status === 'aprovado' && lastStage === 'case') totalAprovados += 1;
+    else if (status === 'reprovado') totalReprovados += 1;
+    else if (status === 'desistiu') totalDesistentes += 1;
+
+    const rawTeam = entry.team ?? entry.equipeDesejada;
+    if (rawTeam && rawTeam !== '---') {
+      teamsSet.add(getPseTeamOptionLabel(rawTeam));
+    }
+  });
+
+  const funnel = STAGE_ORDER.map((stageKey, idx) => {
+    const reached = entries.filter((entry) => {
+      const stageIdx = STAGE_ORDER.indexOf(entry.lastStage ?? entry.etapaAtual ?? 'inscricao');
+      return stageIdx >= idx;
+    });
+    const total = reached.length;
+    const reprovados = reached.filter(
+      (entry) =>
+        (entry.lastStage ?? entry.etapaAtual ?? 'inscricao') === stageKey &&
+        String(entry.status ?? '').toLowerCase() === 'reprovado'
+    ).length;
+    const desistentes = reached.filter(
+      (entry) =>
+        (entry.lastStage ?? entry.etapaAtual ?? 'inscricao') === stageKey &&
+        String(entry.status ?? '').toLowerCase() === 'desistiu'
+    ).length;
+    const retidos = reached.filter((entry) => {
+      const stageIdx = STAGE_ORDER.indexOf(entry.lastStage ?? entry.etapaAtual ?? 'inscricao');
+      if (stageIdx > idx) return true;
+      return stageKey === 'case' && String(entry.status ?? '').toLowerCase() === 'aprovado';
+    }).length;
+    const pct = total > 0 ? `${((retidos / total) * 100).toFixed(1)}%` : '0%';
+
+    return {
+      etapa: STAGE_LABELS[stageKey],
+      total,
+      retidos,
+      reprovados,
+      desistentes,
+      pct,
+    };
+  });
+
+  return {
+    totalInscritos,
+    totalAprovados,
+    totalReprovados,
+    totalDesistentes,
+    equipesParticipantes: Array.from(teamsSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    funnel,
+  };
+}
+
 /**
  * [ETAPA 07] Fecha o PSE, realiza a posse completa dos aprovados no Case,
  * grava o histórico enxuto (`pseHistory`) e executa a limpeza LGPD de coleções temporárias.
@@ -198,18 +275,27 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   const catalog = await getCargosCatalog();
   const catalogCargos = catalog?.cargos ?? [];
 
-  const editionStr = String(edition);
+  const editionFilters = buildEditionFilters(edition);
+  const editionFiltersSet = new Set(editionFilters.map((v) => String(v).trim()));
   const operations = [];
   const closedCandidateIds = new Set();
   const closedSlotIds = new Set();
+  const summaryEntries = [];
   let promotedCount = 0;
   let blockedCount = 0;
 
   // 1. Posse de aprovados / bloqueio de reprovados + histórico enxuto em /users
-  const appsSnap = await getDocs(query(collection(db, APPS_COL), where('edition', '==', edition)));
+  const appsSnap = await getDocs(
+    query(collection(db, APPS_COL), where('edition', 'in', editionFilters))
+  );
 
   for (const applicationDoc of appsSnap.docs) {
     const appData = applicationDoc.data();
+    summaryEntries.push({
+      status: appData.status,
+      lastStage: appData.etapaAtual,
+      team: appData.equipeDesejada,
+    });
     if (appData.userId) closedCandidateIds.add(appData.userId);
     closedCandidateIds.add(applicationDoc.id);
 
@@ -285,15 +371,15 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
     operations.push({ type: 'delete', ref: applicationDoc.ref });
   }
 
-  // 2. Limpar Avaliações da Dinâmica em Grupo
+  // 2. Limpar Avaliações da Dinâmica em Grupo (edição normalizada: string 4 dígitos, 2 dígitos e legado)
   const dynEvalSnap = await getDocs(
-    query(collection(db, 'dynamic_evaluations'), where('edition', '==', edition))
+    query(collection(db, 'dynamic_evaluations'), where('edition', 'in', editionFilters))
   );
   dynEvalSnap.forEach((d) => operations.push({ type: 'delete', ref: d.ref }));
 
   // 3. Limpar Sessões de Dinâmica e Subcoleções (groups / attendance)
   const dynSessSnap = await getDocs(
-    query(collection(db, 'dynamic_sessions'), where('edition', '==', edition))
+    query(collection(db, 'dynamic_sessions'), where('edition', 'in', editionFilters))
   );
   for (const sessionDoc of dynSessSnap.docs) {
     const groupsSnap = await getDocs(collection(db, `dynamic_sessions/${sessionDoc.id}/groups`));
@@ -306,7 +392,6 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   }
 
   // 4. Limpar Slots de Entrevista e links privados (/private/access)
-  const editionFilters = Array.from(new Set([edition, editionStr]));
   const intSessSnap = await getDocs(
     query(collection(db, 'interview_slots'), where('edition', 'in', editionFilters))
   );
@@ -326,7 +411,7 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
   intEvalSnap.forEach((d) => {
     const ev = d.data();
     if (
-      String(ev.edition ?? '') === editionStr ||
+      editionFiltersSet.has(String(ev.edition ?? '').trim()) ||
       (ev.slotId && closedSlotIds.has(ev.slotId)) ||
       (ev.candidateId && closedCandidateIds.has(ev.candidateId))
     ) {
@@ -341,5 +426,6 @@ export async function fecharPSE(edition, { activeSemester = '' } = {}) {
     blockedCount,
     cleanedCount: operations.length,
     semestreIngresso,
+    summary: buildEditionSummaryFromEntries(summaryEntries),
   };
 }

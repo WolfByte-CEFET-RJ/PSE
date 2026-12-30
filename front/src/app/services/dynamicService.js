@@ -76,10 +76,20 @@ export async function getAttendance(sessionId) {
 // --- Avaliações ---
 
 export async function createEvaluation(data) {
-  return await addDoc(collection(db, EVALUATIONS_COL), {
-    ...data,
-    avaliadoEm: serverTimestamp()
-  });
+  if (!data?.sessionId || !data?.candidateId || !data?.avaliadoPor) {
+    throw new Error('sessionId, candidateId e avaliadoPor são obrigatórios para salvar avaliação.');
+  }
+  const evalId = `${data.sessionId}_${data.candidateId}_${data.avaliadoPor}`;
+  const evalRef = doc(db, EVALUATIONS_COL, evalId);
+  await setDoc(
+    evalRef,
+    {
+      ...data,
+      avaliadoEm: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return evalRef;
 }
 
 export async function getEvaluationsBySession(sessionId) {

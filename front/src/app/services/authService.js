@@ -36,6 +36,7 @@ import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 // Importa os 2 serviços que configuramos no firebase.js
 import { auth, db, storage } from './firebase';
 import { resolveInitialTraineeCargo } from '../config/pseTeams';
+import { normalizarMatricula } from '../config/cursosCefet';
 
 // ─────────────────────────────────────────────────────────────
 // FUNÇÃO 1: cadastrarUsuario
@@ -52,9 +53,10 @@ export async function cadastrarUsuario(dados) {
   // DIDÁTICO [ETAPA 3.1]: Resolve a equipe-mãe ('CS' ou 'RAS'), a subequipe ('IA', 'Combate', etc.)
   // e o cargo inicial de Trainee ('CS-TEC-GER-TRA' ou 'RAS-TEC-GER-TRA') a partir da opção escolhida.
   const vinculoTrainee = resolveInitialTraineeCargo(dados.team);
+  const matriculaNormalizada = normalizarMatricula(dados.matricula);
 
   // Passo 1: Verifica se a matrícula já está em uso na Tabela Espelho.
-  const matriculaRef = doc(db, 'public_matriculas', dados.matricula);
+  const matriculaRef = doc(db, 'public_matriculas', matriculaNormalizada);
   const matriculaSnap = await getDoc(matriculaRef);
 
   let isReenrollment = false;
@@ -109,7 +111,7 @@ export async function cadastrarUsuario(dados) {
     await setDoc(doc(db, 'users', uid), {
       nome: dados.name,
       email: dados.email,
-      matricula: dados.matricula,
+      matricula: matriculaNormalizada,
       telefone: dados.telefone,
       equipes: [vinculoTrainee.equipe],
       cargosAtivos: [vinculoTrainee.cargoItem],
@@ -151,7 +153,7 @@ export async function cadastrarUsuario(dados) {
 
   // Passo 6: Registra a matrícula na tabela espelho para evitar cadastros duplicados.
   // DIDÁTICO [OPÇÃO A]: Registra apenas a flag de ocupação, eliminando o vazamento do UID
-  await setDoc(doc(db, 'public_matriculas', dados.matricula), {
+  await setDoc(doc(db, 'public_matriculas', matriculaNormalizada), {
     emUso: true,
     criadoEm: serverTimestamp()
   });

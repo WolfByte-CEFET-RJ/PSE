@@ -16,6 +16,136 @@ import { db } from './firebase';
 const SLOTS_COL = 'interview_slots';
 const EVALUATIONS_COL = 'interview_evaluations';
 const TEMPLATES_COL = 'interview_templates';
+const ROOMS_COL = 'interview_rooms';
+
+export const DEFAULT_INTERVIEW_ROOM = 'Sala do Ramo / Sala do IEEE';
+export const MAX_INTERVIEWS_PER_ROOM_SLOT = 3;
+export const MAX_SLOTS_PER_EVALUATOR = 3;
+
+export function isDefaultInterviewRoom(roomName) {
+  const clean = String(roomName ?? '').trim().toLowerCase();
+  if (!clean) return true;
+  return (
+    clean.includes('sala do ramo') ||
+    clean.includes('sala do ieee') ||
+    clean === 'ieee'
+  );
+}
+
+/** Verifica se uma data (YYYY-MM-DD ou DD/MM/YYYY) cai em um sábado (getDay() === 6). */
+export function isSaturdayDate(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return false;
+  const trimmed = dateStr.trim();
+  let dt = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split('-').map(Number);
+    dt = new Date(y, m - 1, d);
+  } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('/').map(Number);
+    dt = new Date(y, m - 1, d);
+  }
+  return Boolean(dt && !Number.isNaN(dt.getTime()) && dt.getDay() === 6);
+}
+
+function normalizeDateKey(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const trimmed = dateStr.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const br = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (br) {
+    return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+  }
+  return trimmed;
+}
+
+function parseMinutes(hhmm) {
+  if (!hhmm || typeof hhmm !== 'string') return null;
+  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function extractSlotTimes(slot) {
+  let start = slot?.horaInicio;
+  let end = slot?.horaFim;
+  if ((!start || !end) && typeof slot?.time === 'string') {
+    const parts = slot.time.split(/\s*-\s*/);
+    start = start || parts[0];
+    end = end || parts[1];
+  }
+  return { startMin: parseMinutes(start), endMin: parseMinutes(end) };
+}
+
+export function timesOverlap(startA, endA, startB, endB) {
+  const sA = typeof startA === 'number' ? startA : parseMinutes(startA);
+  const eA = typeof endA === 'number' ? endA : parseMinutes(endA);
+  const sB = typeof startB === 'number' ? startB : parseMinutes(startB);
+  const eB = typeof endB === 'number' ? endB : parseMinutes(endB);
+  if (sA === null || eA === null || sB === null || eB === null) return false;
+  return sA < eB && eA > sB;
+}
+
+export function getSlotAssignedEvaluatorIds(slot) {
+  const ids = new Set();
+  if (Array.isArray(slot?.interviewerIds)) {
+    slot.interviewerIds.filter(Boolean).forEach((id) => ids.add(id));
+  }
+  if (slot?.interviewerId) ids.add(slot.interviewerId);
+  if (slot?.interviewer2Id) ids.add(slot.interviewer2Id);
+  if (slot?.entrevistadorId) ids.add(slot.entrevistadorId);
+  return Array.from(ids);
+}
+
+/** Conta quantos horários de entrevista um avaliador já possui na edição. */
+export function getEvaluatorSlotCount(slots = [], evaluatorId, excludeSlotId = null) {
+  if (!evaluatorId) return 0;
+  return slots.filter(
+    (s) => s.id !== excludeSlotId && getSlotAssignedEvaluatorIds(s).includes(evaluatorId)
+  ).length;
+}
+
+/** Verifica se o avaliador já tem outra entrevista sobreposta na mesma data. */
+export function hasEvaluatorTimeConflict(
+  slots = [],
+  dateStr,
+  horaInicio,
+  horaFim,
+  evaluatorId,
+  excludeSlotId = null
+) {
+  if (!evaluatorId || !dateStr || !horaInicio || !horaFim) return false;
+  const targetDate = normalizeDateKey(dateStr);
+  return slots.some((s) => {
+    if (s.id === excludeSlotId) return false;
+    if (!getSlotAssignedEvaluatorIds(s).includes(evaluatorId)) return false;
+    if (normalizeDateKey(s.dateIso || s.data || s.date) !== targetDate) return false;
+    const { startMin, endMin } = extractSlotTimes(s);
+    return timesOverlap(horaInicio, horaFim, startMin, endMin);
+  });
+}
+
+/** Conta quantas entrevistas presenciais já estão na mesma sala no mesmo dia e intervalo. */
+export function getRoomSlotOverlapCount(
+  slots = [],
+  dateStr,
+  horaInicio,
+  horaFim,
+  roomName,
+  excludeSlotId = null
+) {
+  if (!dateStr || !horaInicio || !horaFim || !roomName) return 0;
+  const targetDate = normalizeDateKey(dateStr);
+  const targetRoom = String(roomName).trim().toLowerCase();
+  return slots.filter((s) => {
+    if (s.id === excludeSlotId) return false;
+    if (isOnlineInterviewSlot(s.local || s.location, s.mode)) return false;
+    if (normalizeDateKey(s.dateIso || s.data || s.date) !== targetDate) return false;
+    const slotRoom = String(s.roomName || s.local || s.location || '').trim().toLowerCase();
+    if (slotRoom !== targetRoom) return false;
+    const { startMin, endMin } = extractSlotTimes(s);
+    return timesOverlap(horaInicio, horaFim, startMin, endMin);
+  }).length;
+}
 
 // --- Slots de Entrevista ---
 
@@ -215,5 +345,44 @@ export async function updateTemplateQuestion(questionId, data) {
 export async function deleteTemplateQuestion(questionId) {
   const ref = doc(db, TEMPLATES_COL, questionId);
   await deleteDoc(ref);
+}
+
+// --- CRUD de Salas de Entrevista ---
+
+export async function getInterviewRooms() {
+  try {
+    const snap = await getDocs(collection(db, ROOMS_COL));
+    const rooms = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => {
+        if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+      });
+    return rooms;
+  } catch (err) {
+    console.warn('[interviewService] Erro ao carregar salas:', err);
+    return [];
+  }
+}
+
+export async function createInterviewRoom({ name, notes = '', isDefault = false }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) throw new Error('Informe o nome da sala.');
+  return await addDoc(collection(db, ROOMS_COL), {
+    name: cleanName,
+    notes: String(notes || '').trim(),
+    isDefault: Boolean(isDefault),
+    criadoEm: serverTimestamp(),
+  });
+}
+
+export async function updateInterviewRoom(roomId, data) {
+  const payload = { ...data, atualizadoEm: serverTimestamp() };
+  if (typeof payload.name === 'string') payload.name = payload.name.trim();
+  await updateDoc(doc(db, ROOMS_COL, roomId), payload);
+}
+
+export async function deleteInterviewRoom(roomId) {
+  await deleteDoc(doc(db, ROOMS_COL, roomId));
 }
 

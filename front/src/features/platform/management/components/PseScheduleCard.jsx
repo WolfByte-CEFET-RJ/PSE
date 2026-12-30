@@ -286,8 +286,8 @@ export function PseScheduleCard() {
       const { fecharPSE } = await import('../../../../app/services/applicationService');
       const result = await fecharPSE(activePse.edition, { activeSemester });
 
-      // 2. Marca a edição como fechada na coleção pse_editions somente após concluir a limpeza
-      await closePse(activePse.id);
+      // 2. Marca a edição como fechada e arquiva o resumo consolidado em pse_editions após concluir a limpeza
+      await closePse(activePse.id, result.summary);
 
       await reloadPse();
       showFeedback(

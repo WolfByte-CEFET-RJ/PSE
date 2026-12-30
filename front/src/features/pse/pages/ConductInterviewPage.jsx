@@ -3,6 +3,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import { doc, getDoc, collection, query, where, getDocs, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { getTemplates, createInterviewEvaluation, updateInterviewSlot, getSlotPrivateAccess, isOnlineInterviewSlot } from "../../../app/services/interviewService";
+import { formatEquipeDisplayName, normalizeTeamRoot } from "../../../app/services/cargosService";
+import { ROLES } from "../../../app/auth/roles";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -54,12 +56,17 @@ export function ConductInterviewPage() {
 
           // 2. Verificar se esta entrevista já foi concluída/avaliada anteriormente
           let alreadyEvaluated = slotData?.status === "concluida";
-          if (!alreadyEvaluated) {
+          if (!alreadyEvaluated && user?.id) {
             try {
-              const evalsQ = query(
-                collection(db, "interview_evaluations"),
-                where("slotId", "==", id)
-              );
+              const isStaffOrLeader =
+                user?.role === "admin" || user?.role === "gestor" || user?.role === "lider";
+              const evalsQ = isStaffOrLeader
+                ? query(collection(db, "interview_evaluations"), where("slotId", "==", id))
+                : query(
+                    collection(db, "interview_evaluations"),
+                    where("slotId", "==", id),
+                    where("evaluatorId", "==", user.id)
+                  );
               const evalsSnap = await getDocs(evalsQ);
               if (!evalsSnap.empty) {
                 alreadyEvaluated = true;
@@ -268,6 +275,43 @@ export function ConductInterviewPage() {
   const slotTime = slot?.time ?? (slot?.horaInicio ? `${slot?.horaInicio} - ${slot?.horaFim}` : "Horário a definir");
   const slotLocation = slot?.meetingLink ?? slot?.local ?? slot?.location ?? "Local a definir";
   const isSlotLocationUrl = /^https?:\/\//i.test(String(slotLocation).trim());
+
+  // Guarda de equipe: apenas avaliadores da mesma equipe (ou Admin) conduzem a entrevista
+  const rawSlotTeam = slot?.equipe || slot?.team || "";
+  const slotTeamRoot =
+    rawSlotTeam && String(rawSlotTeam).toLowerCase() !== "geral"
+      ? normalizeTeamRoot(rawSlotTeam)
+      : "";
+  const myTeamRoots = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(user?.teams) ? user.teams.map((t) => normalizeTeamRoot(t)) : []),
+        ...(Array.isArray(user?.cargosAtivos) ? user.cargosAtivos.map((c) => normalizeTeamRoot(c?.equipe)) : []),
+      ].filter(Boolean)
+    )
+  );
+  const isTeamRestricted =
+    Boolean(slotTeamRoot) &&
+    user?.role !== ROLES.ADMIN &&
+    !myTeamRoots.includes(slotTeamRoot);
+
+  if (isTeamRestricted) {
+    const slotTeamLabel = formatEquipeDisplayName(slotTeamRoot);
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center p-4">
+        <Card className="max-w-md text-center p-8 flex flex-col items-center gap-4 border-warning/40 bg-warning-light/20">
+          <span className="text-4xl">🔒</span>
+          <h2 className="text-xl font-bold text-text-primary">Entrevista Exclusiva da {slotTeamLabel}</h2>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            Apenas avaliadores pertencentes à equipe <strong>{slotTeamLabel}</strong> (ou Admin) podem conduzir e avaliar esta entrevista.
+          </p>
+          <Button variant="primary" onClick={() => navigate("/admin/entrevistas")}>
+            Voltar para Entrevistas
+          </Button>
+        </Card>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-background pb-28">
