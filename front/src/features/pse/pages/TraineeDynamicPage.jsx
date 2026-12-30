@@ -11,6 +11,11 @@ import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../../app/config/navigation";
 import { RescheduleModal } from "../components/RescheduleModal";
+import {
+  DynamicCalendarGrid,
+  DynamicViewModeToggle,
+  formatDynamicRoomLabel,
+} from "../components/DynamicCalendarGrid";
 import { useAuth } from "../../../app/auth/AuthContext";
 
 function formatDynamicDate(dateStr) {
@@ -71,6 +76,8 @@ export function TraineeDynamicPage() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [candidateStatus, setCandidateStatus] = useState(null);
   const [pastAbsences, setPastAbsences] = useState([]);
+  // DIDÁTICO: Visão padrão da tela do trainee é o calendário semanal, com opção de alternar para lista.
+  const [viewMode, setViewMode] = useState("calendario");
 
   // Refs para sincronizar sessões, presenças e remarcações em tempo real (onSnapshot)
   const rawSessionsRef = useRef([]);
@@ -604,17 +611,31 @@ export function TraineeDynamicPage() {
           </Card>
         )}
 
-        {/* Lista de Cards de Horários Disponíveis */}
+        {/* Alternador entre Calendário Semanal (padrão) e Lista de Cards */}
         <div className="flex flex-col gap-3 mt-2">
-          <h2 className="text-xl font-bold text-text-primary">Horários da Dinâmica em Grupo</h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="text-xl font-bold text-text-primary">Horários da Dinâmica em Grupo</h2>
+            <DynamicViewModeToggle viewMode={viewMode} onChange={setViewMode} />
+          </div>
 
-          {sessions.length === 0 && (
+          {sessions.length === 0 ? (
             <Card className="p-6">
               <p className="text-sm text-text-secondary text-center">Nenhuma sessão de dinâmica agendada para esta edição.</p>
             </Card>
-          )}
-
-          <div className="grid gap-4 md:grid-cols-3">
+          ) : viewMode === "calendario" ? (
+            <DynamicCalendarGrid
+              mode="trainee"
+              sessions={sessions}
+              bookingStatus={bookingStatus}
+              confirmedSlotId={confirmedSlotId}
+              pendingReschedule={pendingReschedule}
+              hasCompletedDynamic={hasCompletedDynamic}
+              hasMissedDynamic={hasMissedDynamic}
+              onConfirmPresence={(slot) => openConfirmModal(slot)}
+              onRequestReschedule={() => setIsModalOpen(true)}
+            />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-3">
             {sessions.map((slot) => {
               const isCurrentConfirmed = confirmedSlotId === slot.id && bookingStatus === "confirmado";
               const isRequestedReschedule = pendingReschedule?.newSlot?.id === slot.id && bookingStatus === "aguardando_gestor";
@@ -646,7 +667,7 @@ export function TraineeDynamicPage() {
                       <p className="text-lg font-bold font-headline text-primary">{slot.horaInicio ?? '??:??'} - {slot.horaFim ?? '??:??'}</p>
                       <div className="flex items-center gap-1.5 text-xs text-text-secondary mt-1">
                         <LocationIcon />
-                        <span>{slot.local ?? 'Local TBD'}</span>
+                        <span>{formatDynamicRoomLabel(slot.local)}</span>
                       </div>
                     </div>
 
@@ -762,6 +783,7 @@ export function TraineeDynamicPage() {
               );
             })}
           </div>
+          )}
         </div>
 
         {/* Modal de Remarcação (permite selecionar sessões cheias para avaliação de +1 vaga pelo gestor) */}
@@ -803,7 +825,11 @@ export function TraineeDynamicPage() {
         >
           <div className="flex flex-col gap-4 text-text-primary">
             <p>
-              Você está confirmando presença para <strong className="text-primary">{formatDynamicDate(slotToConfirm?.date)} às {slotToConfirm?.horaInicio}</strong>.
+              Você está confirmando presença para{" "}
+              <strong className="text-primary">
+                {formatDynamicDate(slotToConfirm?.date)} às {slotToConfirm?.horaInicio} - {slotToConfirm?.horaFim}
+              </strong>{" "}
+              ({formatDynamicRoomLabel(slotToConfirm?.local)}).
             </p>
             <div className="rounded-xl border border-warning/30 bg-warning-light/30 p-4">
               <p className="text-sm font-medium text-warning-dark">

@@ -1,8 +1,22 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, arrayUnion, deleteField } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, arrayUnion, deleteField, onSnapshot } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getSessionsByEdition, createSession, updateSession } from "../../../app/services/dynamicService";
+import {
+  getSessionsByEdition,
+  createSession,
+  updateSession,
+  deleteDynamicSessionCascade,
+  DEFAULT_DYNAMIC_CRITERIA,
+  getDynamicCriteria,
+  createDynamicCriterion,
+  updateDynamicCriterion,
+  deleteDynamicCriterion,
+  reorderDynamicCriteria,
+  restoreDefaultDynamicCriteria,
+  extractDynamicEvaluationBreakdown,
+} from "../../../app/services/dynamicService";
+import { getInterviewRooms } from "../../../app/services/interviewService";
 import { formatPseEdition } from "../../../app/services/pseService";
 import { getManagerNotes, saveManagerNote } from "../../../app/services/applicationService";
 import { listPchBySemester, getSessionPchSlotIds, sanitizeSlots } from "../../../app/services/pchService";
@@ -24,6 +38,10 @@ import { Can } from "../../../app/auth/Can";
 import { PERMISSIONS } from "../../../app/auth/permissions";
 import { ROLES } from "../../../app/auth/roles";
 import { CreateDynamicModal } from "../components/CreateDynamicModal";
+import {
+  DynamicCalendarGrid,
+  DynamicViewModeToggle,
+} from "../components/DynamicCalendarGrid";
 
 function BackArrowIcon() {
   return (
@@ -59,7 +77,10 @@ export function ManagerDynamicPage() {
   const canManage = isManager;
 
   const [activeTab, setActiveTab] = useState(location.state?.tab || "sessoes");
+  // DIDÁTICO: Visão padrão da aba Sessões é o calendário semanal em tempo real, com alternador para lista.
+  const [sessionsViewMode, setSessionsViewMode] = useState("calendario");
   const [sessions, setSessions] = useState([]);
+  const [rooms, setRooms] = useState([]);
   const [reschedules, setReschedules] = useState([]);
   const [loading, setLoading] = useState(true);
   // DIDÁTICO: Mapa geral da PCH do semestre, avaliadores aptos e controle do Modal de Detalhes
@@ -83,6 +104,23 @@ export function ManagerDynamicPage() {
   const [editingSession, setEditingSession] = useState(null);
   const [toastMessage, setToastMessage] = useState("");
 
+  // Modal de confirmação para abrir +1 vaga ao aceitar remarcação em sessão lotada
+  const [fullSessionPrompt, setFullSessionPrompt] = useState(null);
+  const [approvingFullReschedule, setApprovingFullReschedule] = useState(false);
+
+  // Estados do CRUD de Critérios da Ficha de Avaliação da Dinâmica (escala numérica 0 a 5)
+  const [criteria, setCriteria] = useState(DEFAULT_DYNAMIC_CRITERIA);
+  const [isCriterionFormOpen, setIsCriterionFormOpen] = useState(false);
+  const [editingCriterionId, setEditingCriterionId] = useState(null);
+  const [criterionTitle, setCriterionTitle] = useState("");
+  const [criterionDescription, setCriterionDescription] = useState("");
+  const [criterionDefaultScore, setCriterionDefaultScore] = useState("4");
+  const [savingCriterion, setSavingCriterion] = useState(false);
+
+  // Refs para sincronização em tempo real (onSnapshot) das sessões e listas de presença
+  const liveRawSessionsRef = useRef([]);
+  const liveAttDocsBySessionRef = useRef({});
+
   // Buscar dados reais do Firestore com isolamento de falhas por bloco (didático)
   useEffect(() => {
     const fetchData = async () => {
@@ -101,13 +139,19 @@ export function ManagerDynamicPage() {
           collection(db, 'users'),
           where('cargo', 'in', ['gestor', 'avaliador', 'admin', 'lider', 'membro'])
         );
-        const [sessionsData, loadedPchMap, evalUsersSnap] = await Promise.all([
+        const [sessionsData, loadedPchMap, evalUsersSnap, loadedRooms, loadedCriteria] = await Promise.all([
           getSessionsByEdition(String(activePse.edition)),
           targetSemester
             ? listPchBySemester(targetSemester).catch(() => ({}))
             : Promise.resolve({}),
           getDocs(evalUsersQ).catch(() => null),
+          getInterviewRooms().catch(() => []),
+          getDynamicCriteria().catch(() => DEFAULT_DYNAMIC_CRITERIA),
         ]);
+        setRooms(Array.isArray(loadedRooms) ? loadedRooms : []);
+        if (Array.isArray(loadedCriteria) && loadedCriteria.length > 0) {
+          setCriteria(loadedCriteria);
+        }
 
         const safePchMap = loadedPchMap && typeof loadedPchMap === 'object' ? loadedPchMap : {};
         setPchByUserMap(safePchMap);
@@ -221,14 +265,18 @@ export function ManagerDynamicPage() {
         console.error('[ManagerDynamic] Erro ao carregar sessões de dinâmica:', err);
       }
 
-      // 2. Buscar solicitações de remarcação (isolado - falhas de permissão não travam a tela)
+      // 2. Buscar solicitações de remarcação apenas da etapa de dinâmica (isolado)
       try {
         const reschedQ = query(
           collection(db, 'reschedule_requests'),
           where('edition', '==', String(activePse.edition))
         );
         const reschedSnap = await getDocs(reschedQ);
-        setReschedules(reschedSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+        setReschedules(
+          reschedSnap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((r) => !r.stageType || r.stageType === 'dynamic')
+        );
       } catch (err) {
         console.error('[ManagerDynamic] Aviso ao buscar remarcações (verifique firestore.rules):', err);
       }
@@ -273,14 +321,7 @@ export function ManagerDynamicPage() {
               }
             }
 
-            const mediaCalc = (
-              (Number(evData.comunicacao || 0) +
-                Number(evData.lideranca || 0) +
-                Number(evData.trabalhoEquipe || 0) +
-                Number(evData.resolucaoProblemas || 0)) /
-              4
-            );
-            const notaFinalVal = Number(evData.notaFinal ?? evData.finalScore ?? mediaCalc);
+            const breakdown = extractDynamicEvaluationBreakdown(evData);
 
             if (!evalsByCandidate[cId]) {
               evalsByCandidate[cId] = [];
@@ -289,11 +330,12 @@ export function ManagerDynamicPage() {
               id: evDoc.id,
               ...evData,
               evaluator: evaluatorName,
+              criteriaBreakdown: breakdown.items,
               comunicacao: Number(evData.comunicacao ?? 0),
               lideranca: Number(evData.lideranca ?? 0),
               trabalhoEquipe: Number(evData.trabalhoEquipe ?? 0),
               resolucaoProblemas: Number(evData.resolucaoProblemas ?? 0),
-              notaFinal: Number(notaFinalVal.toFixed(1)),
+              notaFinal: breakdown.average,
               parecer: evData.parecer || "",
             });
           }
@@ -386,6 +428,168 @@ export function ManagerDynamicPage() {
     };
     fetchData();
   }, [activePse, activeSemester, user?.id]);
+
+  // DIDÁTICO: Listeners em tempo real (onSnapshot) nas sessões, listas de presença e pedidos de remarcação.
+  // Assim, qualquer vaga ocupada, edição de limite ou pedido em dia lotado reflete na hora sem F5.
+  useEffect(() => {
+    if (!activePse?.edition) return undefined;
+
+    let isActive = true;
+    const attUnsubMap = new Map();
+    liveRawSessionsRef.current = [];
+    liveAttDocsBySessionRef.current = {};
+
+    const syncLiveSessionsAndApplicants = () => {
+      if (!isActive) return;
+      const rawList = liveRawSessionsRef.current;
+      const attMap = liveAttDocsBySessionRef.current;
+
+      const nextSessionMap = {};
+      const nextSessions = rawList.map((sess) => {
+        const rawAttDocs = attMap[sess.id];
+        if (!Array.isArray(rawAttDocs)) {
+          return {
+            ...sess,
+            totalCandidates: sess.inscritosCount || 0,
+            maxLimit: Number(sess.maxLimit ?? sess.maxVagas ?? sess.availableSeats ?? 10),
+            myEvalAtt: null,
+            volunteerCount: 0,
+            evalAttList: [],
+            traineeAttList: [],
+          };
+        }
+
+        const activeTraineeDocs = rawAttDocs.filter(
+          (d) => d.tipo === 'trainee' && d.statusRemarcacao !== 'remarcado'
+        );
+        const traineeAttList = activeTraineeDocs.map((attData) => ({
+          id: attData._docId,
+          userId: attData.userId || attData._docId,
+          presente: attData.presente === true,
+          faltaComputada: attData.faltaComputada === true,
+        }));
+
+        activeTraineeDocs.forEach((attData) => {
+          const cId = attData.userId || attData._docId;
+          nextSessionMap[cId] = {
+            sessionId: sess.id,
+            sessionTitle: sess.title || `Dinâmica ${sess.date || ''}`,
+            sessionDate: sess.date,
+            isConcluded: sess.status === 'concluida',
+            isPresent: attData.presente === true,
+          };
+        });
+
+        const evaluatorDocs = rawAttDocs.filter((d) => d.tipo === 'evaluator');
+        const myEvalDoc = user?.id
+          ? evaluatorDocs.find((d) => d._docId === user.id || d.userId === user.id)
+          : null;
+        const evalAttList = evaluatorDocs
+          .map((attData) => ({
+            id: attData._docId,
+            userId: attData.userId || attData._docId,
+            confirmadoPrevia: attData.confirmadoPrevia === true,
+            presente: attData.presente === true,
+          }))
+          .filter((e) => e.confirmadoPrevia || e.presente);
+
+        return {
+          ...sess,
+          totalCandidates: activeTraineeDocs.length,
+          maxLimit: Number(sess.maxLimit ?? sess.maxVagas ?? sess.availableSeats ?? 10),
+          myEvalAtt: myEvalDoc || null,
+          volunteerCount: evalAttList.length,
+          evalAttList,
+          traineeAttList,
+        };
+      });
+
+      setSessions(nextSessions);
+
+      // Sincroniza também o vínculo de sessão/falta nos candidatos já carregados na tela
+      setDynamicApplicants((prev) => {
+        if (prev.length === 0) return prev;
+        return prev.map((app) => {
+          const sessInfo = nextSessionMap[app.userId] || null;
+          return {
+            ...app,
+            sessionInfo: sessInfo,
+            canBeEvaluated: Boolean(sessInfo?.isConcluded && sessInfo?.isPresent),
+            hasMissed: Boolean(sessInfo?.isConcluded && !sessInfo?.isPresent),
+          };
+        });
+      });
+    };
+
+    const unsubSessions = onSnapshot(
+      query(
+        collection(db, 'dynamic_sessions'),
+        where('edition', '==', String(activePse.edition))
+      ),
+      (snap) => {
+        if (!isActive) return;
+        const rawList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        liveRawSessionsRef.current = rawList;
+
+        const currentIds = new Set(rawList.map((s) => s.id));
+        for (const [sessId, unsub] of attUnsubMap.entries()) {
+          if (!currentIds.has(sessId)) {
+            unsub();
+            attUnsubMap.delete(sessId);
+            delete liveAttDocsBySessionRef.current[sessId];
+          }
+        }
+
+        rawList.forEach((sess) => {
+          if (attUnsubMap.has(sess.id)) return;
+          const unsubAtt = onSnapshot(
+            collection(db, `dynamic_sessions/${sess.id}/attendance`),
+            (attSnap) => {
+              if (!isActive) return;
+              liveAttDocsBySessionRef.current[sess.id] = attSnap.docs.map((d) => ({
+                _docId: d.id,
+                ...d.data(),
+              }));
+              syncLiveSessionsAndApplicants();
+            },
+            () => {
+              syncLiveSessionsAndApplicants();
+            }
+          );
+          attUnsubMap.set(sess.id, unsubAtt);
+        });
+
+        syncLiveSessionsAndApplicants();
+      },
+      () => null
+    );
+
+    const unsubResched = onSnapshot(
+      query(
+        collection(db, 'reschedule_requests'),
+        where('edition', '==', String(activePse.edition))
+      ),
+      (snap) => {
+        if (!isActive) return;
+        setReschedules(
+          snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((r) => !r.stageType || r.stageType === 'dynamic')
+        );
+      },
+      () => null
+    );
+
+    return () => {
+      isActive = false;
+      unsubSessions();
+      unsubResched();
+      for (const unsub of attUnsubMap.values()) {
+        unsub();
+      }
+      attUnsubMap.clear();
+    };
+  }, [activePse?.edition, user?.id]);
 
   // Extrair equipes únicas dos dados reais
   const teamFilterOptions = ["Todos", ...new Set(dynamicApplicants.map(a => a.team).filter(Boolean))];
@@ -585,7 +789,96 @@ export function ManagerDynamicPage() {
     }
   };
 
-  const handleAcceptReschedule = async (req) => {
+  // DIDÁTICO: Exclui a sessão de dinâmica (limpando subcoleções attendance/groups),
+  // recusa remarcações pendentes ligadas a ela e notifica todos os trainees confirmados.
+  const handleDeleteSession = async (sessionToDelete) => {
+    if (!sessionToDelete?.id || !isManager) return;
+    if (sessionToDelete.status === "concluida") {
+      showToast("Sessões já concluídas não podem ser excluídas.");
+      return;
+    }
+
+    const { removedTraineeIds } = await deleteDynamicSessionCascade(sessionToDelete.id);
+
+    const localTraineeIds = (sessionToDelete.traineeAttList || [])
+      .map((t) => t.userId)
+      .filter(Boolean);
+    const affectedTraineeIds = Array.from(new Set([...removedTraineeIds, ...localTraineeIds]));
+
+    // 1. Notifica todos os trainees que estavam confirmados/agendados nessa dinâmica
+    if (affectedTraineeIds.length > 0) {
+      await Promise.all(
+        affectedTraineeIds.map((uid) =>
+          notifyUser(uid, {
+            title: `Dinâmica de ${sessionToDelete.date || "data agendada"} cancelada`,
+            description: `A sessão de Dinâmica em Grupo de ${sessionToDelete.date || ""} (${sessionToDelete.time || ""}) foi cancelada pela gestão. Acesse a aba Dinâmica para escolher outro horário disponível.`,
+            statusBadgeText: "Escolha novo horário",
+            statusBadgeVariant: "warning",
+            avatarInitials: "DG",
+            targetRoute: "/dynamic",
+            actionLabel: "🗓️ Escolher Novo Horário ➔",
+          }).catch(() => null)
+        )
+      );
+    }
+
+    // 2. Recusa pedidos de remarcação pendentes que apontavam para ou saíam desta sessão
+    const linkedPendingReschedules = reschedules.filter(
+      (r) =>
+        r.status === "pendente" &&
+        (r.requestedSlotId === sessionToDelete.id || r.currentSlotId === sessionToDelete.id)
+    );
+    if (linkedPendingReschedules.length > 0) {
+      const affectedSet = new Set(affectedTraineeIds);
+      await Promise.all(
+        linkedPendingReschedules.map(async (req) => {
+          await updateDoc(doc(db, "reschedule_requests", req.id), {
+            status: "recusado",
+            atualizadoEm: serverTimestamp(),
+          }).catch(() => null);
+          if (req.candidateId && !affectedSet.has(req.candidateId)) {
+            await notifyUser(req.candidateId, {
+              title: "Pedido de remarcação cancelado",
+              description: `A sessão de dinâmica de ${sessionToDelete.date || ""} vinculada ao seu pedido foi excluída pela gestão.`,
+              statusBadgeText: "Atualizado",
+              statusBadgeVariant: "warning",
+              avatarInitials: "DG",
+              targetRoute: "/dynamic",
+              actionLabel: "🗓️ Ver Horários ➔",
+            }).catch(() => null);
+          }
+        })
+      );
+    }
+
+    // 3. Atualiza estados locais imediatamente e fecha o modal
+    setSessions((prev) => prev.filter((s) => s.id !== sessionToDelete.id));
+    setReschedules((prev) =>
+      prev.map((r) =>
+        linkedPendingReschedules.some((lr) => lr.id === r.id)
+          ? { ...r, status: "recusado" }
+          : r
+      )
+    );
+    setDynamicApplicants((prev) =>
+      prev.map((app) =>
+        app.sessionInfo?.sessionId === sessionToDelete.id
+          ? { ...app, sessionInfo: null, canBeEvaluated: false, hasMissed: false }
+          : app
+      )
+    );
+
+    setIsModalOpen(false);
+    setEditingSession(null);
+
+    showToast(
+      affectedTraineeIds.length > 0
+        ? `🗑️ Dinâmica excluída e ${affectedTraineeIds.length} trainee(s) notificado(s) para escolher novo horário.`
+        : `🗑️ Dinâmica "${sessionToDelete.date}" excluída com sucesso.`
+    );
+  };
+
+  const handleAcceptReschedule = async (req, { expandSeat = false } = {}) => {
     if (req?.requestedSlotId && req?.currentSlotId && req?.candidateId) {
       try {
         // DIDÁTICO: 1) Impede aprovar remarcação para uma dinâmica que já foi encerrada pela banca
@@ -635,14 +928,36 @@ export function ManagerDynamicPage() {
         (d) => d.data().statusRemarcacao !== 'remarcado' && (d.data().userId || d.id) !== req.candidateId
       ).length;
       const maxLimit = targetSessionSnap.exists()
-        ? (targetSessionSnap.data().maxVagas || targetSessionSnap.data().availableSeats || 10)
+        ? Number(
+            targetSessionSnap.data().maxLimit ??
+              targetSessionSnap.data().maxVagas ??
+              targetSessionSnap.data().availableSeats ??
+              10
+          )
         : 10;
 
+      // DIDÁTICO: Se a sessão solicitada está lotada, em vez de travar o Gestor com erro seco,
+      // perguntamos se ele deseja abrir +1 vaga extra para comportar este trainee.
+      let expandedToLimit = null;
       if (activeEnrolled >= maxLimit) {
-        alert(
-          "Conflito de vagas: a sessão solicitada já atingiu o limite máximo de vagas. Recuse a solicitação para que o candidato escolha outro dia com vagas."
-        );
-        return;
+        if (!expandSeat) {
+          setFullSessionPrompt({
+            req,
+            activeEnrolled,
+            maxLimit,
+            sessionDate:
+              (targetSessionSnap.exists() && targetSessionSnap.data().date) ||
+              req.requestedSlot ||
+              "a sessão solicitada",
+          });
+          return;
+        }
+        expandedToLimit = Math.max(maxLimit + 1, activeEnrolled + 1);
+        await updateSession(req.requestedSlotId, {
+          maxVagas: expandedToLimit,
+          maxLimit: expandedToLimit,
+          availableSeats: expandedToLimit,
+        });
       }
 
       // 1. Atualiza a solicitação no Firestore
@@ -762,7 +1077,14 @@ export function ManagerDynamicPage() {
         // Não bloqueia o fluxo principal se a notificação falhar
       }
 
-      showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
+      if (expandedToLimit !== null) {
+        setFullSessionPrompt(null);
+        showToast(
+          `✅ Remarcação aprovada! Limite da sessão aumentado para ${expandedToLimit} vagas (+1 vaga extra).`
+        );
+      } else {
+        showToast("✅ Solicitação de remarcação APROVADA com sucesso!");
+      }
     } catch (error) {
       // console.error("Erro ao aprovar:", error);
       showToast("❌ Erro ao atualizar o banco de dados.");
@@ -855,6 +1177,128 @@ export function ManagerDynamicPage() {
     setTimeout(() => setToastMessage(""), 4000);
   };
 
+  // ─── CRUD DE CRITÉRIOS DA DINÂMICA EM GRUPO (ESCALA NUMÉRICA 0 A 5) ───
+  const handleOpenNewCriterion = () => {
+    setEditingCriterionId(null);
+    setCriterionTitle("");
+    setCriterionDescription("");
+    setCriterionDefaultScore("4");
+    setIsCriterionFormOpen(true);
+  };
+
+  const handleStartEditCriterion = (item) => {
+    setEditingCriterionId(item.id);
+    setCriterionTitle(item.title || "");
+    setCriterionDescription(item.description || "");
+    setCriterionDefaultScore(String(item.defaultScore ?? 4));
+    setIsCriterionFormOpen(true);
+  };
+
+  const handleSaveCriterion = async (e) => {
+    e.preventDefault();
+    if (!canManage || savingCriterion) return;
+    const cleanTitle = criterionTitle.trim();
+    if (!cleanTitle) {
+      showToast("Informe o nome do critério.");
+      return;
+    }
+
+    setSavingCriterion(true);
+    try {
+      if (editingCriterionId) {
+        await updateDynamicCriterion(editingCriterionId, {
+          title: cleanTitle,
+          description: criterionDescription,
+          defaultScore: Number(criterionDefaultScore),
+        });
+        const refreshed = await getDynamicCriteria();
+        setCriteria(refreshed);
+        showToast(`Critério "${cleanTitle}" atualizado com sucesso!`);
+      } else {
+        await createDynamicCriterion({
+          title: cleanTitle,
+          description: criterionDescription,
+          defaultScore: Number(criterionDefaultScore),
+        });
+        const refreshed = await getDynamicCriteria();
+        setCriteria(refreshed);
+        showToast(`Critério "${cleanTitle}" adicionado à ficha de avaliação!`);
+      }
+      setIsCriterionFormOpen(false);
+      setEditingCriterionId(null);
+    } catch (err) {
+      showToast(err?.message || "Erro ao salvar critério. Verifique as permissões no Firestore.");
+    } finally {
+      setSavingCriterion(false);
+    }
+  };
+
+  const handleDeleteCriterion = async (item) => {
+    if (!canManage || savingCriterion) return;
+    if (criteria.length <= 1) {
+      showToast("Mantenha pelo menos 1 critério ativo na ficha de avaliação.");
+      return;
+    }
+    if (!window.confirm(`Deseja excluir o critério "${item.title}" da ficha de avaliação?`)) {
+      return;
+    }
+
+    setSavingCriterion(true);
+    try {
+      await deleteDynamicCriterion(item.id);
+      const refreshed = await getDynamicCriteria();
+      setCriteria(refreshed);
+      showToast(`Critério "${item.title}" removido.`);
+    } catch (err) {
+      showToast(err?.message || "Erro ao excluir critério.");
+    } finally {
+      setSavingCriterion(false);
+    }
+  };
+
+  const handleMoveCriterion = async (index, direction) => {
+    if (!canManage || savingCriterion) return;
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= criteria.length) return;
+
+    const reordered = [...criteria];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+    setCriteria(reordered);
+
+    try {
+      await reorderDynamicCriteria(reordered);
+    } catch (_err) {
+      const refreshed = await getDynamicCriteria();
+      setCriteria(refreshed);
+      showToast("Erro ao salvar nova ordem dos critérios.");
+    }
+  };
+
+  const handleRestoreDefaultCriteria = async () => {
+    if (!canManage || savingCriterion) return;
+    if (
+      !window.confirm(
+        "Deseja restaurar os 4 critérios padrão (Comunicação, Liderança, Trabalho em Equipe e Resolução de Problemas)? Os critérios personalizados atuais serão substituídos."
+      )
+    ) {
+      return;
+    }
+
+    setSavingCriterion(true);
+    try {
+      const restored = await restoreDefaultDynamicCriteria();
+      setCriteria(restored);
+      setIsCriterionFormOpen(false);
+      setEditingCriterionId(null);
+      showToast("Os 4 critérios padrão foram restaurados com sucesso!");
+    } catch (_err) {
+      showToast("Erro ao restaurar os critérios padrão.");
+    } finally {
+      setSavingCriterion(false);
+    }
+  };
+
   // DIDÁTICO: Filtro dos candidatos por busca, status e equipe
   const filteredApplicants = dynamicApplicants.filter((applicant) => {
     const matchesSearch =
@@ -936,21 +1380,30 @@ export function ManagerDynamicPage() {
           </div>
 
           {canManage && (
-            <Button
-              variant="primary"
-              onClick={() => {
-                setEditingSession(null);
-                setIsModalOpen(true);
-              }}
-              className="shrink-0 flex items-center gap-2 shadow-sm"
-            >
-              <PlusIcon />
-              <span>Nova Dinâmica</span>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                variant="secondary"
+                onClick={() => setActiveTab("criterios")}
+                className="shrink-0 flex items-center gap-1.5 text-xs !min-h-[38px] !py-1.5 !px-3"
+              >
+                <span>📋 Critérios ({criteria.length})</span>
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setEditingSession(null);
+                  setIsModalOpen(true);
+                }}
+                className="shrink-0 flex items-center gap-2 shadow-sm"
+              >
+                <PlusIcon />
+                <span>Nova Dinâmica</span>
+              </Button>
+            </div>
           )}
         </Card>
 
-        {/* Card de Cobertura de Vagas da Dinâmica (impede que falte horário para algum trainee) */}
+        {/* Card Decrementador de Vagas vs. Trainees da Dinâmica */}
         {(() => {
           const activeDynamicCandidates = dynamicApplicants.filter(
             (a) =>
@@ -964,7 +1417,9 @@ export function ManagerDynamicPage() {
           );
           const alreadyScheduled = activeDynamicCandidates.filter((a) => Boolean(a.sessionInfo)).length;
           const unscheduled = Math.max(0, needed - alreadyScheduled);
+          const missedPending = activeDynamicCandidates.filter((a) => a.hasMissed).length;
           const deficit = Math.max(0, needed - totalSeats);
+          const extraSeats = Math.max(0, totalSeats - needed);
           const avgCapacity =
             sessions.length > 0 ? Math.max(1, Math.round(totalSeats / sessions.length)) : 10;
           const suggestedExtraSessions = deficit > 0 ? Math.ceil(deficit / avgCapacity) : 0;
@@ -985,20 +1440,27 @@ export function ManagerDynamicPage() {
                     </span>
                     <Badge variant={deficit > 0 ? "warning" : "success"}>
                       {deficit > 0
-                        ? `⚠️ Faltam ${deficit} vaga(s)`
-                        : "✅ Vagas suficientes"}
+                        ? `Faltam criar ${deficit} vaga(s)`
+                        : extraSeats > 0
+                          ? `Coberto (+${extraSeats} de folga)`
+                          : "100% coberto"}
                     </Badge>
                   </div>
                   <p className="text-xs text-text-primary leading-relaxed">
                     {deficit > 0 ? (
                       <>
-                        Existem <strong>{needed} trainee(s)</strong> que precisam participar da dinâmica, mas apenas{" "}
-                        <strong>{totalSeats} vaga(s)</strong> em {sessions.length} sessão(ões). Crie pelo menos mais{" "}
-                        <strong>{suggestedExtraSessions} sessão(ões)</strong> (ex.: ~{deficit} vaga(s)) para evitar desistências por falta de horário.
+                        Existem <strong>{needed} trainee(s)</strong> na etapa e{" "}
+                        <strong>{totalSeats} vaga(s)</strong> distribuídas em {sessions.length} sessão(ões) —{" "}
+                        <strong className="text-warning-dark">restam {deficit} trainee(s) para cobrir</strong> (sugestão: +{suggestedExtraSessions} sessão(ões)).
                       </>
                     ) : needed > 0 ? (
                       <>
-                        Todas as <strong>{needed} vagas necessárias</strong> estão cobertas ({totalSeats} vagas em {sessions.length} sessão(ões)).
+                        Todos os <strong>{needed} trainees</strong> estão cobertos ({totalSeats} vagas em {sessions.length} sessão(ões)).
+                        {missedPending > 0 && (
+                          <>
+                            {" "}Há <strong className="text-warning-dark">{missedPending} faltoso(s)</strong> que podem solicitar remarcação (+1 vaga sob aprovação).
+                          </>
+                        )}
                       </>
                     ) : (
                       <>Nenhum trainee ativo aguardando dinâmica neste momento.</>
@@ -1007,20 +1469,34 @@ export function ManagerDynamicPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[76px]">
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[74px]">
                     <span className="block text-lg font-extrabold text-primary leading-none">{needed}</span>
                     <span className="text-[10px] font-bold uppercase text-text-secondary">Trainees</span>
                   </div>
-                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[76px]">
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[74px]">
                     <span className="block text-lg font-extrabold text-text-primary leading-none">{totalSeats}</span>
                     <span className="text-[10px] font-bold uppercase text-text-secondary">Vagas</span>
                   </div>
-                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[76px]">
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[82px]">
+                    <span className={`block text-lg font-extrabold leading-none ${deficit > 0 ? "text-warning" : "text-success"}`}>
+                      {deficit > 0 ? deficit : 0}
+                    </span>
+                    <span className="text-[10px] font-bold uppercase text-text-secondary">Faltam Criar</span>
+                  </div>
+                  <div className="rounded-xl bg-white border border-border/70 px-3 py-2 text-center min-w-[82px]">
                     <span className={`block text-lg font-extrabold leading-none ${unscheduled > 0 ? "text-warning" : "text-success"}`}>
                       {unscheduled}
                     </span>
-                    <span className="text-[10px] font-bold uppercase text-text-secondary">Sem horário</span>
+                    <span className="text-[10px] font-bold uppercase text-text-secondary">Sem Horário</span>
                   </div>
+                  {missedPending > 0 && (
+                    <div className="rounded-xl bg-white border border-warning/50 px-3 py-2 text-center min-w-[74px]">
+                      <span className="block text-lg font-extrabold text-warning-dark leading-none">
+                        {missedPending}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase text-text-secondary">Faltosos</span>
+                    </div>
+                  )}
                 </div>
               </div>
             </Card>
@@ -1061,6 +1537,31 @@ export function ManagerDynamicPage() {
                 {sessions.length}
               </span>
             </button>
+
+            {/* Botão do CRUD de Critérios da Ficha de Avaliação (escala 0 a 5) */}
+            <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
+              <button
+                type="button"
+                onClick={() => setActiveTab("criterios")}
+                className={`
+                  relative rounded-full px-4 py-2 text-sm font-bold transition-all duration-200 shrink-0 flex items-center gap-2 cursor-pointer
+                  ${activeTab === "criterios"
+                    ? "bg-primary text-white shadow-sm"
+                    : "bg-surface-muted text-text-secondary hover:bg-border/60 hover:text-text-primary"}
+                `}
+              >
+                <span>CRUD de Critérios</span>
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold shrink-0 transition-colors ${
+                    activeTab === "criterios"
+                      ? "bg-white text-primary"
+                      : "bg-primary text-white"
+                  }`}
+                >
+                  {criteria.length}
+                </span>
+              </button>
+            </Can>
 
             {/* Botão da Aba 2: Solicitações de Remarcação */}
             <Can permission={PERMISSIONS.MANAGE_DYNAMIC}>
@@ -1159,6 +1660,44 @@ export function ManagerDynamicPage() {
               )}
             </Card>
 
+            {/* Barra de alternância entre Calendário Semanal (padrão) e Lista de Cards */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-text-primary">Sessões da Dinâmica em Grupo</h3>
+                <p className="text-xs text-text-secondary">
+                  Alterne entre o calendário semanal em tempo real e a lista detalhada de cards.
+                </p>
+              </div>
+              <DynamicViewModeToggle viewMode={sessionsViewMode} onChange={setSessionsViewMode} />
+            </div>
+
+            {sessionsViewMode === "calendario" ? (
+              <DynamicCalendarGrid
+                mode="staff"
+                sessions={sessions}
+                currentUserId={user?.id}
+                currentUserRole={user?.role}
+                myPchSlots={safeMyPchSlots}
+                eligibleEvaluators={eligibleEvaluators}
+                pchByUserMap={pchByUserMap}
+                canManage={canManage}
+                evaluatorActionLoadingId={evaluatorActionLoadingId}
+                onJoinAsEvaluator={handleJoinAsEvaluator}
+                onLeaveAsEvaluator={handleLeaveAsEvaluator}
+                onOpenSessionDetails={handleOpenSessionDetails}
+                onEditSession={(session) => {
+                  setEditingSession(session);
+                  setIsModalOpen(true);
+                }}
+                onEnterSession={(sessionId) => navigate(`/admin/dinamicas/${sessionId}/execucao`)}
+              />
+            ) : sessions.length === 0 ? (
+              <Card className="p-6">
+                <p className="text-sm text-text-secondary text-center">
+                  Nenhuma sessão de dinâmica criada para esta edição ainda.
+                </p>
+              </Card>
+            ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {sessions.map((session) => {
               const sessionSlots = getSessionPchSlotIds(session);
@@ -1331,9 +1870,199 @@ export function ManagerDynamicPage() {
               );
             })}
             </div>
+            )}
           </div>
           );
         })()}
+
+        {/* CONTEÚDO DA ABA: CRUD DE CRITÉRIOS DA DINÂMICA EM GRUPO (ESCALA NUMÉRICA 0 A 5) */}
+        {activeTab === "criterios" && canManage && (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-lg font-bold text-text-primary">
+                    Critérios da Ficha de Avaliação Individual
+                  </h3>
+                  <Badge variant="info">Escala numérica: 0 a 5</Badge>
+                </div>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  Estes critérios são exibidos para todos os avaliadores na execução ao vivo da Dinâmica em Grupo. A média final do candidato é calculada automaticamente entre os critérios ativos.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={savingCriterion}
+                  className="text-xs !min-h-[38px] !py-1.5 !px-3"
+                  onClick={handleRestoreDefaultCriteria}
+                >
+                  ↺ Restaurar Padrões
+                </Button>
+                {!isCriterionFormOpen && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="flex items-center gap-1.5"
+                    onClick={handleOpenNewCriterion}
+                  >
+                    <PlusIcon />
+                    <span>Novo Critério</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Formulário de Criar / Editar Critério */}
+            {isCriterionFormOpen && (
+              <Card className="border-primary/40 bg-primary-light/10 p-5 animate-fade-in">
+                <form onSubmit={handleSaveCriterion} className="flex flex-col gap-4">
+                  <h4 className="font-bold text-primary text-base">
+                    {editingCriterionId ? "Editar Critério de Avaliação" : "Novo Critério de Avaliação"}
+                  </h4>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
+                        Nome do Critério *
+                      </label>
+                      <Input
+                        value={criterionTitle}
+                        onChange={(e) => setCriterionTitle(e.target.value)}
+                        placeholder="Ex: Comunicação e Oratória"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
+                        Nota Inicial Sugerida (0 a 5)
+                      </label>
+                      <Input
+                        type="number"
+                        min="0"
+                        max="5"
+                        step="1"
+                        value={criterionDefaultScore}
+                        onChange={(e) => setCriterionDefaultScore(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase text-text-secondary mb-1">
+                      Descrição Curta / Orientação para a Banca
+                    </label>
+                    <Input
+                      value={criterionDescription}
+                      onChange={(e) => setCriterionDescription(e.target.value)}
+                      placeholder="Ex: Clareza ao expressar ideias e ouvir outros."
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 border-t border-border/60 pt-3 mt-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={savingCriterion}
+                      onClick={() => {
+                        setIsCriterionFormOpen(false);
+                        setEditingCriterionId(null);
+                      }}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button type="submit" variant="primary" disabled={savingCriterion}>
+                      {savingCriterion
+                        ? "Salvando..."
+                        : editingCriterionId
+                          ? "Salvar Alterações"
+                          : "Cadastrar Critério"}
+                    </Button>
+                  </div>
+                </form>
+              </Card>
+            )}
+
+            {/* Lista de Critérios Ativos (Pré-visualização fiel à Ficha de Avaliação) */}
+            <div className="space-y-3">
+              {criteria.map((item, index) => (
+                <Card
+                  key={item.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 hover:border-primary/40 transition-all duration-200"
+                >
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary-light font-bold text-xs text-primary mt-0.5">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-text-primary">{item.title}</p>
+                        <Badge variant="secondary" className="!text-[10px]">
+                          Nota 0–5 (padrão: {item.defaultScore ?? 4})
+                        </Badge>
+                      </div>
+                      {item.description ? (
+                        <p className="text-xs text-text-secondary mt-0.5">{item.description}</p>
+                      ) : (
+                        <p className="text-xs text-text-muted italic mt-0.5">Sem descrição complementar</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={index === 0 || savingCriterion}
+                      title="Mover para cima"
+                      className="text-xs !py-1 !px-2 !min-h-0"
+                      onClick={() => handleMoveCriterion(index, -1)}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={index === criteria.length - 1 || savingCriterion}
+                      title="Mover para baixo"
+                      className="text-xs !py-1 !px-2 !min-h-0"
+                      onClick={() => handleMoveCriterion(index, 1)}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={savingCriterion}
+                      className="text-xs !py-1 !px-2.5 !min-h-0"
+                      onClick={() => handleStartEditCriterion(item)}
+                    >
+                      Editar
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={criteria.length <= 1 || savingCriterion}
+                      title={
+                        criteria.length <= 1
+                          ? "A ficha precisa ter pelo menos 1 critério ativo"
+                          : "Excluir critério"
+                      }
+                      className="text-xs !py-1 !px-2.5 !min-h-0 text-danger hover:bg-danger-light"
+                      onClick={() => handleDeleteCriterion(item)}
+                    >
+                      Excluir
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* CONTEÚDO DA ABA 2: SOLICITAÇÕES DE REMARCAÇÃO */}
         {activeTab === "remarcacoes" && (
@@ -1347,17 +2076,37 @@ export function ManagerDynamicPage() {
 
             {pendingCount > 0 ? (
               <div className="space-y-4">
-                {reschedules.filter((req) => req.status === "pendente").map((req) => (
+                {reschedules.filter((req) => req.status === "pendente").map((req) => {
+                  const targetSess = sessions.find((s) => s.id === req.requestedSlotId);
+                  const isTargetConcluded = targetSess?.status === "concluida";
+                  const tMax = Number(
+                    targetSess?.maxLimit ?? targetSess?.maxVagas ?? targetSess?.availableSeats ?? 10
+                  );
+                  const tEnrolled = Number(targetSess?.totalCandidates ?? 0);
+                  const isTargetFullNow = Boolean(
+                    targetSess && !isTargetConcluded && tEnrolled >= tMax
+                  );
+
+                  return (
                   <div
                     key={req.id}
-                    className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-4 rounded-2xl border border-border/70 bg-background/50"
+                    className={`flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-4 rounded-2xl border ${
+                      isTargetFullNow
+                        ? "border-warning/60 bg-warning-light/15"
+                        : "border-border/70 bg-background/50"
+                    }`}
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-text-primary text-base">{req.candidateName}</span>
                         {req.motivoFalta && <Badge variant="danger">Falta na Dinâmica</Badge>}
-                        {sessions.find((s) => s.id === req.requestedSlotId)?.status === "concluida" && (
+                        {isTargetConcluded && (
                           <Badge variant="warning">Sessão Solicitada já Encerrada</Badge>
+                        )}
+                        {isTargetFullNow && (
+                          <Badge variant="warning">
+                            Dia Lotado ({tEnrolled}/{tMax} vagas)
+                          </Badge>
                         )}
                         <Badge
                           variant={
@@ -1381,6 +2130,12 @@ export function ManagerDynamicPage() {
                         <span className="font-bold text-success">Nova Data Solicitada:</span> {req.requestedSlot}
                       </p>
 
+                      {isTargetFullNow && (
+                        <p className="text-[11px] font-semibold text-warning-dark">
+                          Esta dinâmica já está com as vagas cheias ({tEnrolled}/{tMax}). Ao aceitar, você poderá abrir +1 vaga extra para comportar este trainee.
+                        </p>
+                      )}
+
                       <p className="text-xs text-text-primary font-medium mt-1 bg-white p-2.5 rounded-xl border border-border/60">
                         <span className="font-bold">Justificativa:</span> {req.justificativa}
                       </p>
@@ -1398,20 +2153,23 @@ export function ManagerDynamicPage() {
                         <Button
                           variant="success"
                           onClick={() => handleAcceptReschedule(req)}
-                          disabled={sessions.find((s) => s.id === req.requestedSlotId)?.status === "concluida"}
+                          disabled={isTargetConcluded}
                           title={
-                            sessions.find((s) => s.id === req.requestedSlotId)?.status === "concluida"
+                            isTargetConcluded
                               ? "A sessão solicitada já foi encerrada. Recuse o pedido."
-                              : ""
+                              : isTargetFullNow
+                                ? "Sessão lotada — clique para confirmar abertura de +1 vaga extra"
+                                : ""
                           }
                           className="text-xs px-3"
                         >
-                          Aceitar Remarcação
+                          {isTargetFullNow ? "Aceitar (+1 Vaga)" : "Aceitar Remarcação"}
                         </Button>
                       </div>
                     ) : null}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="py-8 text-center text-text-secondary">
@@ -1718,19 +2476,22 @@ export function ManagerDynamicPage() {
             <div className="space-y-3">
               <h4 className="font-bold text-xs uppercase tracking-wider text-text-secondary">Pareceres e Notas dos Avaliadores:</h4>
               {selectedApplicantForDetails.evaluations && selectedApplicantForDetails.evaluations.length > 0 ? (
-                selectedApplicantForDetails.evaluations.map((ev, index) => (
+                selectedApplicantForDetails.evaluations.map((ev, index) => {
+                  const breakdown = extractDynamicEvaluationBreakdown(ev);
+                  return (
                   <Card key={index} className="flex flex-col gap-2 p-3 bg-background border-border/80">
                     <div className="flex items-center justify-between border-b border-border/50 pb-2">
                       <span className="font-bold text-text-primary">👤 Avaliador: {ev.evaluator}</span>
                       <span className="text-[11px] font-bold text-primary bg-primary-light px-2 py-0.5 rounded-full">
-                        Média: {Number(ev.notaFinal || (((ev.comunicacao + ev.lideranca + ev.trabalhoEquipe + ev.resolucaoProblemas) / 4))).toFixed(1)} / 5.0
+                        Média: {breakdown.average.toFixed(1)} / 5.0
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-[11px] bg-white p-2 rounded-lg border border-border/50">
-                      <span>Comunicação: <strong className="text-primary">{ev.comunicacao}/5</strong></span>
-                      <span>Liderança: <strong className="text-primary">{ev.lideranca}/5</strong></span>
-                      <span>Trabalho em Equipe: <strong className="text-primary">{ev.trabalhoEquipe}/5</strong></span>
-                      <span>Resolução de Problemas: <strong className="text-primary">{ev.resolucaoProblemas}/5</strong></span>
+                      {breakdown.items.map((item) => (
+                        <span key={item.id}>
+                          {item.title}: <strong className="text-primary">{item.score}/5</strong>
+                        </span>
+                      ))}
                     </div>
                     {ev.parecer ? (
                       <p className="text-xs text-text-secondary italic mt-1 bg-white p-2 rounded-lg border border-border/50">
@@ -1742,7 +2503,8 @@ export function ManagerDynamicPage() {
                       </p>
                     )}
                   </Card>
-                ))
+                  );
+                })
               ) : (
                 <Card className="py-6 text-center text-text-secondary">
                   <p className="text-sm font-semibold">Nenhum parecer preenchido para este candidato ainda.</p>
@@ -1753,7 +2515,7 @@ export function ManagerDynamicPage() {
         )}
       </Modal>
 
-      {/* Modal de Criação de Dinâmica */}
+      {/* Modal de Criação / Edição de Dinâmica */}
       <CreateDynamicModal
         isOpen={isModalOpen}
         onClose={() => {
@@ -1763,17 +2525,22 @@ export function ManagerDynamicPage() {
         editingSession={editingSession}
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
+        onDelete={handleDeleteSession}
+        existingSessions={sessions}
+        rooms={rooms}
         heatmapCandidates={dynamicApplicants.filter(
           (a) =>
             a.etapaAtual === 'dinamica' &&
             !['reprovado', 'desistiu'].includes(a.status)
         )}
         coverageSummary={(() => {
-          const needed = dynamicApplicants.filter(
+          const activeList = dynamicApplicants.filter(
             (a) =>
               a.etapaAtual === 'dinamica' &&
               !['reprovado', 'desistiu'].includes(a.status)
-          ).length;
+          );
+          const needed = activeList.length;
+          const missedPending = activeList.filter((a) => a.hasMissed).length;
           const totalSeats = sessions.reduce(
             (sum, s) => sum + Number(s.maxLimit ?? s.maxVagas ?? s.availableSeats ?? 10),
             0
@@ -1781,6 +2548,7 @@ export function ManagerDynamicPage() {
           return {
             needed,
             totalSeats,
+            missedPending,
             deficit: Math.max(0, needed - totalSeats),
           };
         })()}
@@ -1788,6 +2556,83 @@ export function ManagerDynamicPage() {
         eligibleEvaluators={eligibleEvaluators}
         pchByUserMap={pchByUserMap}
       />
+
+      {/* Modal de Confirmação: Sessão Lotada -> Pergunta ao Gestor se deseja abrir +1 Vaga */}
+      <Modal
+        open={Boolean(fullSessionPrompt)}
+        onClose={() => {
+          if (!approvingFullReschedule) setFullSessionPrompt(null);
+        }}
+        title="Sessão Lotada — Abrir +1 Vaga?"
+      >
+        {fullSessionPrompt && (
+          <div className="flex flex-col gap-4 text-sm text-text-primary">
+            <p className="leading-relaxed">
+              A dinâmica de <strong className="text-primary">{fullSessionPrompt.sessionDate}</strong>{" "}
+              solicitada por <strong>{fullSessionPrompt.req.candidateName}</strong> já está com as
+              vagas preenchidas (
+              <strong>
+                {fullSessionPrompt.activeEnrolled}/{fullSessionPrompt.maxLimit} vagas
+              </strong>
+              ).
+            </p>
+
+            <div className="rounded-xl border border-warning/50 bg-warning-light/30 p-3.5 text-xs leading-relaxed">
+              Deseja aumentar o limite desta sessão em <strong>+1 vaga</strong> (de{" "}
+              <strong>{fullSessionPrompt.maxLimit}</strong> para{" "}
+              <strong>{Math.max(fullSessionPrompt.maxLimit + 1, fullSessionPrompt.activeEnrolled + 1)}</strong>{" "}
+              vagas) para comportar este trainee e aprovar a remarcação?
+            </div>
+
+            {fullSessionPrompt.req.justificativa && (
+              <div className="rounded-xl border border-border/70 bg-background p-3 text-xs">
+                <span className="font-bold text-text-secondary">Justificativa do trainee:</span>{" "}
+                &ldquo;{fullSessionPrompt.req.justificativa}&rdquo;
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={approvingFullReschedule}
+                onClick={() => setFullSessionPrompt(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={approvingFullReschedule}
+                onClick={async () => {
+                  const targetReq = fullSessionPrompt.req;
+                  setFullSessionPrompt(null);
+                  await handleRejectReschedule(targetReq);
+                }}
+              >
+                Recusar Pedido
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={approvingFullReschedule}
+                onClick={async () => {
+                  setApprovingFullReschedule(true);
+                  try {
+                    await handleAcceptReschedule(fullSessionPrompt.req, { expandSeat: true });
+                  } finally {
+                    setApprovingFullReschedule(false);
+                  }
+                }}
+              >
+                {approvingFullReschedule
+                  ? "Aumentando vaga..."
+                  : "Sim, aumentar +1 vaga e aprovar"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Modal de Detalhes da Dinâmica: lista nominal de Avaliadores (PCH + fora da PCH) e Trainees */}
       {(() => {

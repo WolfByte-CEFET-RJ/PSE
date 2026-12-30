@@ -49,7 +49,7 @@ export function isSaturdayDate(dateStr) {
   return Boolean(dt && !Number.isNaN(dt.getTime()) && dt.getDay() === 6);
 }
 
-function normalizeDateKey(dateStr) {
+export function normalizeDateKey(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return '';
   const trimmed = dateStr.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
@@ -67,7 +67,7 @@ function parseMinutes(hhmm) {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-function extractSlotTimes(slot) {
+export function extractSlotTimes(slot) {
   let start = slot?.horaInicio;
   let end = slot?.horaFim;
   if ((!start || !end) && typeof slot?.time === 'string') {
@@ -481,9 +481,9 @@ export function buildWeekdaysFromStartIso(startFromIso = null, count = 5) {
 }
 
 /**
- * DIDÁTICO: Retorna os dias úteis (Seg–Sex, nunca sábado/domingo) da entrevista,
- * travados em no máximo 1 semana (5 dias úteis).
- * Se o gestor já definiu `activePse.interviewAllowedDays`, retorna exatamente esses dias.
+ * DIDÁTICO: Retorna os dias úteis (Seg–Sex, nunca sábado/domingo) da entrevista.
+ * Se o gestor já definiu `activePse.interviewAllowedDays`, retorna TODOS os dias configurados
+ * (1, 2 ou quantas semanas o gestor tiver adicionado), paginados de 5 em 5 nas grades visuais.
  */
 export function getInterviewWeekdaysWindow(activePse, maxBusinessDays = 5, startFromIso = null) {
   if (
@@ -509,8 +509,7 @@ export function getInterviewWeekdaysWindow(activePse, maxBusinessDays = 5, start
           weekdayPch: meta.pch,
         };
       })
-      .filter(Boolean)
-      .slice(0, Math.max(1, Number(maxBusinessDays) || 5));
+      .filter(Boolean);
 
     if (configuredDays.length > 0) {
       return configuredDays;

@@ -40,7 +40,18 @@ export const PCH_MIN_WEEKDAY_HOURS = 4;
 export const PCH_MODES = {
   PRESENCIAL: 'presencial',
   ONLINE: 'online',
+  AMBOS: 'ambos',
 };
+
+/** Verifica se o modo do bloco inclui disponibilidade Presencial ('presencial' ou 'ambos'). */
+export function hasPresencialMode(mode) {
+  return mode === PCH_MODES.PRESENCIAL || mode === PCH_MODES.AMBOS;
+}
+
+/** Verifica se o modo do bloco inclui disponibilidade Online ('online' ou 'ambos'). */
+export function hasOnlineMode(mode) {
+  return mode === PCH_MODES.ONLINE || mode === PCH_MODES.AMBOS;
+}
 
 // Faixas de 1 hora: 08 (08:00–09:00) até 21 (21:00–22:00) = 14 faixas
 export const PCH_HOURS = Array.from({ length: 14 }, (_, i) => String(8 + i).padStart(2, '0'));
@@ -75,7 +86,7 @@ export function sanitizeSlots(slots = []) {
 }
 
 /**
- * Normaliza o mapa de modalidades por slot ({ [slotId]: 'presencial' | 'online' }),
+ * Normaliza o mapa de modalidades por slot ({ [slotId]: 'presencial' | 'online' | 'ambos' }),
  * mantendo apenas slots válidos presentes em `slots` (documentos legados assumem 'presencial').
  */
 export function sanitizeSlotModes(slots = [], slotModes = {}) {
@@ -83,7 +94,11 @@ export function sanitizeSlotModes(slots = [], slotModes = {}) {
   const modes = {};
   const raw = slotModes && typeof slotModes === 'object' ? slotModes : {};
   for (const id of cleanSlots) {
-    modes[id] = raw[id] === PCH_MODES.ONLINE ? PCH_MODES.ONLINE : PCH_MODES.PRESENCIAL;
+    const val = raw[id];
+    modes[id] =
+      val === PCH_MODES.ONLINE || val === PCH_MODES.AMBOS
+        ? val
+        : PCH_MODES.PRESENCIAL;
   }
   return modes;
 }

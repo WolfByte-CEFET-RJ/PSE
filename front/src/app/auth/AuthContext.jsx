@@ -161,6 +161,9 @@ export function AuthProvider({ children }) {
               ultimoPchSemestre: perfil.ultimoPchSemestre ?? null,
               pchTotalHoras: perfil.pchTotalHoras ?? 0,
               pseHistory: Array.isArray(perfil.pseHistory) ? perfil.pseHistory : [],
+              seenStageCongrats: Array.isArray(perfil.seenStageCongrats)
+                ? perfil.seenStageCongrats
+                : [],
               ultimoFormSaudeAno: perfil.ultimoFormSaudeAno ?? null,
               saude: perfil.saude ?? {},
               genero: perfil.genero,

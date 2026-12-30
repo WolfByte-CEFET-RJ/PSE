@@ -10,7 +10,7 @@
 //   Em memória, no navegador do Gestor (custo R$ 0,00 e < 5ms para 200 pessoas).
 // ============================================================================
 
-import { PCH_DAYS, PCH_HOURS, PCH_MODES, buildSlotId } from './pchService';
+import { PCH_DAYS, PCH_HOURS, PCH_MODES, buildSlotId, hasOnlineMode, hasPresencialMode } from './pchService';
 import {
   DEFAULT_INTERVIEW_ROOM,
   MAX_INTERVIEWS_PER_ROOM_SLOT,
@@ -53,9 +53,14 @@ export function calculateScheduleHeatmap({
   const candSets = candidates.map((c) => ({ ...c, set: new Set(c.slots ?? []) }));
   const evalSets = evaluators.map((e) => ({ ...e, set: new Set(e.slots ?? []) }));
 
+  const normalizeSlotMode = (raw) => {
+    if (raw === PCH_MODES.ONLINE || raw === PCH_MODES.AMBOS) return raw;
+    return PCH_MODES.PRESENCIAL;
+  };
+
   const getSlotMode = (person, modesMap, slotId) => {
     const raw = person.slotModes?.[slotId] ?? modesMap[person.id]?.[slotId];
-    return raw === PCH_MODES.ONLINE ? PCH_MODES.ONLINE : PCH_MODES.PRESENCIAL;
+    return normalizeSlotMode(raw);
   };
 
   const cells = {};
@@ -92,17 +97,17 @@ export function calculateScheduleHeatmap({
       let modeStats = null;
       let suggestedMode = 'Presencial';
       if (allowOnline) {
-        const candPresencial = mappedCandidates.filter((c) => c.mode === PCH_MODES.PRESENCIAL).length;
-        const candOnline = mappedCandidates.length - candPresencial;
-        const evalPresencial = mappedEvaluators.filter((e) => e.mode === PCH_MODES.PRESENCIAL).length;
-        const evalOnline = mappedEvaluators.length - evalPresencial;
+        const candPresencial = mappedCandidates.filter((c) => hasPresencialMode(c.mode)).length;
+        const candOnline = mappedCandidates.filter((c) => hasOnlineMode(c.mode)).length;
+        const evalPresencial = mappedEvaluators.filter((e) => hasPresencialMode(e.mode)).length;
+        const evalOnline = mappedEvaluators.filter((e) => hasOnlineMode(e.mode)).length;
 
-        // Sugere Online se houver alguém marcado apenas como online no bloco e houver mais ou igual disponibilidade online
-        if (candOnline > 0 && evalOnline > 0 && candOnline >= candPresencial) {
-          suggestedMode = 'Online (Remoto)';
-        } else if (evalPresencial === 0 && evalOnline > 0) {
+        // Sugere Online quando não há cobertura presencial ou quando a maioria prefere online com banca compatível
+        if (evalPresencial === 0 && evalOnline > 0) {
           suggestedMode = 'Online (Remoto)';
         } else if (candPresencial === 0 && candOnline > 0) {
+          suggestedMode = 'Online (Remoto)';
+        } else if (candOnline > candPresencial && evalOnline > 0) {
           suggestedMode = 'Online (Remoto)';
         }
 
@@ -166,14 +171,16 @@ export function calculateEvaluatorHeatmap({
         .filter((e) => e.set.has(slotId))
         .map(({ set, ...rest }) => {
           const raw = rest.slotModes?.[slotId] ?? evaluatorModesById[rest.id]?.[slotId];
+          const mode =
+            raw === PCH_MODES.ONLINE || raw === PCH_MODES.AMBOS ? raw : PCH_MODES.PRESENCIAL;
           return {
             ...rest,
-            mode: raw === PCH_MODES.ONLINE ? PCH_MODES.ONLINE : PCH_MODES.PRESENCIAL,
+            mode,
           };
         });
 
-      const evalPresencial = freeEvaluators.filter((e) => e.mode === PCH_MODES.PRESENCIAL).length;
-      const evalOnline = freeEvaluators.length - evalPresencial;
+      const evalPresencial = freeEvaluators.filter((e) => hasPresencialMode(e.mode)).length;
+      const evalOnline = freeEvaluators.filter((e) => hasOnlineMode(e.mode)).length;
       const count = freeEvaluators.length;
       maxEvaluators = Math.max(maxEvaluators, count);
 
@@ -275,9 +282,9 @@ export function autoGenerateInterviewSlots({
       while (keptAdding && generated.length < safeNeeded) {
         keptAdding = false;
 
-        // Acha avaliadores presenciais livres neste bloco que ainda não atingiram o limite de 3 nem têm conflito
+        // Acha avaliadores presenciais livres neste bloco (aceita 'presencial' ou 'ambos')
         const availableEvals = cell.evaluators
-          .filter((e) => e.mode === PCH_MODES.PRESENCIAL)
+          .filter((e) => hasPresencialMode(e.mode))
           .filter((e) => getEvaluatorSlotCount(workingSlots, e.id) < maxPerEvaluator)
           .filter((e) => !hasEvaluatorTimeConflict(workingSlots, dateIso, horaInicio, horaFim, e.id))
           .sort(

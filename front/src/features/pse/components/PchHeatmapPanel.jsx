@@ -368,9 +368,11 @@ export function PchHeatmapPanel({
                   {selectedCell.candidates
                     .map((c) => {
                       const modeTag = showModes
-                        ? c.mode === PCH_MODES.ONLINE
-                          ? ' 💻'
-                          : ' 🏢'
+                        ? c.mode === PCH_MODES.AMBOS
+                          ? ' 🏢💻'
+                          : c.mode === PCH_MODES.ONLINE
+                            ? ' 💻'
+                            : ' 🏢'
                         : '';
                       const base = showTeams && c.team && c.team !== '---' ? `${c.name} (${c.team})` : c.name;
                       return `${base}${modeTag}`;
@@ -386,9 +388,11 @@ export function PchHeatmapPanel({
                   .map((e) => {
                     const teamsLabel = e.teams?.map(formatEquipeDisplayName).join('/');
                     const modeTag = showModes
-                      ? e.mode === PCH_MODES.ONLINE
-                        ? ' 💻'
-                        : ' 🏢'
+                      ? e.mode === PCH_MODES.AMBOS
+                        ? ' 🏢💻'
+                        : e.mode === PCH_MODES.ONLINE
+                          ? ' 💻'
+                          : ' 🏢'
                       : '';
                     const base = showTeams && teamsLabel ? `${e.name} (${teamsLabel})` : e.name;
                     return `${base}${modeTag}`;

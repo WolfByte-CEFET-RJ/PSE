@@ -610,6 +610,13 @@ service cloud.firestore {
       allow write: if isStaff();
     }
 
+    // DIDÁTICO: Critérios numéricos (0 a 5) da Ficha de Avaliação da Dinâmica em Grupo.
+    // Apenas a Banca lê os critérios da ficha; apenas Gestor e Admin ('isStaff') criam/editam/excluem.
+    match /dynamic_criteria/{criterionId} {
+      allow read: if isBanca();
+      allow write: if isStaff();
+    }
+
     // DIDÁTICO: Declarações de intenção de horário dos avaliadores na etapa de Entrevista.
     // Cada integrante da Banca cria/edita/remove apenas a própria intenção (ID determinístico).
     match /interview_intentions/{intentionId} {

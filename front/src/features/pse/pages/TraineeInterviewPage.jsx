@@ -476,8 +476,8 @@ export function TraineeInterviewPage() {
     return `Sala: ${clean}`;
   };
 
-  // DIDÁTICO: Janela travada em no máximo 1 semana útil (até 5 dias úteis: Seg–Sex).
-  // Se a gestão definiu os dias da semana (`interviewAllowedDays`), respeita exatamente esses dias.
+  // DIDÁTICO: Exibe todos os dias úteis liberados pela gestão (`interviewAllowedDays`),
+  // paginando automaticamente de 5 em 5 dias (`‹ Semana | 1/N | Semana ›`) quando houver mais de 1 semana.
   const calendarAllDays = useMemo(() => {
     const weekdayShortMap = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
     const hasConfiguredDays =
@@ -488,7 +488,7 @@ export function TraineeInterviewPage() {
       const configuredWindow = getInterviewWeekdaysWindow(activePse, 5);
       const daysByIso = new Map(configuredWindow.map((d) => [d.dateIso, d]));
 
-      // Caso o próprio trainee tenha agendamento em uma data específica fora da semana padrão, inclui essa data.
+      // Caso o próprio trainee tenha agendamento em uma data específica fora da janela padrão, inclui essa data.
       if (activeSlot) {
         const myIso = normalizeSlotDateIso(activeSlot);
         if (/^\d{4}-\d{2}-\d{2}$/.test(myIso) && !daysByIso.has(myIso)) {
@@ -507,9 +507,9 @@ export function TraineeInterviewPage() {
         }
       }
 
-      return Array.from(daysByIso.values())
-        .sort((a, b) => String(a.dateIso).localeCompare(String(b.dateIso)))
-        .slice(0, 5);
+      return Array.from(daysByIso.values()).sort((a, b) =>
+        String(a.dateIso).localeCompare(String(b.dateIso))
+      );
     }
 
     const baseWindow = getInterviewWeekdaysWindow(activePse, 5);
@@ -546,9 +546,9 @@ export function TraineeInterviewPage() {
       });
     });
 
-    return Array.from(daysByIso.values())
-      .sort((a, b) => String(a.dateIso).localeCompare(String(b.dateIso)))
-      .slice(0, 5);
+    return Array.from(daysByIso.values()).sort((a, b) =>
+      String(a.dateIso).localeCompare(String(b.dateIso))
+    );
   }, [activePse, sameTeamSlots, fallbackOtherTeamSlots, shouldShowFallbackSection, activeSlot]);
 
   const calendarTotalWeeks = Math.max(1, Math.ceil(calendarAllDays.length / 5));

@@ -110,11 +110,26 @@ export function ManagerInterviewPage() {
   const [intentionActionKey, setIntentionActionKey] = useState(null);
   const [openingForTrainees, setOpeningForTrainees] = useState(false);
 
-  // Estados da Etapa 1: Gestor define os dias úteis da semana antes de abrir para avaliadores
+  // Estados da Etapa 1: Gestor define os dias úteis (1 ou mais semanas) antes de abrir para avaliadores
   const [isEditingAllowedDays, setIsEditingAllowedDays] = useState(false);
   const [weekStartDraft, setWeekStartDraft] = useState(
     () => activePse?.interviewWeekStart || getMondayOfWeekIso(new Date(), false)
   );
+  const [weeksCountDraft, setWeeksCountDraft] = useState(() => {
+    const saved = Array.isArray(activePse?.interviewAllowedDays)
+      ? activePse.interviewAllowedDays.filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort()
+      : [];
+    if (saved.length === 0) return 1;
+    const baseStart = activePse?.interviewWeekStart || saved[0];
+    let w = 1;
+    while (w < 16) {
+      const built = buildWeekdaysFromStartIso(baseStart, w * 5);
+      const last = built[built.length - 1]?.dateIso;
+      if (!last || last >= saved[saved.length - 1]) break;
+      w += 1;
+    }
+    return w;
+  });
   const [selectedDaysDraft, setSelectedDaysDraft] = useState(() =>
     Array.isArray(activePse?.interviewAllowedDays) && activePse.interviewAllowedDays.length > 0
       ? activePse.interviewAllowedDays
@@ -580,21 +595,27 @@ export function ManagerInterviewPage() {
     ? Array.from(new Set(rooms.map((r) => r.name).filter(Boolean)))
     : [DEFAULT_INTERVIEW_ROOM];
 
-  // Dias candidatos da semana em edição pelo gestor (sempre 5 dias úteis Seg–Sex)
-  const candidateWeekDays = buildWeekdaysFromStartIso(weekStartDraft, 5);
+  // Dias candidatos das semanas em edição pelo gestor (5 dias úteis Seg–Sex por semana adicionada)
+  const safeWeeksCountDraft = Math.max(1, weeksCountDraft);
+  const candidateWeekDays = buildWeekdaysFromStartIso(weekStartDraft, safeWeeksCountDraft * 5);
+  const candidateWeekRows = Array.from({ length: safeWeeksCountDraft }, (_, idx) =>
+    candidateWeekDays.slice(idx * 5, idx * 5 + 5)
+  );
 
-  // Pré-seleciona os 5 dias úteis da semana inicial enquanto o gestor ainda não configurou
+  // Pré-seleciona os dias úteis da 1ª semana inicial enquanto o gestor ainda não configurou
   useEffect(() => {
     if (interviewPhase !== "configuracao") return;
     if (selectedDaysDraft.length > 0) return;
-    const defaults = buildWeekdaysFromStartIso(weekStartDraft, 5).map((d) => d.dateIso);
+    const defaults = buildWeekdaysFromStartIso(weekStartDraft, safeWeeksCountDraft * 5).map(
+      (d) => d.dateIso
+    );
     if (defaults.length > 0) {
       setSelectedDaysDraft(defaults);
     }
-  }, [interviewPhase, weekStartDraft, selectedDaysDraft.length]);
+  }, [interviewPhase, weekStartDraft, safeWeeksCountDraft, selectedDaysDraft.length]);
 
   // Janela de dias úteis (Seg–Sex) para declaração de intenções dos avaliadores
-  // DIDÁTICO: Respeita exatamente os dias liberados pelo gestor (no máximo 1 semana / 5 dias úteis).
+  // DIDÁTICO: Respeita todos os dias liberados pelo gestor (paginando 5 por página nas grades).
   const weekdaysWindow = getInterviewWeekdaysWindow(activePse, 5);
   const totalWeeks = Math.max(1, Math.ceil(weekdaysWindow.length / 5));
   const safeWeekIndex = Math.min(intentionWeekIndex, totalWeeks - 1);
@@ -797,10 +818,50 @@ export function ManagerInterviewPage() {
       return;
     }
     setWeekStartDraft(nextIso);
-    const nextDays = buildWeekdaysFromStartIso(nextIso, 5).map((d) => d.dateIso);
-    // DIDÁTICO: Ao trocar a semana de referência, já marcamos os 5 dias úteis dela
+    const nextDays = buildWeekdaysFromStartIso(nextIso, safeWeeksCountDraft * 5).map(
+      (d) => d.dateIso
+    );
+    // DIDÁTICO: Ao trocar a data inicial de referência, marcamos os dias úteis das semanas visíveis
     // para o gestor apenas desmarcar os dias que não quiser liberar.
     setSelectedDaysDraft(nextDays);
+  };
+
+  // DIDÁTICO: Adiciona mais uma semana útil (+5 dias Seg–Sex) abaixo da última semana atual,
+  // já marcando os novos dias por padrão para agilizar a seleção do gestor.
+  const handleAddWeekDraft = () => {
+    const nextCount = safeWeeksCountDraft + 1;
+    const allBuilt = buildWeekdaysFromStartIso(weekStartDraft, nextCount * 5);
+    const addedWeekIsos = allBuilt.slice(safeWeeksCountDraft * 5).map((d) => d.dateIso);
+    setWeeksCountDraft(nextCount);
+    setSelectedDaysDraft((prev) =>
+      Array.from(new Set([...prev, ...addedWeekIsos])).sort((a, b) => a.localeCompare(b))
+    );
+  };
+
+  // DIDÁTICO: Remove a última semana adicionada (desde que não possua intenções/horários já gravados).
+  const handleRemoveLastWeekDraft = () => {
+    if (safeWeeksCountDraft <= 1) return;
+    const lastWeekRow = candidateWeekRows[candidateWeekRows.length - 1] || [];
+    const lastWeekIsos = new Set(lastWeekRow.map((d) => d.dateIso));
+
+    const hasLockedInLastWeek = lastWeekRow.some((d) => {
+      const hasInt = intentions.some((i) => i.dateIso === d.dateIso);
+      const hasSl = slots.some((s) => {
+        const raw = String(s.dateIso || s.data || s.date || "").trim();
+        return raw === d.dateIso || raw === d.dateBr;
+      });
+      return hasInt || hasSl;
+    });
+
+    if (hasLockedInLastWeek) {
+      showToast(
+        "⚠️ Não é possível remover esta última semana, pois já existem intenções ou entrevistas registradas nela."
+      );
+      return;
+    }
+
+    setWeeksCountDraft(safeWeeksCountDraft - 1);
+    setSelectedDaysDraft((prev) => prev.filter((iso) => !lastWeekIsos.has(iso)));
   };
 
   const handleToggleDraftDay = (dateIso) => {
@@ -812,15 +873,36 @@ export function ManagerInterviewPage() {
   };
 
   const handleOpenEditAllowedDays = () => {
-    const startIso =
+    const saved = Array.isArray(activePse?.interviewAllowedDays)
+      ? activePse.interviewAllowedDays
+          .filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort((a, b) => a.localeCompare(b))
+      : [];
+    let startIso =
       activePse?.interviewWeekStart ||
       weekdaysWindow[0]?.dateIso ||
       getMondayOfWeekIso(new Date(), false);
+    if (saved.length > 0 && saved[0] < startIso) {
+      startIso = saved[0];
+    }
+
+    let neededWeeks = 1;
+    if (saved.length > 0) {
+      const maxSavedIso = saved[saved.length - 1];
+      while (neededWeeks < 16) {
+        const built = buildWeekdaysFromStartIso(startIso, neededWeeks * 5);
+        const lastIso = built[built.length - 1]?.dateIso;
+        if (!lastIso || lastIso >= maxSavedIso) break;
+        neededWeeks += 1;
+      }
+    }
+
     setWeekStartDraft(startIso);
+    setWeeksCountDraft(neededWeeks);
     setSelectedDaysDraft(
-      Array.isArray(activePse?.interviewAllowedDays) && activePse.interviewAllowedDays.length > 0
-        ? [...activePse.interviewAllowedDays]
-        : buildWeekdaysFromStartIso(startIso, 5).map((d) => d.dateIso)
+      saved.length > 0
+        ? [...saved]
+        : buildWeekdaysFromStartIso(startIso, neededWeeks * 5).map((d) => d.dateIso)
     );
     setIsEditingAllowedDays(true);
   };
@@ -1813,30 +1895,34 @@ export function ManagerInterviewPage() {
                 </Card>
               )}
 
-              {/* 1º MOMENTO — CARD DO GESTOR PARA DEFINIR A SEMANA E OS DIAS (MÁX. 1 SEMANA) */}
+              {/* 1º MOMENTO — CARD DO GESTOR PARA DEFINIR AS SEMANAS E OS DIAS DE ENTREVISTA */}
               {isShowingDaysConfig && (
                 <Card className="p-5 border border-primary/30 bg-primary-light/15 flex flex-col gap-4">
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="primary">Passo 1 • Organização da Gestão</Badge>
-                      <Badge variant="info">Máx. 1 semana (até 5 dias úteis)</Badge>
+                      <Badge variant="info">
+                        {safeWeeksCountDraft}{" "}
+                        {safeWeeksCountDraft === 1 ? "semana exibida" : "semanas exibidas"} (
+                        {candidateWeekDays.length} dias úteis)
+                      </Badge>
                     </div>
                     <h3 className="text-lg font-bold text-text-primary mt-1">
                       Definir Dias da Semana para Entrevistas
                     </h3>
                     <p className="text-xs text-text-secondary leading-relaxed">
-                      Escolha a data de início da semana e marque exatamente quais dias úteis (Seg–Sex) estarão abertos.{" "}
+                      Escolha a data de início, adicione quantas semanas precisar e marque exatamente quais dias úteis (Seg–Sex) estarão abertos.{" "}
                       {interviewPhase === "configuracao"
                         ? "Ao confirmar, os avaliadores serão notificados automaticamente para declarar suas intenções apenas nesses dias."
                         : "Dias que já possuem intenções ou horários registrados não podem ser desmarcados."}
                     </p>
                   </div>
 
-                  {/* Escolha da semana + atalhos rápidos */}
+                  {/* Escolha da semana inicial + atalhos rápidos + botão + Adicionar Semana */}
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 rounded-2xl border border-border/70 bg-white p-4">
                     <div className="flex flex-col gap-1">
                       <label className="text-[11px] font-bold uppercase tracking-wider text-text-secondary">
-                        Início da semana (Seg–Sex)
+                        Início da 1ª semana (Seg–Sex)
                       </label>
                       <Input
                         type="date"
@@ -1865,13 +1951,21 @@ export function ManagerInterviewPage() {
                       </Button>
                       <Button
                         type="button"
+                        variant="primary"
+                        className="text-xs !min-h-[34px] !py-1 !px-3"
+                        onClick={handleAddWeekDraft}
+                      >
+                        + Adicionar Semana
+                      </Button>
+                      <Button
+                        type="button"
                         variant="ghost"
                         className="text-xs !min-h-[34px] !py-1 !px-2.5 text-primary"
                         onClick={() =>
                           setSelectedDaysDraft(candidateWeekDays.map((d) => d.dateIso))
                         }
                       >
-                        Marcar os 5 dias
+                        Marcar todos ({candidateWeekDays.length})
                       </Button>
                       <Button
                         type="button"
@@ -1884,58 +1978,91 @@ export function ManagerInterviewPage() {
                     </div>
                   </div>
 
-                  {/* Grade de 5 dias úteis clicáveis */}
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                    {candidateWeekDays.map((d) => {
-                      const isSelected = selectedDaysDraft.includes(d.dateIso);
-                      const hasIntentionOnDay = intentions.some((i) => i.dateIso === d.dateIso);
-                      const hasSlotOnDay = slots.some((s) => {
-                        const raw = String(s.dateIso || s.data || s.date || "").trim();
-                        if (raw === d.dateIso) return true;
-                        return raw === d.dateBr;
-                      });
-                      const isLocked = hasIntentionOnDay || hasSlotOnDay;
+                  {/* Grades semanais de 5 dias úteis clicáveis (1 fileira por semana) */}
+                  <div className="flex flex-col gap-3">
+                    {candidateWeekRows.map((weekDays, weekIdx) => {
+                      const firstDay = weekDays[0];
+                      const lastDay = weekDays[weekDays.length - 1];
+                      const isLastAddedWeek =
+                        safeWeeksCountDraft > 1 && weekIdx === candidateWeekRows.length - 1;
 
                       return (
-                        <button
-                          key={d.dateIso}
-                          type="button"
-                          onClick={() => handleToggleDraftDay(d.dateIso)}
-                          className={`flex flex-col items-center justify-center gap-1 rounded-2xl border p-3.5 text-center transition cursor-pointer ${
-                            isSelected
-                              ? "border-primary bg-primary text-white shadow-sm"
-                              : "border-border bg-white text-text-secondary hover:border-primary/50 hover:bg-primary-light/20"
-                          }`}
-                        >
-                          <span
-                            className={`text-[10px] font-bold uppercase tracking-wider ${
-                              isSelected ? "text-white/85" : "text-text-secondary"
-                            }`}
-                          >
-                            {d.weekdayLabel}
-                          </span>
-                          <span className="text-base font-extrabold">
-                            {d.dateBr.slice(0, 5)}
-                          </span>
-                          <span
-                            className={`text-[10px] font-semibold ${
-                              isSelected ? "text-white/90" : "text-text-muted"
-                            }`}
-                          >
-                            {isSelected ? "✓ Selecionado" : "Desmarcado"}
-                          </span>
-                          {isLocked && (
-                            <span
-                              className={`text-[9px] font-bold mt-0.5 rounded-full px-2 py-0.5 ${
-                                isSelected
-                                  ? "bg-white/20 text-white"
-                                  : "bg-warning-light text-warning-dark"
-                              }`}
-                            >
-                              Possui registros
-                            </span>
+                        <div key={firstDay?.dateIso || weekIdx} className="flex flex-col gap-1.5">
+                          {safeWeeksCountDraft > 1 && (
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-text-secondary">
+                                Semana {weekIdx + 1}
+                                {firstDay && lastDay
+                                  ? ` • ${firstDay.dateBr.slice(0, 5)} a ${lastDay.dateBr.slice(0, 5)}`
+                                  : ""}
+                              </span>
+                              {isLastAddedWeek && (
+                                <button
+                                  type="button"
+                                  onClick={handleRemoveLastWeekDraft}
+                                  className="text-[11px] font-bold text-error hover:underline cursor-pointer"
+                                >
+                                  Remover semana
+                                </button>
+                              )}
+                            </div>
                           )}
-                        </button>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                            {weekDays.map((d) => {
+                              const isSelected = selectedDaysDraft.includes(d.dateIso);
+                              const hasIntentionOnDay = intentions.some((i) => i.dateIso === d.dateIso);
+                              const hasSlotOnDay = slots.some((s) => {
+                                const raw = String(s.dateIso || s.data || s.date || "").trim();
+                                if (raw === d.dateIso) return true;
+                                return raw === d.dateBr;
+                              });
+                              const isLocked = hasIntentionOnDay || hasSlotOnDay;
+
+                              return (
+                                <button
+                                  key={d.dateIso}
+                                  type="button"
+                                  onClick={() => handleToggleDraftDay(d.dateIso)}
+                                  className={`flex flex-col items-center justify-center gap-1 rounded-2xl border p-3.5 text-center transition cursor-pointer ${
+                                    isSelected
+                                      ? "border-primary bg-primary text-white shadow-sm"
+                                      : "border-border bg-white text-text-secondary hover:border-primary/50 hover:bg-primary-light/20"
+                                  }`}
+                                >
+                                  <span
+                                    className={`text-[10px] font-bold uppercase tracking-wider ${
+                                      isSelected ? "text-white/85" : "text-text-secondary"
+                                    }`}
+                                  >
+                                    {d.weekdayLabel}
+                                  </span>
+                                  <span className="text-base font-extrabold">
+                                    {d.dateBr.slice(0, 5)}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-semibold ${
+                                      isSelected ? "text-white/90" : "text-text-muted"
+                                    }`}
+                                  >
+                                    {isSelected ? "✓ Selecionado" : "Desmarcado"}
+                                  </span>
+                                  {isLocked && (
+                                    <span
+                                      className={`text-[9px] font-bold mt-0.5 rounded-full px-2 py-0.5 ${
+                                        isSelected
+                                          ? "bg-white/20 text-white"
+                                          : "bg-warning-light text-warning-dark"
+                                      }`}
+                                    >
+                                      Possui registros
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       );
                     })}
                   </div>
@@ -1943,7 +2070,8 @@ export function ManagerInterviewPage() {
                   {/* Rodapé de confirmação */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
                     <span className="text-xs text-text-secondary">
-                      <strong className="text-text-primary">{validDraftCount}</strong> de 5 dias úteis selecionados
+                      <strong className="text-text-primary">{validDraftCount}</strong> de{" "}
+                      {candidateWeekDays.length} dias úteis selecionados
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {interviewPhase !== "configuracao" && (

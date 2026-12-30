@@ -135,9 +135,9 @@ const adminSections = [
     icon: <UsersIcon />,
   },
   {
-    title: "Salas de Entrevista",
+    title: "Salas do Ramo",
     description:
-      "Cadastre e gerencie as salas físicas das entrevistas presenciais (limite de 3 entrevistas por sala no mesmo horário).",
+      "Cadastre e gerencie as salas físicas para dinâmicas em grupo (1 por horário) e entrevistas presenciais (até 3 por horário).",
     actionLabel: "Abrir salas",
     route: "/admin/salas",
     permission: PERMISSIONS.MANAGE_INTERVIEW,

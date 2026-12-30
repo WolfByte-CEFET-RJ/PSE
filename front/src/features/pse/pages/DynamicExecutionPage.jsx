@@ -1,8 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { doc, getDoc, collection, query, where, getDocs, updateDoc, setDoc, onSnapshot, arrayUnion } from "firebase/firestore";
+import { doc, getDoc, collection, query, where, getDocs, updateDoc, setDoc, deleteDoc, onSnapshot, arrayUnion, arrayRemove } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
-import { getAttendance } from "../../../app/services/dynamicService";
+import {
+  getAttendance,
+  getDynamicCriteria,
+  DEFAULT_DYNAMIC_CRITERIA,
+} from "../../../app/services/dynamicService";
 import { DashboardHeader } from "../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../components/ui/BottomNavigation/BottomNavigation";
 import { Card } from "../../../components/ui/Card/Card";
@@ -11,6 +15,7 @@ import { Button } from "../../../components/ui/Button/Button";
 import { IconButton } from "../../../components/ui/IconButton/IconButton";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Input } from "../../../components/ui/Input/Input";
+import { Modal } from "../../../components/ui/Modal/Modal";
 import { navigationItems } from "../../../app/config/navigation";
 import { formatEquipeDisplayName, getPseTeamOptionLabel } from "../../../app/config/pseTeams";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
@@ -69,6 +74,8 @@ export function DynamicExecutionPage() {
   const [evaluators, setEvaluators] = useState([]);
   const [evaluatorSearch, setEvaluatorSearch] = useState("");
   const [myLiveAttendance, setMyLiveAttendance] = useState(undefined);
+  const [evaluatorToRemove, setEvaluatorToRemove] = useState(null);
+  const [removingEvaluator, setRemovingEvaluator] = useState(false);
 
   // Líder da Banca do Dia (definido por quem clica no botão "Assumir Líder")
   const [sessionLeader, setSessionLeader] = useState(null);
@@ -79,8 +86,9 @@ export function DynamicExecutionPage() {
     { id: "group-b", name: "Grupo B", candidateIds: [], status: "em_andamento" },
   ]);
 
-  // Modal de Avaliação individual e mapa isolado por candidato -> avaliador
+  // Modal de Avaliação individual, critérios dinâmicos (0 a 5) e mapa isolado por candidato -> avaliador
   const [evaluatingCandidate, setEvaluatingCandidate] = useState(null);
+  const [dynamicCriteria, setDynamicCriteria] = useState(DEFAULT_DYNAMIC_CRITERIA);
   const [evaluations, setEvaluations] = useState({});
   const [evalsPermissionError, setEvalsPermissionError] = useState(false);
 
@@ -374,10 +382,14 @@ export function DynamicExecutionPage() {
           where('cargo', 'in', ['gestor', 'avaliador', 'admin', 'lider', 'membro'])
         );
         const targetSemester = activeSemester || activePse?.edition;
-        const [evalSnap, pchByUserMap] = await Promise.all([
+        const [evalSnap, pchByUserMap, loadedCriteria] = await Promise.all([
           getDocs(evalQ),
           targetSemester ? listPchBySemester(targetSemester).catch(() => ({})) : Promise.resolve({}),
+          getDynamicCriteria().catch(() => DEFAULT_DYNAMIC_CRITERIA),
         ]);
+        if (Array.isArray(loadedCriteria) && loadedCriteria.length > 0) {
+          setDynamicCriteria(loadedCriteria);
+        }
         const sessionSlots = getSessionPchSlotIds(sessionData);
 
         const evaluatorsData = evalSnap.docs
@@ -398,7 +410,10 @@ export function DynamicExecutionPage() {
             const confirmadoPrevia = Boolean(savedAtt?.confirmadoPrevia);
             // DIDÁTICO: Apenas o Líder inicia Presente por padrão; membros da PCH e pré-confirmados começam como Falta até confirmarem presença na hora
             const isPresentSaved = savedAtt ? savedAtt.presente === true : isLeader;
-            const inSessionCall = Boolean(isLeader || savedAtt || isPchFree);
+            // DIDÁTICO: Entram por padrão na chamada apenas o Líder ativo e quem já confirmou/possui
+            // vínculo salvo nesta sessão (`savedAtt`). Quem apenas tinha horário livre na PCH sem confirmar
+            // não entra mais automaticamente como falta (pode ser adicionado na hora pela busca).
+            const inSessionCall = Boolean(isLeader || savedAtt);
             const rawTeam = (data.equipes ?? [])[0];
 
             return {
@@ -413,7 +428,7 @@ export function DynamicExecutionPage() {
               inSessionCall,
               faltaComputada: Boolean(savedAtt?.faltaComputada),
               addedManually: Boolean(
-                savedAtt && savedAtt.presente === true && !isPchFree && !savedAtt.confirmadoPrevia && !isLeader
+                savedAtt && savedAtt.presente === true && !savedAtt.confirmadoPrevia && !isLeader
               ),
             };
           });
@@ -542,6 +557,57 @@ export function DynamicExecutionPage() {
     setEvaluators((prev) =>
       prev.map((e) => (e.id === evaluatorId ? { ...e, isPresent: !e.isPresent } : e))
     );
+  };
+
+  // DIDÁTICO: Remove o avaliador da chamada desta sessão após confirmação no pop-up,
+  // sem computar falta e limpando qualquer vínculo anterior em attendance / presentEvaluatorIds.
+  const handleConfirmRemoveEvaluator = async () => {
+    if (!evaluatorToRemove || removingEvaluator) return;
+    if (evaluatorToRemove.id === sessionLeader?.id) {
+      alert("O Líder da Banca ativo não pode ser removido da chamada. Troque o líder primeiro.");
+      setEvaluatorToRemove(null);
+      return;
+    }
+
+    const targetId = evaluatorToRemove.id;
+    setRemovingEvaluator(true);
+    try {
+      const ops = [
+        deleteDoc(doc(db, "dynamic_sessions", id, "attendance", targetId)),
+      ];
+      if (
+        Array.isArray(sessionInfo?.presentEvaluatorIds) &&
+        sessionInfo.presentEvaluatorIds.includes(targetId)
+      ) {
+        ops.push(
+          updateDoc(doc(db, "dynamic_sessions", id), {
+            presentEvaluatorIds: arrayRemove(targetId),
+          })
+        );
+      }
+      await Promise.all(ops);
+
+      setEvaluators((prev) =>
+        prev.map((e) =>
+          e.id === targetId
+            ? {
+                ...e,
+                inSessionCall: false,
+                isPresent: false,
+                confirmadoPrevia: false,
+                addedManually: false,
+                faltaComputada: false,
+              }
+            : e
+        )
+      );
+      setEvaluatorToRemove(null);
+    } catch (err) {
+      console.error("[DynamicExecution] Erro ao remover avaliador da chamada:", err);
+      alert("Não foi possível remover o avaliador da chamada. Tente novamente.");
+    } finally {
+      setRemovingEvaluator(false);
+    }
   };
 
   // STEP 1: Finalizar Chamada e salvar tudo no Firestore
@@ -1272,19 +1338,19 @@ export function DynamicExecutionPage() {
                 {attendanceSubTab === "evaluators" && (
                   <div className="space-y-3">
                     <div className="rounded-xl bg-slate-100 p-3 border border-slate-200 text-xs text-slate-700">
-                      <strong>Importante:</strong> Apenas avaliadores com horário na PCH ou interesse prévio aparecem por padrão. Se alguém faltar, marque <strong>Falta</strong>; se outro membro apto chegar na hora, adicione pela busca abaixo.
+                      <strong>Importante:</strong> Apenas o Líder e os avaliadores que confirmaram participação previamente aparecem por padrão. Se alguém confirmado faltar, marque <strong>Falta</strong>; para retirar alguém da lista sem contar falta, clique no <strong>✕</strong>; se outro avaliador chegar na hora, adicione pela busca abaixo.
                     </div>
 
-                    {/* Busca em memória para adicionar avaliadores aptos que vieram fora da PCH */}
+                    {/* Busca em memória para adicionar avaliadores aptos que chegaram na hora */}
                     <div className="rounded-xl border border-border/70 bg-background p-3 space-y-2.5">
                       <label className="block text-xs font-bold text-text-primary">
-                        Adicionar avaliador fora da PCH
+                        Adicionar avaliador na chamada
                       </label>
                       <Input
                         type="text"
                         value={evaluatorSearch}
                         onChange={(ev) => setEvaluatorSearch(ev.target.value)}
-                        placeholder="Adicionar avaliador fora da PCH (nome ou equipe)..."
+                        placeholder="Buscar avaliador apto por nome ou equipe..."
                         className="!min-h-[42px] !py-2 text-xs"
                       />
                       {normalizedEvaluatorSearch && (
@@ -1298,7 +1364,7 @@ export function DynamicExecutionPage() {
                                 className="text-xs !min-h-[36px] !py-1.5 !px-3"
                                 onClick={() => handleAddManualEvaluator(match.id)}
                               >
-                                + {match.name} ({match.team})
+                                + {match.name} ({match.team}){match.isPchFree ? " • PCH" : ""}
                               </Button>
                             ))}
                           </div>
@@ -1312,7 +1378,7 @@ export function DynamicExecutionPage() {
 
                     {visibleEvaluators.length === 0 ? (
                       <div className="rounded-2xl border border-dashed border-border p-6 text-center text-xs text-text-secondary">
-                        Nenhum avaliador com PCH ou pré-confirmação vinculado a este horário ainda. Use a busca acima para adicionar avaliadores manualmente.
+                        Nenhum avaliador pré-confirmado vinculado a este horário ainda. Use a busca acima para adicionar avaliadores manualmente.
                       </div>
                     ) : (
                     <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -1350,21 +1416,37 @@ export function DynamicExecutionPage() {
                                 {e.id !== sessionLeader?.id && e.id === currentUserId && (
                                   <Badge variant="info" className="!px-2 !py-0.5 text-[11px]">Você</Badge>
                                 )}
-                                {e.isPchFree && <Badge variant="info" className="!px-2 !py-0.5 text-[11px]">PCH</Badge>}
-                                {!e.isPchFree && e.confirmadoPrevia && (
+                                {e.confirmadoPrevia && (
                                   <Badge variant="primary" className="!px-2 !py-0.5 text-[11px]">Pré-confirmado</Badge>
                                 )}
-                                {!e.isPchFree && !e.confirmadoPrevia && e.addedManually && (
+                                {!e.confirmadoPrevia && e.addedManually && (
                                   <Badge variant="warning" className="!px-2 !py-0.5 text-[11px]">Adicionado</Badge>
                                 )}
+                                {e.isPchFree && <Badge variant="info" className="!px-2 !py-0.5 text-[11px]">PCH</Badge>}
                               </div>
                             </div>
                           </div>
-                          {e.isPresent ? (
-                            <Badge variant="success" className="shrink-0 whitespace-nowrap !px-2.5 !py-1 bg-emerald-100 text-emerald-800 border-emerald-300">Presente</Badge>
-                          ) : (
-                            <Badge variant="error" className="shrink-0 whitespace-nowrap !px-2.5 !py-1">Falta</Badge>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {e.isPresent ? (
+                              <Badge variant="success" className="shrink-0 whitespace-nowrap !px-2.5 !py-1 bg-emerald-100 text-emerald-800 border-emerald-300">Presente</Badge>
+                            ) : (
+                              <Badge variant="error" className="shrink-0 whitespace-nowrap !px-2.5 !py-1">Falta</Badge>
+                            )}
+                            {e.id !== sessionLeader?.id && (
+                              <button
+                                type="button"
+                                title={`Remover ${e.name} da chamada`}
+                                aria-label={`Remover ${e.name} da chamada`}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  setEvaluatorToRemove(e);
+                                }}
+                                className="flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-white/90 text-xs font-bold text-text-secondary transition hover:border-error hover:bg-error-light hover:text-error cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1688,6 +1770,7 @@ export function DynamicExecutionPage() {
         <EvaluateCandidateModal
           isOpen={Boolean(evaluatingCandidate)}
           onClose={() => setEvaluatingCandidate(null)}
+          criteria={dynamicCriteria}
           candidate={
             evaluatingCandidate
               ? {
@@ -1701,6 +1784,46 @@ export function DynamicExecutionPage() {
           key={`${evaluatingCandidate?.id || 'none'}_${currentUserId || 'anon'}`}
           onSave={handleSaveEvaluation}
         />
+
+        {/* Pop-up de confirmação para remover avaliador da chamada sem contar falta */}
+        <Modal
+          open={Boolean(evaluatorToRemove)}
+          onClose={() => {
+            if (!removingEvaluator) setEvaluatorToRemove(null);
+          }}
+          title="Remover Avaliador da Chamada?"
+          footer={
+            <div className="flex flex-col sm:flex-row gap-2 justify-end">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={removingEvaluator}
+                onClick={() => setEvaluatorToRemove(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={removingEvaluator}
+                onClick={handleConfirmRemoveEvaluator}
+              >
+                {removingEvaluator ? "Removendo..." : "Sim, remover da chamada"}
+              </Button>
+            </div>
+          }
+        >
+          {evaluatorToRemove && (
+            <div className="flex flex-col gap-3 text-sm text-text-primary">
+              <p className="leading-relaxed">
+                Deseja remover <strong className="text-primary">{evaluatorToRemove.name}</strong> ({evaluatorToRemove.team}) da chamada desta sessão?
+              </p>
+              <div className="rounded-xl border border-border/70 bg-background p-3 text-xs text-text-secondary leading-relaxed">
+                O avaliador sairá da lista desta dinâmica <strong>sem receber registro de falta</strong>. Caso precise incluí-lo novamente depois, basta buscá-lo no campo de adicionar avaliador.
+              </div>
+            </div>
+          )}
+        </Modal>
 
       </div>
 

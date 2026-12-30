@@ -137,20 +137,21 @@ export function AdminRoomsPage() {
 
   return (
     <ManagementWorkspacePage
-      title="Salas de Entrevista"
-      description="Cadastre e gerencie as salas físicas utilizadas nas entrevistas presenciais do PSE."
+      title="Salas do Ramo"
+      description="Cadastre e gerencie as salas físicas utilizadas nas dinâmicas em grupo e entrevistas presenciais do PSE."
     >
       {/* Banner informativo + botão de criação */}
       <Card className="flex flex-col gap-4 border-primary/20 bg-primary-light/25 py-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <span className="text-xs font-bold uppercase tracking-wider text-primary">
-            Logística Presencial • Entrevistas PSE
+            Logística Presencial • Dinâmicas e Entrevistas
           </span>
           <h2 className="mt-1 font-headline text-2xl font-bold text-text-primary">
             Salas Cadastradas
           </h2>
           <p className="mt-1 text-xs text-text-secondary leading-relaxed">
-            A sala padrão é <strong>{DEFAULT_INTERVIEW_ROOM}</strong>. Cada sala física aceita até{" "}
+            A sala padrão é <strong>{DEFAULT_INTERVIEW_ROOM}</strong>. Cada sala física aceita{" "}
+            <strong>1 dinâmica em grupo</strong> ou até{" "}
             <strong>{MAX_INTERVIEWS_PER_ROOM_SLOT} entrevistas simultâneas</strong> no mesmo dia e horário
             (entrevistas online não usam limite de sala).
           </p>
@@ -181,7 +182,7 @@ export function AdminRoomsPage() {
           <form onSubmit={handleSaveRoom} className="flex flex-col gap-4">
             <div>
               <h3 className="text-base font-bold text-primary">
-                {editingRoomId ? "Editar Sala" : "Nova Sala de Entrevista"}
+                {editingRoomId ? "Editar Sala" : "Nova Sala"}
               </h3>
               <p className="text-xs text-text-secondary mt-0.5">
                 Informe um nome claro para que avaliadores e trainees reconheçam o local.

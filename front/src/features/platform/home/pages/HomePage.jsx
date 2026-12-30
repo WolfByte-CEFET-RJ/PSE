@@ -1,10 +1,14 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, updateDoc, arrayUnion } from "firebase/firestore";
 import { db } from "../../../../app/services/firebase";
 import { useAuth } from "../../../../app/auth/AuthContext";
 import { formatPseEdition } from "../../../../app/services/pseService";
 import { getEvaluatorEligibilityDetails } from "../../../../app/services/systemService";
+import {
+  formatEquipeDisplayName,
+  resolveInitialTraineeCargo,
+} from "../../../../app/config/pseTeams";
 import { CandidateProgressCard } from "../../../../components/composed/CandidateProgressCard/CandidateProgressCard";
 import { DashboardHeader } from "../../../../components/composed/DashboardHeader/DashboardHeader";
 import { BottomNavigation } from "../../../../components/ui/BottomNavigation/BottomNavigation";
@@ -57,6 +61,27 @@ const ETAPAS_EVALUATOR_ROUTES = {
   case: null,
 };
 
+// DIDÁTICO: Configuração do banner comemorativo exibido uma única vez quando o trainee
+// avança da Dinâmica -> Entrevista ou da Entrevista -> Case.
+const STAGE_CONGRATS_CONFIG = {
+  entrevista: {
+    emoji: "🎉",
+    badge: "Nova Etapa Desbloqueada",
+    previousStageLabel: "Dinâmica em Grupo",
+    nextStageLabel: "Entrevista Individual",
+    actionLabel: "Ir para Entrevista ➔",
+    targetRoute: "/interview",
+  },
+  case: {
+    emoji: "🚀",
+    badge: "Etapa Final Desbloqueada",
+    previousStageLabel: "Entrevista",
+    nextStageLabel: "Case Prático",
+    actionLabel: "Abrir Meu Case ➔",
+    targetRoute: "/case",
+  },
+};
+
 function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
   if (!app) return [];
 
@@ -96,17 +121,122 @@ function buildStepsFromApplication(app, routesMap = ETAPAS_TRAINEE_ROUTES) {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const { user, activePse, activeSemester, isPchOutdated, isHealthFormOutdated } = useAuth();
+  const { user, setUser, activePse, activeSemester, isPchOutdated, isHealthFormOutdated } = useAuth();
   const [activeFilter, setActiveFilter] = useState("all");
   const [progressData, setProgressData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [latestApp, setLatestApp] = useState(null);
   const [fetchError, setFetchError] = useState(false); // Diferencia erro de conexão de "sem inscrição"
   const [interviewAlertStats, setInterviewAlertStats] = useState(null);
+  const [stageCongratsBanner, setStageCongratsBanner] = useState(null);
+  const recordedCongratsKeyRef = useRef(null);
 
   const memberEligibility = user?.role === 'membro'
     ? getEvaluatorEligibilityDetails(user?.semestreIngresso, activeSemester, user?.role)
     : null;
+
+  // DIDÁTICO: Boas-vindas oficial exibida 1 única vez (0 leituras extras no Firestore) quando o
+  // candidato é aprovado na etapa final (Case) e toma posse como Membro Efetivo no fechamento do PSE.
+  useEffect(() => {
+    if (!user?.id || user?.role !== 'membro' || user?.status === 'inativo') return;
+
+    const history = Array.isArray(user.pseHistory) ? user.pseHistory : [];
+    const approvedCaseEntry = [...history]
+      .reverse()
+      .find(
+        (entry) =>
+          String(entry?.status ?? '').toLowerCase() === 'aprovado' &&
+          String(entry?.lastStage ?? '').toLowerCase() === 'case'
+      );
+
+    if (!approvedCaseEntry) return;
+
+    const entryEd = formatPseEdition(approvedCaseEntry.edition);
+    const activeSemFormatted = formatPseEdition(activeSemester);
+    const userSemFormatted = formatPseEdition(user.semestreIngresso);
+
+    // Garante que veteranos de semestres passados não recebam o card por engano
+    const isCurrentCyclePromotion =
+      (entryEd !== '---' && entryEd === activeSemFormatted) ||
+      (userSemFormatted !== '---' && userSemFormatted === activeSemFormatted);
+    if (!isCurrentCyclePromotion) return;
+
+    const congratsKey = `${entryEd !== '---' ? entryEd : activeSemFormatted}_boas_vindas_membro`;
+    const storageKey = `pse_seen_congrats_${user.id}_${congratsKey}`;
+
+    let hasSeenLocal = false;
+    try {
+      hasSeenLocal = localStorage.getItem(storageKey) === "1";
+    } catch (_e) {
+      hasSeenLocal = false;
+    }
+    const hasSeenRemote =
+      Array.isArray(user?.seenStageCongrats) &&
+      user.seenStageCongrats.includes(congratsKey);
+
+    let teamDisplay = "Ramo IEEE";
+    if (approvedCaseEntry.team) {
+      const resolved = resolveInitialTraineeCargo(approvedCaseEntry.team);
+      teamDisplay =
+        resolved.subequipe && resolved.subequipe !== "Geral"
+          ? `${resolved.equipeNome} (${resolved.subequipe})`
+          : resolved.equipeNome;
+    } else if (Array.isArray(user.teams) && user.teams[0]) {
+      teamDisplay = formatEquipeDisplayName(user.teams[0]);
+    }
+
+    const bannerPayload = {
+      key: congratsKey,
+      isMemberWelcome: true,
+      emoji: "🏆",
+      badge: `Aprovação Final • Edição ${entryEd !== '---' ? entryEd : activeSemFormatted}`,
+      teamDisplay,
+      actionLabel: isHealthFormOutdated ? "Preencher Ficha de Saúde ➔" : "Conhecer Meu Perfil ➔",
+      targetRoute: isHealthFormOutdated ? "/perfil/saude" : "/perfil",
+    };
+
+    if (recordedCongratsKeyRef.current === congratsKey) {
+      setStageCongratsBanner(bannerPayload);
+      return;
+    }
+
+    if (!hasSeenRemote && !hasSeenLocal) {
+      recordedCongratsKeyRef.current = congratsKey;
+      setStageCongratsBanner(bannerPayload);
+
+      try {
+        localStorage.setItem(storageKey, "1");
+      } catch (_e) {
+        // ignora restrições de storage privado
+      }
+
+      updateDoc(doc(db, 'users', user.id), {
+        seenStageCongrats: arrayUnion(congratsKey),
+      }).catch(() => null);
+
+      setUser?.((prev) =>
+        prev
+          ? {
+              ...prev,
+              seenStageCongrats: Array.from(
+                new Set([...(prev.seenStageCongrats || []), congratsKey])
+              ),
+            }
+          : prev
+      );
+    }
+  }, [
+    user?.id,
+    user?.role,
+    user?.status,
+    user?.semestreIngresso,
+    user?.pseHistory,
+    user?.seenStageCongrats,
+    user?.teams,
+    activeSemester,
+    isHealthFormOutdated,
+    setUser,
+  ]);
 
   useEffect(() => {
     const fetchLatestApp = async () => {
@@ -241,6 +371,56 @@ export function HomePage() {
             return;
           }
 
+          // DIDÁTICO: Exibe o card de parabéns somente na 1ª vez que a Home carrega após o trainee
+          // avançar para Entrevista ou Case, gravando imediatamente em users/{uid}.seenStageCongrats
+          // (e espelho local) para não repetir nos próximos logins ou em outros dispositivos.
+          if (!['reprovado', 'desistiu'].includes(app.status)) {
+            const stageCfg = STAGE_CONGRATS_CONFIG[app.etapaAtual];
+            if (stageCfg) {
+              const normalizedEd = formatPseEdition(activePse.edition);
+              const congratsKey = `${normalizedEd}_${app.etapaAtual}`;
+              const storageKey = `pse_seen_congrats_${user.id}_${congratsKey}`;
+
+              let hasSeenLocal = false;
+              try {
+                hasSeenLocal = localStorage.getItem(storageKey) === "1";
+              } catch (_e) {
+                hasSeenLocal = false;
+              }
+              const hasSeenRemote =
+                Array.isArray(user?.seenStageCongrats) &&
+                user.seenStageCongrats.includes(congratsKey);
+
+              if (recordedCongratsKeyRef.current === congratsKey) {
+                setStageCongratsBanner({ key: congratsKey, ...stageCfg });
+              } else if (!hasSeenRemote && !hasSeenLocal) {
+                recordedCongratsKeyRef.current = congratsKey;
+                setStageCongratsBanner({ key: congratsKey, ...stageCfg });
+
+                try {
+                  localStorage.setItem(storageKey, "1");
+                } catch (_e) {
+                  // ignora restrições de storage privado
+                }
+
+                updateDoc(doc(db, 'users', user.id), {
+                  seenStageCongrats: arrayUnion(congratsKey),
+                }).catch(() => null);
+
+                setUser?.((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        seenStageCongrats: Array.from(
+                          new Set([...(prev.seenStageCongrats || []), congratsKey])
+                        ),
+                      }
+                    : prev
+                );
+              }
+            }
+          }
+
           const steps = buildStepsFromApplication(app, ETAPAS_TRAINEE_ROUTES);
 
           setProgressData({
@@ -351,6 +531,61 @@ export function HomePage() {
                   Edição {formatPseEdition(activePse.edition)}
                 </span>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* DIDÁTICO: Banner comemorativo de avanço de etapa ou aprovação final como novo Membro (exibido apenas 1 única vez) */}
+        {stageCongratsBanner && (user?.role === 'trainee' || stageCongratsBanner.isMemberWelcome) && (
+          <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm animate-fade-in">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <span className="text-3xl shrink-0 leading-none mt-0.5" aria-hidden="true">
+                {stageCongratsBanner.emoji}
+              </span>
+              <div className="min-w-0">
+                <span className="inline-block rounded-full bg-emerald-600/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                  {stageCongratsBanner.badge}
+                </span>
+                {stageCongratsBanner.isMemberWelcome ? (
+                  <>
+                    <h3 className="text-base sm:text-lg font-extrabold text-emerald-950 mt-1">
+                      Parabéns{(user?.name || user?.nome) ? `, ${(user.name || user.nome).split(" ")[0]}` : ""}! Bem-vindo(a) à {stageCongratsBanner.teamDisplay} e ao Ramo IEEE!
+                    </h3>
+                    <p className="text-xs text-emerald-900/85 mt-0.5 leading-relaxed">
+                      Você foi aprovado(a) na etapa final do <strong>Case Prático</strong> e agora já faz parte oficialmente do time como <strong>Membro Efetivo</strong>!
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h3 className="text-base sm:text-lg font-extrabold text-emerald-950 mt-1">
+                      Parabéns{(user?.name || user?.nome) ? `, ${(user.name || user.nome).split(" ")[0]}` : ""}! Você avançou para {stageCongratsBanner.nextStageLabel === "Case Prático" ? "o Case Prático" : "a Entrevista Individual"}!
+                    </h3>
+                    <p className="text-xs text-emerald-900/85 mt-0.5 leading-relaxed">
+                      Você foi aprovado(a) na etapa de <strong>{stageCongratsBanner.previousStageLabel}</strong>. Confira as instruções e acompanhe os próximos passos da sua nova etapa!
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              <Button
+                type="button"
+                variant="primary"
+                className="!min-h-[38px] px-4 py-2 text-xs shadow-xs"
+                onClick={() => navigate(stageCongratsBanner.targetRoute)}
+              >
+                {stageCongratsBanner.actionLabel}
+              </Button>
+              <button
+                type="button"
+                title="Fechar mensagem"
+                aria-label="Fechar mensagem de parabéns"
+                onClick={() => setStageCongratsBanner(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-300 bg-white/80 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
           </div>
         )}

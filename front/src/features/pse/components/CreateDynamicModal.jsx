@@ -1,15 +1,21 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../../../app/services/firebase";
 import { useAuth } from "../../../app/auth/AuthContext";
 import { formatEquipeDisplayName } from "../../../app/config/pseTeams";
 import { isEligibleForEvaluator } from "../../../app/services/systemService";
 import { getSessionPchSlotIds, listPchBySemester } from "../../../app/services/pchService";
-import { isSaturdayDate } from "../../../app/services/interviewService";
+import { findDynamicRoomTimeConflict } from "../../../app/services/dynamicService";
+import {
+  DEFAULT_INTERVIEW_ROOM,
+  getInterviewRooms,
+  isSaturdayDate,
+} from "../../../app/services/interviewService";
 import { Avatar } from "../../../components/ui/Avatar/Avatar";
 import { Badge } from "../../../components/ui/Badge/Badge";
 import { Button } from "../../../components/ui/Button/Button";
 import { Input } from "../../../components/ui/Input/Input";
+import { Select } from "../../../components/ui/Select/Select";
 import { PchHeatmapPanel } from "./PchHeatmapPanel";
 
 export function CreateDynamicModal({
@@ -18,6 +24,9 @@ export function CreateDynamicModal({
   onCreate,
   editingSession = null,
   onUpdate,
+  onDelete = null,
+  existingSessions = [],
+  rooms: providedRooms = null,
   heatmapCandidates = [], // [ETAPA 06] candidatos da dinâmica para o Mapa de Calor
   pseEdition = "",
   eligibleEvaluators: providedEvaluators = null,
@@ -34,63 +43,111 @@ export function CreateDynamicModal({
   const [date, setDate] = useState("");
   const [horaInicio, setHoraInicio] = useState("");
   const [horaFim, setHoraFim] = useState("");
-  const [location, setLocation] = useState("");
+  const [location, setLocation] = useState(DEFAULT_INTERVIEW_ROOM);
   const [availableSeats, setAvailableSeats] = useState("10");
   const [error, setError] = useState("");
   const [fallbackEvaluators, setFallbackEvaluators] = useState([]);
   const [fallbackPchMap, setFallbackPchMap] = useState({});
+  const [fallbackRooms, setFallbackRooms] = useState([]);
   const [loadingEvaluators, setLoadingEvaluators] = useState(false);
 
-  // DIDÁTICO: Reaproveita avaliadores + PCH já carregados na tela pai (0 leituras extras)
-  // e faz busca direta apenas se o modal for aberto de forma isolada sem essas props.
+  // Controle de confirmação de exclusão (danger) dentro de Editar Dinâmica
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletingSession, setDeletingSession] = useState(false);
+
+  const effectiveRooms = Array.isArray(providedRooms) ? providedRooms : fallbackRooms;
+  const roomSelectOptions = useMemo(() => {
+    const names = Array.isArray(effectiveRooms)
+      ? effectiveRooms.map((r) => (typeof r === "string" ? r : r.name)).filter(Boolean)
+      : [];
+    const uniqueNames = names.length > 0 ? Array.from(new Set(names)) : [DEFAULT_INTERVIEW_ROOM];
+    const options = uniqueNames.map((name) => ({ value: name, label: name }));
+
+    // Preserva salas antigas digitadas manualmente antes do CRUD ao editar
+    const legacyLoc = isEditing
+      ? String(editingSession?.local || editingSession?.location || "").trim()
+      : "";
+    if (legacyLoc && !uniqueNames.includes(legacyLoc)) {
+      options.unshift({
+        value: legacyLoc,
+        label: `${legacyLoc} (sala anterior fora do CRUD)`,
+      });
+    }
+    return options;
+  }, [effectiveRooms, isEditing, editingSession]);
+
+  const defaultRoomName = useMemo(() => {
+    if (Array.isArray(effectiveRooms) && effectiveRooms.length > 0) {
+      const def = effectiveRooms.find((r) => typeof r === "object" && r?.isDefault && r?.name);
+      if (def?.name) return def.name;
+      const first = effectiveRooms.find((r) => (typeof r === "string" ? r : r?.name));
+      if (first) return typeof first === "string" ? first : first.name;
+    }
+    return DEFAULT_INTERVIEW_ROOM;
+  }, [effectiveRooms]);
+
+  // DIDÁTICO: Reaproveita salas, avaliadores e PCH já carregados na tela pai (0 leituras extras)
+  // e busca como fallback apenas se o modal for aberto de forma isolada sem essas props.
   useEffect(() => {
     if (!isOpen) return;
-    if (Array.isArray(providedEvaluators) && providedPchMap && typeof providedPchMap === "object") {
+    const hasEvaluatorsAndPch =
+      Array.isArray(providedEvaluators) && providedPchMap && typeof providedPchMap === "object";
+    const hasRooms = Array.isArray(providedRooms);
+    if (hasEvaluatorsAndPch && hasRooms) {
       return;
     }
 
-    const fetchEvaluatorsAndPch = async () => {
-      setLoadingEvaluators(true);
+    const fetchMissingContext = async () => {
+      if (!hasEvaluatorsAndPch) setLoadingEvaluators(true);
       try {
         const evalQ = query(
           collection(db, "users"),
           where("cargo", "in", ["gestor", "avaliador", "admin", "lider", "membro"])
         );
         const targetSemester = activeSemester || pseEdition;
-        const [snap, pchMapData] = await Promise.all([
-          getDocs(evalQ),
-          targetSemester ? listPchBySemester(targetSemester).catch(() => ({})) : Promise.resolve({}),
+        const [snap, pchMapData, roomsData] = await Promise.all([
+          !hasEvaluatorsAndPch ? getDocs(evalQ) : Promise.resolve(null),
+          !hasEvaluatorsAndPch && targetSemester
+            ? listPchBySemester(targetSemester).catch(() => ({}))
+            : Promise.resolve(null),
+          !hasRooms ? getInterviewRooms().catch(() => []) : Promise.resolve(null),
         ]);
 
-        const loadedEvaluators = snap.docs
-          .filter((d) => {
-            const data = d.data();
-            if (data.status === "inativo") return false;
-            return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
-          })
-          .map((d) => {
-            const data = d.data();
-            const nome = data.nome || data.name || "Avaliador";
-            const rawTeam = (data.equipes ?? [])[0];
-            return {
-              id: d.id,
-              name: nome,
-              initials: nome.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
-              team: rawTeam ? formatEquipeDisplayName(rawTeam) : "Ramo IEEE",
-              role: data.cargo,
-            };
-          });
+        if (roomsData) {
+          setFallbackRooms(roomsData);
+        }
 
-        setFallbackEvaluators(loadedEvaluators);
-        setFallbackPchMap(pchMapData && typeof pchMapData === "object" ? pchMapData : {});
-      } catch (err) {
-        // console.error("Erro ao buscar avaliadores e PCH:", err);
+        if (!hasEvaluatorsAndPch && snap) {
+          const loadedEvaluators = snap.docs
+            .filter((d) => {
+              const data = d.data();
+              if (data.status === "inativo") return false;
+              return isEligibleForEvaluator(data.semestreIngresso, activeSemester, data.cargo);
+            })
+            .map((d) => {
+              const data = d.data();
+              const nome = data.nome || data.name || "Avaliador";
+              const rawTeam = (data.equipes ?? [])[0];
+              return {
+                id: d.id,
+                name: nome,
+                initials: nome.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
+                team: rawTeam ? formatEquipeDisplayName(rawTeam) : "Ramo IEEE",
+                role: data.cargo,
+              };
+            });
+
+          setFallbackEvaluators(loadedEvaluators);
+          setFallbackPchMap(pchMapData && typeof pchMapData === "object" ? pchMapData : {});
+        }
+      } catch (_err) {
+        // fallback seguro
       } finally {
-        setLoadingEvaluators(false);
+        if (!hasEvaluatorsAndPch) setLoadingEvaluators(false);
       }
     };
-    fetchEvaluatorsAndPch();
-  }, [isOpen, providedEvaluators, providedPchMap, activeSemester, pseEdition]);
+    fetchMissingContext();
+  }, [isOpen, providedEvaluators, providedPchMap, providedRooms, activeSemester, pseEdition]);
 
   // DIDÁTICO: Quando o modal abre em modo de edição, converte DD/MM/AAAA para AAAA-MM-DD
   // (formato exigido pelo input HTML type="date") e pré-preenche os dados atuais da sessão.
@@ -99,6 +156,8 @@ export function CreateDynamicModal({
     if (!isOpen) return;
     setError("");
     setPchHint("");
+    setConfirmingDelete(false);
+    setDeletingSession(false);
     // Edição abre direto no formulário; criação abre no Mapa de Calor
     setMode(editingSession ? "manual" : "pch");
 
@@ -115,7 +174,7 @@ export function CreateDynamicModal({
       setDate(isoDate);
       setHoraInicio(editingSession.horaInicio || fallbackTimes[0]?.trim() || "");
       setHoraFim(editingSession.horaFim || fallbackTimes[1]?.trim() || "");
-      setLocation(editingSession.local || editingSession.location || "");
+      setLocation(editingSession.local || editingSession.location || defaultRoomName);
       setAvailableSeats(
         String(
           editingSession.maxLimit ??
@@ -128,10 +187,10 @@ export function CreateDynamicModal({
       setDate("");
       setHoraInicio("");
       setHoraFim("");
-      setLocation("");
+      setLocation(defaultRoomName);
       setAvailableSeats("10");
     }
-  }, [isOpen, editingSession]);
+  }, [isOpen, editingSession, defaultRoomName]);
 
   if (!isOpen) return null;
 
@@ -157,12 +216,28 @@ export function CreateDynamicModal({
     setDate(suggestion.date);
     setHoraInicio(suggestion.horaInicio);
     setHoraFim(suggestion.horaFim);
+    setLocation((prev) =>
+      roomSelectOptions.some((o) => o.value === prev) ? prev : defaultRoomName
+    );
     setAvailableSeats(String(suggestion.suggestedSeats));
     setPchHint(
-      `✨ Horário sugerido pela PCH aplicado (${suggestion.horaInicio}–${suggestion.horaFim}). Confira os avaliadores sincronizados abaixo, informe a sala e confirme.`
+      `✨ Horário sugerido pela PCH aplicado (${suggestion.horaInicio}–${suggestion.horaFim}). Confira os avaliadores sincronizados abaixo, escolha a sala e confirme.`
     );
     setMode("manual");
   };
+
+  // Trava: no máximo 1 dinâmica em grupo por sala no mesmo dia e horário
+  const conflictingDynamicSession =
+    date && horaInicio && horaFim && horaFim > horaInicio && location
+      ? findDynamicRoomTimeConflict(
+          existingSessions,
+          date,
+          horaInicio,
+          horaFim,
+          location,
+          editingSession?.id || null
+        )
+      : null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -179,6 +254,13 @@ export function CreateDynamicModal({
 
     if (horaFim <= horaInicio) {
       setError("A hora de término deve ser posterior à hora de início.");
+      return;
+    }
+
+    if (conflictingDynamicSession) {
+      setError(
+        `A sala "${location}" já está reservada para outra dinâmica neste mesmo dia e horário (${conflictingDynamicSession.date} • ${conflictingDynamicSession.time || `${conflictingDynamicSession.horaInicio} - ${conflictingDynamicSession.horaFim}`}). Escolha outra sala ou outro horário.`
+      );
       return;
     }
 
@@ -242,13 +324,32 @@ export function CreateDynamicModal({
     setDate("");
     setHoraInicio("");
     setHoraFim("");
-    setLocation("");
+    setLocation(defaultRoomName);
     setAvailableSeats("10");
     onClose();
   };
 
+  const handleConfirmDeleteSession = async () => {
+    if (!isEditing || !onDelete || deletingSession) return;
+    setDeletingSession(true);
+    setError("");
+    try {
+      await onDelete(editingSession);
+      setConfirmingDelete(false);
+    } catch (err) {
+      setError(err?.message || "Erro ao excluir esta dinâmica. Tente novamente.");
+    } finally {
+      setDeletingSession(false);
+    }
+  };
+
+  const enrolledTraineesInEditing = Number(
+    editingSession?.totalCandidates ?? editingSession?.inscritosCount ?? 0
+  );
+  const isEditingInProgress = editingSession?.status === "em_andamento";
+
   const minAllowedSeats = isEditing
-    ? Math.max(1, editingSession?.totalCandidates ?? editingSession?.inscritosCount ?? 0)
+    ? Math.max(1, enrolledTraineesInEditing)
     : 1;
 
   // DIDÁTICO: Decrementador ao vivo de vagas vs. trainees na etapa (funciona em Criar e Editar)
@@ -410,17 +511,29 @@ export function CreateDynamicModal({
             </div>
           </div>
 
-          {/* Local / Sala */}
+          {/* Local / Sala (puxado do CRUD de Salas /admin/salas) */}
           <div>
             <label className="block text-xs font-semibold uppercase text-text-secondary mb-1.5">
               Local / Sala *
             </label>
-            <Input
-              placeholder="Ex: Sala 02 (Bloco A)"
+            <Select
+              placeholder=""
               value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              required
+              onChange={(e) => {
+                setLocation(e.target.value);
+                setError("");
+              }}
+              options={roomSelectOptions}
             />
+            {conflictingDynamicSession ? (
+              <p className="mt-1.5 text-[11px] font-bold text-error">
+                ⚠️ Conflito: já existe outra dinâmica marcada em &ldquo;{location}&rdquo; neste mesmo dia e horário ({conflictingDynamicSession.time || `${conflictingDynamicSession.horaInicio} - ${conflictingDynamicSession.horaFim}`}).
+              </p>
+            ) : (
+              <p className="mt-1 text-[11px] text-text-secondary">
+                Salas puxadas do cadastro oficial (Admin → Salas). Máximo 1 dinâmica por sala/horário.
+              </p>
+            )}
           </div>
 
           {/* Limite de Vagas + Decrementador ao Vivo (Criar e Editar) */}
@@ -541,14 +654,94 @@ export function CreateDynamicModal({
             )}
           </div>
 
+          {/* Zona de Perigo (Confirmação de Exclusão dentro de Editar Dinâmica) */}
+          {isEditing && typeof onDelete === "function" && confirmingDelete && (
+            <div className="rounded-2xl border-2 border-error/60 bg-error-light/30 p-4 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-error">
+                  Confirmar Exclusão da Dinâmica?
+                </h4>
+                <Badge variant={enrolledTraineesInEditing > 0 ? "danger" : "warning"}>
+                  {enrolledTraineesInEditing > 0
+                    ? `${enrolledTraineesInEditing} trainee(s) confirmado(s)`
+                    : "Nenhum trainee confirmado"}
+                </Badge>
+              </div>
+
+              {enrolledTraineesInEditing > 0 ? (
+                <p className="text-xs text-text-primary leading-relaxed">
+                  <strong>Atenção:</strong> existem{" "}
+                  <strong className="text-error">
+                    {enrolledTraineesInEditing}{" "}
+                    {enrolledTraineesInEditing === 1
+                      ? "trainee confirmado"
+                      : "trainees confirmados"}
+                  </strong>{" "}
+                  nesta dinâmica. Ao apagar esta sessão, o agendamento deles será removido, eles
+                  ficarão sem horário marcado e serão <strong>notificados automaticamente</strong>{" "}
+                  para escolherem outro dia disponível.
+                </p>
+              ) : (
+                <p className="text-xs text-text-primary leading-relaxed">
+                  Não há nenhum trainee confirmado/inscrito nesta dinâmica até o momento. Ao
+                  confirmar, este horário será apagado permanentemente.
+                </p>
+              )}
+
+              {isEditingInProgress && (
+                <p className="text-xs font-bold text-error">
+                  Aviso: esta dinâmica já está marcada como Em Andamento ao vivo. Exclua apenas se tiver certeza de que deseja descartar os registros dela.
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-error/25 pt-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={deletingSession}
+                  onClick={() => setConfirmingDelete(false)}
+                >
+                  Voltar
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={deletingSession}
+                  onClick={handleConfirmDeleteSession}
+                >
+                  {deletingSession ? "Excluindo..." : "Confirmar Exclusão Definitiva"}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Botões */}
-          <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4 mt-2">
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancelar
-            </Button>
-            <Button type="submit" variant="primary">
-              {isEditing ? "Salvar Alterações" : "✨ Criar Sessão de Dinâmica"}
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4 mt-2">
+            {isEditing && typeof onDelete === "function" && !confirmingDelete ? (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deletingSession || editingSession?.status === "concluida"}
+                onClick={() => setConfirmingDelete(true)}
+              >
+                Excluir Dinâmica
+              </Button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-3 ml-auto">
+              <Button type="button" variant="ghost" disabled={deletingSession} onClick={onClose}>
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={deletingSession || Boolean(conflictingDynamicSession)}
+              >
+                {isEditing ? "Salvar Alterações" : "✨ Criar Sessão de Dinâmica"}
+              </Button>
+            </div>
           </div>
 
         </form>
